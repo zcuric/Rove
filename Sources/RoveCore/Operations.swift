@@ -230,6 +230,14 @@ private struct Change {
     var inverse: [Inverse] = []
     var expected: [URL: GuardedItem] = [:]
     var original: [URL] = []
+    private(set) var sizeChanges = FolderSizeChanges()
+
+    // Keep only the inverse journal in Undo history. The size cache consumes
+    // this batch once, and replay records the paths it actually modifies.
+    mutating func finish(selecting items: [URL]) -> FileOperations.Outcome {
+        defer { sizeChanges = FolderSizeChanges() }
+        return .init(selection: items, relocations: relocations, sizeChanges: sizeChanges)
+    }
 
     mutating func create(_ url: URL, directory: Bool) throws {
         if directory {
@@ -242,6 +250,7 @@ private struct Change {
         let version = try Version.required(url)
         inverse.append(.discard(url, version.id, emptyOnly: directory))
         expected[url] = GuardedItem(version: version, tree: nil, emptyOnly: directory)
+        sizeChanges.record(url, directory: directory)
     }
 
     mutating func sendToTrash(_ url: URL, emptyOnly: Bool = false, tree: Int? = nil) throws {
@@ -250,6 +259,8 @@ private struct Change {
         let after = (try? Version.required(destination)) ?? before
         inverse.append(.restore(destination, url, after.id, emptyOnly: emptyOnly, tree: tree))
         expected[destination] = GuardedItem(version: after, tree: tree, emptyOnly: false)
+        sizeChanges.record(url, directory: before.folder)
+        sizeChanges.record(destination, directory: after.folder)
     }
 
     mutating func relocate(_ source: URL, _ destination: URL, transfer: TransferMeter? = nil) throws {
@@ -270,6 +281,8 @@ private struct Change {
         inverse.append(.move(destination, source, before.id))
         expected[source] = nil
         expected[destination] = GuardedItem(version: before, tree: nil, emptyOnly: false)
+        sizeChanges.record(source, directory: before.folder)
+        sizeChanges.record(destination, directory: before.folder)
     }
 
     mutating func copy(_ source: URL, _ destination: URL, _ transfer: TransferMeter) throws {
@@ -301,6 +314,7 @@ private struct Change {
         }
         inverse.append(.discard(destination, version.id, emptyOnly: false, tree: tree))
         expected[destination] = GuardedItem(version: version, tree: tree, emptyOnly: false)
+        sizeChanges.record(destination, directory: version.folder)
     }
 
     private static func temporarySibling(of url: URL) -> URL {
@@ -578,6 +592,7 @@ public actor FileOperations {
     public struct Outcome: Sendable {
         public let selection: [URL]
         public let relocations: FileRelocations
+        let sizeChanges: FolderSizeChanges
     }
 
     private let trash: TrashHandler
@@ -625,34 +640,35 @@ public actor FileOperations {
         case .apply(let requested): action = requested
         case .undo:
             guard let step = history.last else { throw OperationError("Nothing to undo.") }
-            let undone = try reverse(step)
+            let (undone, result) = try reverse(step)
             future.append(undone)
             history.removeLast()
-            return Outcome(selection: step.change.original, relocations: undone.change.relocations)
+            return result
         case .redo:
             guard let step = future.last else { throw OperationError("Nothing to redo.") }
-            let redone = try reverse(step)
+            let (redone, result) = try reverse(step)
             history.append(redone)
             future.removeLast()
-            return Outcome(selection: step.change.original, relocations: redone.change.relocations)
+            return result
         }
         var change = Change(trash: trash)
         do {
             try Task.checkCancellation()
             let selected = try change.apply(action, transfer: TransferMeter(progress))
             if action.isTransfer { try Task.checkCancellation() }
+            let result = change.finish(selecting: selected)
             if !change.inverse.isEmpty {
                 history.append(Step(title: action.title, change: change, selection: selected))
                 future.removeAll()
                 if history.count > 30 { history.removeFirst() }
             }
-            return Outcome(selection: selected, relocations: change.relocations)
+            return result
         } catch { throw change.rollback(after: error) }
     }
 
     /// Replay the guarded inverse, not the original command. If the copied
     /// source has changed, Redo still restores exactly what was copied.
-    private func reverse(_ step: Step) throws -> Step {
+    private func reverse(_ step: Step) throws -> (Step, Outcome) {
         let change = step.change
         for (url, guardItem) in change.expected { try guardItem.verify(url) }
         var reversal = Change(trash: trash)
@@ -660,7 +676,8 @@ public actor FileOperations {
         do {
             for item in change.inverse.reversed() { try reversal.replay(item) }
             reversal.relocations = change.relocations.reversed
-            return Step(title: step.title, change: reversal, selection: change.original)
+            let result = reversal.finish(selecting: change.original)
+            return (Step(title: step.title, change: reversal, selection: change.original), result)
         } catch { throw reversal.rollback(after: error) }
     }
 }

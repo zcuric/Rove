@@ -437,6 +437,7 @@ final class Workspace {
                 }
                 // An explicit Move Shelf clears those source items first.
                 onSuccess?()
+                library.sizes.didCommit(result)
                 library.history.purge()
                 if result.relocations.isEmpty {
                     refresh(targets: result.selection)

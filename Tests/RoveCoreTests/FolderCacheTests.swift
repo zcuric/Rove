@@ -4,6 +4,55 @@ import XCTest
 @testable import RoveCore
 
 final class FolderCacheTests: XCTestCase {
+    @MainActor func testCommittedMoveExpiresNestedRowsAndIndependentMetersOnce() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let source = root.appendingPathComponent("Album", isDirectory: true)
+        let expanded = source.appendingPathComponent("Show", isDirectory: true)
+        let independent = source.appendingPathComponent("Details", isDirectory: true)
+        let sibling = root.appendingPathComponent("Albums", isDirectory: true)
+        let target = root.appendingPathComponent("Shelf/deep", isDirectory: true)
+        for folder in [expanded, independent, sibling, target] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: 12).write(to: folder.appendingPathComponent("file"))
+        }
+
+        // Obtain the real move batch before arming watches. The assertions
+        // below run in one turn, independently of when FSEvents delivers it.
+        let ops = FileOperations()
+        let change = try await ops.execute(.apply(.move([source], target)))
+        _ = try await ops.execute(.undo)
+        let cache = FolderSizeCache()
+        let detail = cache.meter(for: independent)
+        let shelf = cache.meter(for: target.deletingLastPathComponent())
+        await detail.update()
+        await shelf.update()
+        let paths = [source, expanded, sibling].map(\.path)
+        let client = UUID()
+        cache.track(client, root: root, inventory: FolderInventory(paths: paths), visible: paths) { _ in }
+        defer { cache.untrack(client) }
+        let tree = cache.meter(for: root)
+        await tree.update()
+        XCTAssertEqual(tree.result?.bytes, 48)
+        XCTAssertEqual(cache.totals[expanded.path]?.bytes, 12)
+        XCTAssertEqual(cache.totals[sibling.path]?.bytes, 12)
+        let version = tree.version
+        var notifications = [String: Int]()
+        cache.observe(client) { notifications[$0, default: 0] += 1 }
+        defer { cache.observe(client, nil) }
+        cache.didCommit(change)
+        XCTAssertNil(detail.result)
+        XCTAssertNil(shelf.result)
+        XCTAssertNil(tree.result)
+        XCTAssertEqual(tree.version, version + 1)
+        XCTAssertEqual(Set(cache.totals.keys), [sibling.path])
+        XCTAssertEqual(tree.completedChildBytes, 12)
+        XCTAssertEqual(
+            Set(notifications.keys), [source.path, expanded.path, independent.path, shelf.root.path, root.path])
+        XCTAssertTrue(notifications.values.allSatisfy { $0 == 1 })
+    }
+
     @MainActor func testChangesDuringInitialDelay() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

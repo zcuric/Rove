@@ -71,6 +71,31 @@ public struct FolderInventory: Sendable {
     }
 }
 
+/// Built on the operations actor. Thousands of files in one directory share
+/// one ancestor chain. Names of individual files are never sent to the UI.
+struct FolderSizeChanges: Sendable {
+    private(set) var ancestors = Set<String>()
+    private(set) var trees = Set<String>()
+
+    mutating func record(_ url: URL, directory: Bool) {
+        var path = url.path
+        if directory { trees.insert(path) }
+        while path != "/", let slash = path.utf8.lastIndex(of: 47) {
+            path = slash == path.startIndex ? "/" : String(path[..<slash])
+            if !ancestors.insert(path).inserted { break }
+        }
+    }
+
+    func coversTree(_ path: String) -> Bool {
+        var current = path
+        while true {
+            if trees.contains(current) { return true }
+            guard current != "/", let slash = current.utf8.lastIndex(of: 47) else { return false }
+            current = slash == current.startIndex ? "/" : String(current[..<slash])
+        }
+    }
+}
+
 /// Both panes and the inspector use the same bounded queue. Each open listing
 /// contributes one event stream and a cursor, independent of the number of rows.
 @MainActor public final class FolderSizeCache {
@@ -102,6 +127,7 @@ public struct FolderInventory: Sendable {
         var watch: TreeWatch?
         var touched = 0
         var keys = Set<String>()
+        var includesNestedRows = false
     }
 
     private final class Record {
@@ -118,6 +144,7 @@ public struct FolderInventory: Sendable {
 
     private struct Job {
         let id: UUID
+        let started: ContinuousClock.Instant
         let task: Task<Void, Never>
     }
 
@@ -204,7 +231,12 @@ public struct FolderInventory: Sendable {
         if let existing = records[path] { return existing }
         let result = Record(scope)
         records[path] = result
-        scopes[scope]?.keys.insert(path)
+        if let listing = scopes[scope] {
+            listing.keys.insert(path)
+            if !listing.includesNestedRows, path != scope, let end = path.utf8.lastIndex(of: 47) {
+                listing.includesNestedRows = end != path.startIndex && path[..<end] != scope
+            }
+        }
         return result
     }
 
@@ -300,11 +332,37 @@ public struct FolderInventory: Sendable {
         for path in paths { invalidate(path, alongside: paths) }
     }
 
+    /// A successful Rove operation can refresh immediately, even when macOS
+    /// is still delivering an earlier batch of events from a large transfer.
+    public func didCommit(_ outcome: FileOperations.Outcome) {
+        let changes = outcome.sizeChanges
+        guard !records.isEmpty, !changes.ancestors.isEmpty else { return }
+        var affected = changes.ancestors.filter { records[$0] != nil }
+        if !changes.trees.isEmpty {
+            // A flat listing needs only direct dictionary lookups, even for
+            // a single rename in a folder with tens of thousands of rows.
+            affected.formUnion(changes.trees.filter { records[$0] != nil })
+            for (root, scope) in scopes {
+                if changes.coversTree(root) {
+                    affected.formUnion(scope.keys)
+                } else if scope.includesNestedRows && changes.ancestors.contains(root) {
+                    // A recursive search or an expanded folder can have
+                    // cached descendants in a higher listing's watch.
+                    affected.formUnion(scope.keys.filter(changes.coversTree))
+                }
+            }
+        }
+        guard !affected.isEmpty else { return }
+        for path in affected { invalidate(path, alongside: affected, committed: true) }
+        // A visible total may now need a worker held by an offscreen walk.
+        rebalance()
+    }
+
     public func invalidate(_ path: String) {
         invalidate(path, alongside: [])
     }
 
-    private func invalidate(_ path: String, alongside batch: Set<String>) {
+    private func invalidate(_ path: String, alongside batch: Set<String>, committed: Bool = false) {
         guard let item = records[path] else { return }
         let wasBusy = jobs[path] != nil
         jobs.removeValue(forKey: path)?.task.cancel()
@@ -316,17 +374,25 @@ public struct FolderInventory: Sendable {
         // watch. Expire that result or in-flight walk too. A single event
         // batch must only advance each meter and its retry delay once.
         if let parent, !batch.contains(parent), totals[parent] != nil || jobs[parent] != nil {
-            invalidate(parent, alongside: batch)
+            invalidate(parent, alongside: batch, committed: committed)
         }
         notify(path)
         // An isolated save can refresh on the next queue turn. Debounce
         // repeated writes and back off if they interrupt an active walk.
         let now = ContinuousClock.now
         let waiting = item.retry.map { $0 > now } ?? false
-        let burst = waiting || (item.lastChange.map { wasBusy || now - $0 < .milliseconds(300) } ?? false)
-        item.lastChange = now
-        if burst && wasBusy { item.delay = min(item.delay * 2, 8_000) }
-        item.retry = burst ? now.advanced(by: .milliseconds(item.delay)) : nil
+        let burst =
+            !committed && (waiting || (item.lastChange.map { wasBusy || now - $0 < .milliseconds(300) } ?? false))
+        item.lastChange = committed ? nil : now
+        if committed { item.delay = 300 }
+        if burst && wasBusy { item.delay = min(max(300, item.delay) * 2, 8_000) }
+        if burst {
+            let foreground = item.meter != nil || visible(path)
+            let delay = foreground ? item.delay : max(300, item.delay)
+            item.retry = now.advanced(by: .milliseconds(delay))
+        } else {
+            item.retry = nil
+        }
         if wanted(path) { retries.insert(path) }
         schedule()
     }
@@ -470,6 +536,7 @@ public struct FolderInventory: Sendable {
         while jobs.count < parallelism, let path = next() {
             retries.remove(path)
             let id = UUID()
+            let started = ContinuousClock.now
             let reusable = children[path] == nil ? [:] : totals
             let task = Task.detached(priority: .utility) { [weak self] in
                 do {
@@ -483,7 +550,7 @@ public struct FolderInventory: Sendable {
                     await self?.finish(path, id, nil, error.localizedDescription)
                 }
             }
-            jobs[path] = Job(id: id, task: task)
+            jobs[path] = Job(id: id, started: started, task: task)
         }
     }
 
@@ -495,9 +562,13 @@ public struct FolderInventory: Sendable {
     }
 
     private func finish(_ path: String, _ id: UUID, _ value: FolderSize?, _ error: String?) {
-        guard jobs[path]?.id == id, let item = records[path] else { return }
+        guard let job = jobs[path], job.id == id, let item = records[path] else { return }
         jobs[path] = nil
-        item.delay = 300
+        // A quick visible recount needn't wait 300 ms after a burst. Leave
+        // 20 times the previous walk's cost between attempts, with a 50 ms
+        // floor. Expensive, failed and interrupted walks keep the long delay.
+        let cost = job.started.duration(to: .now) / .milliseconds(1)
+        item.delay = value == nil ? 300 : Int(min(300, max(50, (20 * cost).rounded(.up))))
         item.retry = nil
         item.error = error
         item.progress = nil

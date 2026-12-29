@@ -518,6 +518,42 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(p.rows.map(\.name), ["Fresh.txt"])
     }
 
+    @MainActor func testMoveAndUndoUpdateSharedSizeSortAndInspector() async throws {
+        let large = folders[1]
+        let tiny = folders[2]
+        let file = large.appendingPathComponent("clip.mov")
+        try Data(count: 4_000).write(to: file)
+        let editor = Workspace(root: root)
+        let other = Workspace(root: root, sharing: editor.library)
+        let p = other.pane
+        editor.pane.start()
+        p.start()
+        defer {
+            editor.pane.leave()
+            p.leave()
+        }
+        try await eventually { !editor.pane.loading && !p.loading && editor.sizes.totals.count == 3 }
+        let meter = other.sizes.meter(for: tiny)
+        XCTAssertEqual(meter.result?.bytes, 6)
+        p.selection = IndexSet(integer: try XCTUnwrap(p.rows.firstIndex { $0.id == tiny.path }))
+        p.changeSort(.size)
+        try await eventually { p.reordering == nil && p.rows.first?.id == large.path }
+        editor.run(.move([file], tiny), "Move")
+        try await eventually(5) {
+            editor.activity == nil && meter.result?.bytes == 4006
+                && editor.sizes.totals[large.path]?.bytes == 400 && p.rows.first?.id == tiny.path
+        }
+        XCTAssertNil(editor.error)
+        XCTAssertEqual(p.selected.first?.id, tiny.path)
+        editor.run(nil, "Undo")
+        try await eventually(5) {
+            editor.activity == nil && meter.result?.bytes == 6
+                && editor.sizes.totals[large.path]?.bytes == 4400 && p.rows.first?.id == large.path
+        }
+        XCTAssertNil(editor.error)
+        XCTAssertEqual(p.selected.first?.id, tiny.path)
+    }
+
     @MainActor func testSizeSortPreservesSelectionOnNestedChange() async throws {
         let w = Workspace(root: root)
         let p = w.pane

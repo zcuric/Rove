@@ -41,6 +41,43 @@ final class OperationsTests: XCTestCase {
         return url
     }
 
+    func testSizeChangesFollowTheWriteIncludingUndoAndRedo() async throws {
+        let source = path("Source")
+        let target = path("Target/Deep")
+        try fs.createDirectory(at: source, withIntermediateDirectories: false)
+        try fs.createDirectory(at: target, withIntermediateDirectories: true)
+        let files = try (1...3).map { try put("Source/file\($0)") }
+        let copy = try await ops.execute(.apply(.copy(files, target)))
+        XCTAssertTrue(copy.sizeChanges.trees.isEmpty)
+        XCTAssertTrue(copy.sizeChanges.ancestors.contains(target.path))
+        XCTAssertTrue(copy.sizeChanges.ancestors.contains(path("Target").path))
+        XCTAssertTrue(copy.sizeChanges.ancestors.contains(root.path))
+        XCTAssertFalse(copy.sizeChanges.ancestors.contains(source.path), "Copy only reads the source")
+        let undo = try await ops.execute(.undo)
+        let redo = try await ops.execute(.redo)
+        for result in [undo, redo] {
+            XCTAssertEqual(result.sizeChanges.ancestors, copy.sizeChanges.ancestors.union([trash.path]))
+            XCTAssertTrue(result.sizeChanges.trees.isEmpty)
+        }
+        let renamed = try await ops.execute(.apply(.rename([(source, "Photos")])))
+        XCTAssertEqual(renamed.sizeChanges.trees, [source.path, path("Photos").path])
+        let deleted = try await ops.execute(.apply(.trash([path("Photos")])))
+        XCTAssertTrue(deleted.selection.isEmpty)
+        XCTAssertTrue(deleted.sizeChanges.trees.contains(path("Photos").path))
+        XCTAssertTrue(deleted.sizeChanges.ancestors.contains(trash.path))
+        let restored = try await ops.execute(.undo)
+        XCTAssertEqual(restored.sizeChanges.trees, deleted.sizeChanges.trees)
+    }
+
+    func testLargeBatchesKeepOnlyTheSharedAncestors() {
+        var changes = FolderSizeChanges()
+        for i in 0..<10_000 {
+            changes.record(URL(fileURLWithPath: "/One/Two/item\(i)", isDirectory: false), directory: false)
+        }
+        XCTAssertEqual(changes.ancestors, ["/One/Two", "/One", "/"])
+        XCTAssertTrue(changes.trees.isEmpty)
+    }
+
     func testDragAliasDestinationAvoidsCollisionsAndSupportsUndo() async throws {
         let source = try put("first.txt")
         let dest = path("Shortcuts")

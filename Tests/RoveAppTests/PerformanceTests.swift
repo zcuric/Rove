@@ -73,6 +73,55 @@ final class PerformanceTests: XCTestCase {
         }
     }
 
+    @MainActor func testCommittedMoveRefreshBenchmark() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_BENCHMARK"] == "1")
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let folders = ["Left", "Right"].map { root.appendingPathComponent($0, isDirectory: true) }
+        for folder in folders { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let source = folders[0].appendingPathComponent("clip")
+        try Data(count: 4096).write(to: source)
+
+        // Both live caches see the exact same writes. One relies on macOS
+        // events alone. The other also receives the committed operation.
+        let caches = [FolderSizeCache(), FolderSizeCache()]
+        let paths = folders.map(\.path)
+        let inventory = FolderInventory(paths: paths)
+        let id = UUID()
+        var target = 0
+        var observed = [ContinuousClock.Instant?](repeating: nil, count: caches.count)
+        for (i, cache) in caches.enumerated() {
+            cache.track(id, root: root, inventory: inventory, visible: paths) { [weak cache] _ in
+                if observed[i] == nil, cache?.totals[paths[target]]?.bytes == 4096,
+                    cache?.totals[paths[1 - target]]?.bytes == 0
+                {
+                    observed[i] = .now
+                }
+            }
+        }
+        defer { for cache in caches { cache.untrack(id) } }
+        try await eventually(8) { observed.allSatisfy { $0 != nil } }
+        let inspectors = folders.map { caches[1].meter(for: $0) }
+        let operations = FileOperations()
+        for iteration in 0..<10 {
+            try await Task.sleep(for: .milliseconds(100))
+            target = 1 - target
+            observed = [nil, nil]
+            let command: FileOperations.Command = target == 1 ? .apply(.move([source], folders[1])) : .undo
+            let start = ContinuousClock.now
+            let result = try await operations.execute(command)
+            caches[1].didCommit(result)
+            try await eventually(8) { observed.allSatisfy { $0 != nil } }
+            let ms = try observed.map { start.duration(to: try XCTUnwrap($0)) / .milliseconds(1) }
+            print("Move refresh ms,\(iteration),\(ms[0]),\(ms[1])")
+            // A second notification can arrive after timing stops.
+            try await eventually(8) {
+                inspectors[target].result?.bytes == 4096 && inspectors[1 - target].result?.bytes == 0
+            }
+        }
+    }
+
     @MainActor func testFolderSchedulingBenchmark() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_BENCHMARK"] == "1")
         let fm = FileManager.default
