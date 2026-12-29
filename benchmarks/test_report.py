@@ -102,7 +102,7 @@ class MeasurementTests(unittest.TestCase):
     def test_import_never_combines_new_recordings_with_old_optional_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("palette.csv", "recheck.csv", *report.PICKER_FILES):
+            for name in ("palette.csv", "recheck.csv", *report.PICKER_FILES, *report.STARTUP_FILES):
                 stale = root / name
                 stale.write_text("stale")
                 with self.assertRaisesRegex(ValueError, "fresh CSV directory"):
@@ -179,6 +179,49 @@ class MeasurementTests(unittest.TestCase):
         rows[-1]["target"] = "ledger-00000"
         with self.assertRaises(ValueError):
             report.validate_recheck(rows)
+
+    def test_startup_preserves_launch_order_and_separates_reopens(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            header = "event,variant,build,trial,reopen,window_ms,file_list_ms\n"
+            launch, reopen = (root / name for name in report.STARTUP_FILES)
+            self.assertIsNone(report.startup(root))
+            launches = [f"ready,{i},{i + 1},{trial},0,75,{100 + trial}\n"
+                        for trial in range(1, 12) for i in ((trial - 1) % 2, trial % 2)]
+            returns = [f"ready,0,2,{trial},{attempt},10,{90 if not attempt else 30 + attempt}\n"
+                       for trial in (1, 2) for attempt in range(7)]
+            launch.write_text(header + "".join(launches))
+            with self.assertRaisesRegex(ValueError, "Missing launch"):
+                report.startup(root)
+            reopen.write_text(header + "".join(returns))
+            rows = report.startup(root)
+            self.assertEqual([row[2] for row in rows], [1, 1, 10, 10, 6, 6])
+            self.assertEqual([row[-1] for row in rows], ["101.00", "101.00", "106.50", "106.50", "33.00", "34.00"])
+            for edit in (returns[:-1], returns[::-1], [returns[0].replace(",2,", ",1,")] + returns[1:],
+                         [returns[0].replace("10,90", "91,90")] + returns[1:]):
+                reopen.write_text(header + "".join(edit))
+                with self.assertRaises(ValueError):
+                    report.startup(root)
+            reopen.write_text(header + "".join(returns))
+            launch.write_text(header + "".join(launches[::-1]))
+            with self.assertRaisesRegex(ValueError, "order"):
+                report.startup(root)
+
+    def test_palette_checks_each_keypress_across_three_or_six_processes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "palette.csv"
+            header = "launch,press,visible_ms\n"
+            rows = [f"{i},{j},{80 if j == 0 else 25}\n" for i in range(1, 7) for j in range(12)]
+            for count in (36, 72):
+                path.write_text(header + "".join(rows[:count]))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    report.palette(path)
+                self.assertIn(f"| {count * 11 // 12} | 25.00 | 25.00 |", out.getvalue())
+            for invalid in (rows[:-1], rows[:48], rows[::-1], rows[:-1] + ["6,11,nan\n"]):
+                path.write_text(header + "".join(invalid))
+                with self.assertRaises(ValueError):
+                    report.palette(path)
 
     def test_published_tables_match_recordings(self):
         self.assertEqual(render(), (ROOT / "RESULTS.md").read_text())

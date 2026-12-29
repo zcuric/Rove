@@ -15,6 +15,7 @@ SIZES = (1000, 10000, 50000)
 NAV = ["app", "items", "iteration", "open_ms", "up_ms", "changed_pixels", "min_band_pixels", "frames"]
 LOOKUP = ["app", "items", "iteration", "target", "selected_ms", "changed_pixels"]
 RECHECK = [("rove", "finder"), ("finder", "rove")]
+STARTUP_FILES = ("startup.csv", "reopen.csv")
 PICKER_FILES = ("quick-open-visible.csv", "quick-open-matcher.csv")
 PICKER_QUERIES = [("ledger-40137", 1), ("ldgr40137", 1), ("ldgr", 50000), ("ldg nr", 6252),
                   ("^ledger-4 !inbox", 8749), ("nrt .txt$", 2084)]
@@ -50,7 +51,7 @@ def recording(path, test, app, n):
 
 def export(logs, output, scenarios):
     """Extract only the known numeric row formats. Discard local diagnostic output."""
-    for optional in ("palette.csv", "recheck.csv", *PICKER_FILES):
+    for optional in ("palette.csv", "recheck.csv", *PICKER_FILES, *STARTUP_FILES):
         if optional == "recheck.csv" and (logs / "Confirm").is_dir():
             continue
         require(not (output / optional).exists(),
@@ -218,12 +219,65 @@ def report(data, column, label):
             print(f"| {size:,} | {display} | {first:,.2f} | {mid:,.2f} | {tail:,.2f} | {ratio} |")
 
 
+def startup(results):
+    """Check the alternating two-build comparison and the independent reopen runs."""
+    launch, reopen = (results / filename for filename in STARTUP_FILES)
+    if not launch.exists() and not reopen.exists():
+        return None
+    require(launch.is_file() and reopen.is_file(), "Missing launch or reopen run")
+    samples = defaultdict(list)
+    labels = ("First process", "Subsequent processes", "Reopen without an addition", "Reopen after adding a file")
+
+    def verify(path, expected, builds):
+        with path.open(newline="") as stream:
+            reader = csv.reader(stream)
+            require(next(reader, None) == ["event", "variant", "build", "trial", "reopen", "window_ms", "file_list_ms"],
+                    "Bad startup header")
+            rows = list(reader)
+        require(len(rows) == len(expected), "Incomplete startup run")
+        for row, (position, trial, attempt) in zip(rows, expected):
+            require(len(row) == 7 and row[0] == "ready" and row[1] == str(position)
+                    and row[3:5] == [str(trial), str(attempt)], "Unexpected startup order")
+            build = int(row[2])
+            require(build > 0 and build == builds.setdefault(position, build), "Mismatched startup build")
+            window, listing = map(float, row[5:])
+            require(0 < window <= listing < 6100, "Invalid startup time")
+            if path == launch:
+                group = 0 if trial == 1 else 1
+            elif attempt:
+                group = 3 if attempt % 2 == 0 else 2
+            else:
+                continue  # Setup for the same-process measurements.
+            samples[group, build].append((window, listing))
+
+    versions = {}
+    verify(launch, [((trial + i - 1) % 2, trial, 0) for trial in range(1, 12) for i in range(2)], versions)
+    require(versions[1] > versions[0], "Compare an earlier and a later build")
+    verify(reopen, [(0, trial, attempt) for trial in (1, 2) for attempt in range(7)], {0: versions[1]})
+    summary = []
+    for (group, build), times in sorted(samples.items()):
+        summary.append([labels[group], build, len(times), *(f"{median(column):.2f}" for column in zip(*times))])
+    return summary
+
+
+def startup_table(summary):
+    print("\n### Open a window and verify the first filename\n")
+    print("Medians in milliseconds for the same 14-file folder. Each build starts once in a newly signed test copy,")
+    print("then starts ten new processes. The two builds alternate order. Disk caches are left intact.")
+    print("Reopenings use two separate processes and verify the file count and first filename after each change.\n")
+    print("| Action | Build | Runs | Window (ms) | Files ready (ms) |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    for row in summary:
+        print("| " + " | ".join(map(str, row)) + " |")
+
+
 def palette(path):
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
         require(reader.fieldnames == ["launch", "press", "visible_ms"], "Bad palette header")
         rows = list(reader)
-    expected = [(launch, press) for launch in range(1, 4) for press in range(12)]
+    require(len(rows) in (36, 72) and all(len(r) == 3 and all(r.values()) for r in rows), "Incomplete palette run")
+    expected = [(launch, press) for launch in range(1, len(rows) // 12 + 1) for press in range(12)]
     require([(int(r["launch"]), int(r["press"])) for r in rows] == expected, "Incomplete palette run")
     timings = [float(r["visible_ms"]) for r in rows]
     require(all(0 < ms < 300 for ms in timings), "Palette time outside the capture interval")
@@ -293,7 +347,7 @@ def picker_table(picker):
         print(f"| `{query}` | {count} | {rove} | {fzf} |")
 
 
-def write_chart(path, data, published, rechecks=(), picker=None):
+def write_chart(path, data, published, rechecks=(), picker=None, launches=None):
     """Make a local, offline view from the same validated numbers as the tables."""
     series = {}
     for operation, column in OPERATIONS:
@@ -313,6 +367,7 @@ def write_chart(path, data, published, rechecks=(), picker=None):
             series[column][size] = chart
     series["score"] = finder_score(data)
     series["picker"] = picker
+    series["startup"] = launches
     series["control"] = {
         size: [f"{float(row['open_ms']):.2f}" for row in data["plain"][size, "rove"]]
         for size in SIZES
@@ -373,6 +428,9 @@ def main():
     rechecks = ()
     if (args.results / "recheck.csv").is_file():
         rechecks = recheck_table(args.results / "recheck.csv")
+    launches = startup(args.results)
+    if launches:
+        startup_table(launches)
     if (args.results / "palette.csv").is_file():
         palette(args.results / "palette.csv")
     picker = quick_open(args.results)
@@ -380,7 +438,7 @@ def main():
         picker_table(picker)
     if args.html:
         published = args.results.resolve() == Path(__file__).resolve().parent / "results"
-        write_chart(args.html, data, published, rechecks, picker)
+        write_chart(args.html, data, published, rechecks, picker, launches)
     if args.check_finder:
         check_finder(data, rechecks)
 

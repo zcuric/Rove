@@ -163,6 +163,17 @@ footer { font-size: 13px; padding: 0 3px }
     <summary>Inspect all 21 runs in milliseconds</summary>
     <div class="scroll"><table id="samples"></table></div>
 </details>
+<details id="startup" hidden>
+    <summary>Time to a populated window</summary>
+    <p>The first column of times measures when the browser window appears. The second includes a check
+    of the exact file count and first filename. Each row gives the median of its runs.</p>
+    <div class="scroll"><table aria-label="Startup and reopening in milliseconds">
+        <thead><tr><th>Action</th><th>Build</th><th>Runs</th><th>Window (ms)</th><th>Files ready (ms)</th></tr></thead>
+        <tbody id="startup-rows"></tbody>
+    </table></div>
+    <p>Each newly signed copy opened the same 14-file folder. New processes alternated order.
+    Reopening kept the process alive. Every second reopening included a newly added file.</p>
+</details>
 <details id="picker" hidden>
     <summary>Quick Open vs fzf · 50,000 filenames</summary>
     <p>Both pickers were open. The timer starts at the last key and stops when the correct row settles.
@@ -303,13 +314,19 @@ for(const button of document.querySelectorAll('[data-operation], [data-size]')) 
 }
 get('measure').addEventListener('change', render);
 window.matchMedia('(min-width: 1000px)').addEventListener('change', render);
-if (data.picker) {
-    for (const [id, rows] of [['picker-rows', data.picker.visible], ['matcher-rows', data.picker.matcher]]) {
-        for (const values of rows) {
-            const row = get(id).insertRow();
-            for (const value of values) row.insertCell().textContent = value;
-        }
+function populate(id, rows) {
+    for (const values of rows) {
+        const row = get(id).insertRow();
+        for (const value of values) row.insertCell().textContent = value;
     }
+}
+if (data.startup) {
+    populate('startup-rows', data.startup);
+    get('startup').hidden = false;
+}
+if (data.picker) {
+    populate('picker-rows', data.picker.visible);
+    populate('matcher-rows', data.picker.matcher);
     get('picker').hidden = false;
 }
 overview();

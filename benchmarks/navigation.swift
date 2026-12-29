@@ -349,6 +349,9 @@ func selectionTime(_ frames: [Frame], start: Double, rect: CGRect, width: Int, h
         for char in stem {
             guard let key = code[char] else { throw Failure.usage }
             if submitted > 0 { try await pause(55) }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                throw Failure.wrongWindow
+            }
             submitted = post(pid, key: key, text: String(char))
         }
         try await pause(size > 10000 ? 1650 : 800)
@@ -476,7 +479,10 @@ func matches(_ title: String, _ expected: String) -> Bool {
     }
     var tracked: AXUIElement?
     func check(_ inside: Bool) throws {
-        guard let win = focused() else { throw Failure.wrongWindow }
+        // AX can return the last focused window of a background application.
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            let win = focused()
+        else { throw Failure.wrongWindow }
         if let tracked, !CFEqual(tracked, win) { throw Failure.wrongWindow }
         guard product != .marta else { return }
         let title = read(win, kAXTitleAttribute) as? String ?? ""
@@ -491,10 +497,13 @@ func matches(_ title: String, _ expected: String) -> Bool {
     // session. AppKit can take longer to publish its first focused window.
     // Wait only before setup, for this process. Never retry a timed action.
     let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-    var initial = focused()
+    func initialFocus() -> AXUIElement? {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid ? focused() : nil
+    }
+    var initial = initialFocus()
     while initial == nil, test?.isRunning == true, ContinuousClock.now < deadline {
         try await pause(75)
-        initial = focused()
+        initial = initialFocus()
     }
     guard let focus = initial else { throw Failure.wrongWindow }
     tracked = focus
