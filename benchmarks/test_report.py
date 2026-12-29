@@ -2,6 +2,8 @@
 import contextlib
 import csv
 import io
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -41,6 +43,19 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(first, float(rows[0]["open_ms"]))
             self.assertEqual(median, (times[9] + times[10]) / 2)
             self.assertEqual(p95, times[18])
+
+    def test_chart_contains_the_same_21_values_as_each_table_cell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "comparison.html"
+            render("--html", str(path))
+            script = path.read_text(encoding="utf-8").split("const data = ", 1)[1]
+            chart, _ = json.JSONDecoder().raw_decode(script)
+        for scenario, column in (("open", "open_ms"), ("open", "up_ms"), ("lookup", "selected_ms")):
+            rows = report.groups(scenario, read(scenario), report.SCENARIOS[scenario][2])
+            for (size, app), samples in rows.items():
+                series = chart[column][str(size)][report.APPS[app]]
+                self.assertEqual(series["points"], [float(r[column]) for r in samples])
+                self.assertEqual(series["values"], [f"{v:.2f}" for v in report.metric(samples, column)])
 
     def test_invalid_transitions_and_partial_runs_are_rejected(self):
         for field, value in [("min_band_pixels", "35"), ("frames", "0"), ("up_ms", "nan"),

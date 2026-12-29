@@ -7,7 +7,7 @@ These tests use real application windows on a single Mac. They time the actions 
 ## Test system
 
 - 29 December 2026, Apple M3 Pro, 36 GiB memory, local storage, macOS 27.2.1. All four applications ran natively on Apple silicon.
-- Rove 4.0.0 build 10, Finder 27.2, [ForkLift 4.7.9](https://binarynights.com/) and [Marta 0.8.2](https://marta.sh/). Each comparison app uses its native list or table view. ForkLift and Marta use the active left pane.
+- Rove 4.0.0 build 11, Finder 27.2, [ForkLift 4.7.9](https://binarynights.com/) and [Marta 0.8.2](https://marta.sh/). Each comparison app uses its native list or table view. ForkLift and Marta use the active left pane.
 - [Nimble Commander](https://magnumbytes.com/) did not produce a usable test window here. There is no score for it.
 - A 1,200 × 720 point window, no pointer in the capture, a single app under test at a time. Rove has its inspector open. Finder uses list view. App-specific sidebar widths, row sizes, secondary columns, animations and thumbnail policies can differ.
 - Each generated parent contains a single visible child. The children contain 1,000, 10,000 and 50,000 documents. Names and creation order are deterministic. Files have six extensions and payloads of 24–2,024 bytes. These small synthetic files do not model network drives, cloud-only documents or large media libraries.
@@ -26,7 +26,7 @@ The selected-folder pause matters. Rove can use the inspector’s directory scan
 
 For navigation the helper compares the filename area at 36–74% of window height with the settled frame. It requires a change of at least 45 intensity levels in at least 200 pixels spread over three bands. Each band must have 36 changed pixels. At least 90% of these pixels in each band must be within 26 levels of the final image and stay there through the end of sampling. For filename selection it checks the verified row, requires at least 20 changed pixels and uses a 98% match. Weak or incomplete transitions fail. A slow navigation can extend the observation window up to 45 seconds. The settling wait is outside the measured interval.
 
-Frame delivery, display refresh, other system activity and the capture itself affect the numbers. Runs are grouped by app and size. No OS caches were purged and no app was patched to skip work. The Rove helper copies the packaged app, gives the copy a temporary bundle ID and settings, removes its document and Services registrations and signs it locally. All comparisons include the UI. A ratio is the other app’s median divided by Rove’s median for that operation. The p95 is the nearest-rank 95th percentile of repeats. There is no combined speed score.
+Frame delivery, display refresh, other system activity and the capture itself affect the numbers. Runs are grouped by app and size. After optimizing the inspector, we repeated every Rove run using build 11 and kept the original comparison app recordings. The tables use one complete set per app. No OS caches were purged and no app was patched to skip work. The Rove helper copies the packaged app, gives the copy a temporary bundle ID and settings, removes its document and Services registrations and signs it locally. All comparisons include the UI. A ratio is the other app’s median divided by Rove’s median for that operation. The p95 is the nearest-rank 95th percentile of repeats. There is no combined speed score.
 
 **Command palette.** A separate [Rove-only test](../script/measure_palette.swift) presses ⌘K and Escape 12 times in a new process. It looks for the palette’s selection highlight and light pixels in the center of the upper part of the window. It measures the first frame to cross both thresholds after each press. The first press from each of three launches is reported separately. The median and p95 use all 33 remaining presses. The app’s own drawing time excludes event delivery and display latency.
 
@@ -74,12 +74,12 @@ n=1000
 To validate the complete set and calculate Markdown tables, use the standard Python library. Save new runs separately from the checked-in samples.
 
 ~~~sh
-python3 benchmarks/report.py
+python3 benchmarks/report.py --html .build/Comparison/benchmarks.html
 python3 benchmarks/report.py --logs .build/Comparison --results .build/MyResults
 python3 benchmarks/report.py --results .build/MyResults
 ~~~
 
-The first command reproduces the published tables. The others process a new comparison. The validator requires an initial sample plus 20 repeats per app and size, or two repeats for the preloading control. It rejects missing iterations, invalid timing ranges, missing transitions and unexpected filename targets.
+The first command reproduces the published tables and creates an offline chart. Open **.build/Comparison/benchmarks.html** to explore all 21 trials by action and folder size. Switch between the initial run, median and p95. The other commands process a new comparison. The validator requires an initial sample plus 20 repeats per app and size, or two repeats for the preloading control. It rejects missing iterations, invalid timing ranges, missing transitions and unexpected filename targets.
 
 Run `python3 -B benchmarks/test_report.py` to check the published tables against the recordings and test the validator on damaged copies of the data in memory.
 

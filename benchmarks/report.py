@@ -2,6 +2,7 @@
 """Verify the comparison logs and print Markdown tables. No dependencies."""
 import argparse
 import csv
+import json
 import math
 import re
 from collections import defaultdict
@@ -105,7 +106,7 @@ def report(data, column, label):
                 continue
             first, mid, tail = metric(samples, column)
             ratio = "—" if app == "rove" else f"{mid / baseline:.2f}×"
-            print(f"| {size:,} | {display} | {first:.2f} | {mid:.2f} | {tail:.2f} | {ratio} |")
+            print(f"| {size:,} | {display} | {first:,.2f} | {mid:,.2f} | {tail:,.2f} | {ratio} |")
 
 
 def palette(path):
@@ -127,11 +128,41 @@ def palette(path):
     print(f"| {first} | {len(repeats)} | {median(repeats):.2f} | {p95:.2f} |")
 
 
+def write_chart(path, data, published):
+    """Make a local, offline view from the same validated numbers as the tables."""
+    series = {}
+    for operation, column in (("open", "open_ms"), ("open", "up_ms"), ("lookup", "selected_ms")):
+        series[column] = {}
+        for size in SIZES:
+            baseline = metric(data[operation][size, "rove"], column)
+            chart = {}
+            for app, display in APPS.items():
+                rows = data[operation].get((size, app))
+                if rows:
+                    summary = metric(rows, column)
+                    chart[display] = {
+                        "points": [float(row[column]) for row in rows],
+                        "values": [f"{value:.2f}" for value in summary],
+                        "ratios": [f"{v / r:.2f}" for v, r in zip(summary, baseline)],
+                    }
+            series[column][size] = chart
+    series["control"] = {
+        size: [f"{float(row['open_ms']):.2f}" for row in data["plain"][size, "rove"]]
+        for size in SIZES
+    }
+    template = Path(__file__).with_name("comparison.html.in").read_text(encoding="utf-8")
+    if published:
+        template = template.replace("<!--SYSTEM-->", "4.0.0 · M3 Pro · 36 GiB · macOS 27.2.1")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(template.replace("/*TIMINGS*/{}", json.dumps(series)), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--logs", type=Path, help="extract CSV files from complete runs in this directory")
     parser.add_argument("--results", type=Path, help="CSV directory, required when importing new logs")
     parser.add_argument("--finder-only", action="store_true", help="compare Rove and Finder without other apps")
+    parser.add_argument("--html", type=Path, help="also save a self-contained interactive comparison")
     args = parser.parse_args()
     scenarios = SCENARIOS.copy()
     if args.finder_only:
@@ -167,6 +198,8 @@ def main():
         print(f"| {size:,} | " + " | ".join(f"{float(r['open_ms']):.2f}" for r in values) + " |")
     if (args.results / "palette.csv").is_file():
         palette(args.results / "palette.csv")
+    if args.html:
+        write_chart(args.html, data, args.results.resolve() == Path(__file__).resolve().parent / "results")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Rove · Folder benchmarks</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --page: #f5f6f8; --card: white; --ink: #171d28; --muted: #596577;
+    --line: #dfe3ea; --active: #e8f1ff; --accent: #145ac6; --point: #1869d8;
+    --finder: #127765; --fork: #ae5813; --marta: #8550a4;
+}
+@media (prefers-color-scheme:dark) {
+    :root {
+        --page: #12151a; --card: #1c2028; --ink: #f4f6fb; --muted: #b0bacc;
+        --line: #383f4c; --active: #183863; --accent: #93c0ff; --point: #75acfb;
+        --finder: #66d8bd; --fork: #ffb379; --marta: #d2a4ff;
+    }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif }
+main { width: min(1050px, 94%); margin: 0 auto; padding: 38px 0 52px }
+header, .bar, .chart-title, .legend, .brand { display: flex; align-items: center }
+.system { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0 }
+header, .bar, .chart-title { justify-content: space-between; gap: 12px; flex-wrap: wrap }
+header { padding: 0 2px 22px }
+.brand { font-size: 19px; font-weight: 750; gap: 9px; letter-spacing: -.5px }
+.brand svg { color: var(--point); width: 30px }
+a { color: var(--accent); text-underline-offset: 3px }
+h1 { margin: 0 0 5px; font-size: clamp(29px, 4vw, 40px); line-height: 1.13; letter-spacing: -.04em }
+p { margin: 0; color: var(--muted) }
+nav { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin-top: 21px }
+button, select { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; font-weight: 570 }
+button { padding: 8px 13px; white-space: nowrap }
+button:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--point); outline-offset: 3px }
+nav button { margin-bottom: -1px; border-bottom: 3px solid transparent; padding: 11px 1px; color: var(--muted) }
+nav button[aria-pressed=true] { border-color: var(--point); color: var(--accent) }
+button:hover { color: var(--accent) }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 17px; padding: 23px 26px; margin: 20px 0 14px }
+.bar { padding-bottom: 20px; border-bottom: 1px solid var(--line) }
+.options { display: flex; gap: 4px; background: var(--page); padding: 4px; border-radius: 10px }
+.options button { font-size: 14px; border-radius: 7px; color: var(--muted) }
+.options button[aria-pressed=true] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px #14243421 }
+select { font-size: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 13px }
+#intro { max-width: 760px }
+.chart-title { padding: 19px 0 2px }
+h2 { font-size: 21px; letter-spacing: -.035em; margin: 0 }
+.legend { color: var(--muted); font-size: 13px; gap: 15px; flex-wrap: wrap }
+.legend span { display: inline-flex; gap: 7px; align-items: center }
+.key { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; display: inline-block }
+.key.fill { background: currentColor; opacity: .56 }
+.key.focus { width: 10px; height: 10px; border-radius: 2px; transform: rotate(45deg); background: var(--ink); color: var(--ink) }
+#summary { margin: 4px 0 16px; font-size: 14px }
+#summary strong { color: var(--ink); font-weight: 620 }
+#chart { --app: 124px; --time: 126px; --rel: 88px; font-variant-numeric: tabular-nums }
+.row { display: grid; grid-template-columns: var(--app) minmax(0, 1fr) var(--time) var(--rel); align-items: center; padding: 0 12px }
+.head { font-size: 12px; color: var(--muted); padding-bottom: 6px; white-space: nowrap }
+.datum { height: 65px; border-bottom: 1px solid var(--line) }
+.datum.primary { background: var(--active); border-radius: 9px; border-bottom: 0 }
+.app { font-weight: 650; display: flex; align-items: center; gap: 9px }
+.app::before { content:""; background: var(--color); width: 9px; height: 9px; border-radius: 50% }
+.time, .ratio { text-align: right }
+.time { font-weight: 600 }
+.ratio { color: var(--muted); font-size: 14px }
+.head .ratio, .head .time { font-size: inherit; font-weight: inherit }
+.track { position: relative; height: 100%; margin: 0 10px }
+.grid, .dot, .tick { position: absolute; transform: translate(-50%, -50%) }
+.grid { top: 50%; width: 1px; height: 100%; background: var(--muted); opacity: .16 }
+.dot { height: 8px; width: 8px; border-radius: 50%; background: var(--color); opacity: .54 }
+.dot.first { top: 50%; opacity: 1; background: var(--card); border: 2px solid var(--color); height: 12px; width: 12px }
+.dot.highlight { top: 50%; background: var(--color); height: 13px; width: 13px; border: 2px solid var(--card); border-radius: 3px; opacity: 1; transform: translate(-50%,-50%) rotate(45deg); outline: 1px solid var(--color) }
+.axis { height: 32px }
+.tick { white-space: nowrap; top: 50%; font-size: 11px; color: var(--muted) }
+.note { font-size: 13px; margin: 8px 0 0; padding: 13px 0 0; border-top: 1px solid var(--line) }
+details { border-bottom: 1px solid var(--line); padding: 10px 4px 16px; margin-bottom: 15px }
+summary { font-weight: 600; cursor: pointer; color: var(--accent); width: fit-content }
+.scroll { overflow: auto; margin: 10px 0 }
+table { width: 100%; border-collapse: collapse; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--line) }
+th:first-child, td:first-child { text-align: left }
+td:first-child, footer { color: var(--muted) }
+footer { font-size: 13px; padding: 0 3px }
+@media (max-width:740px) {
+    main { padding-top: 22px }
+    nav { gap: 15px; font-size: 14px }
+    .panel { padding: 15px 13px }
+    .options { width: 100% }
+    .options button { flex: 1; padding: 7px 4px; font-size: 13px }
+    select { width: 100% }
+    .bar { padding-bottom: 14px }
+    .row { grid-template-columns: minmax(0,1fr) auto 69px; padding: 0 9px }
+    .datum { height: 96px; padding-top: 10px }
+    .row .track { grid-row: 2; grid-column: 1/-1; height: 58px }
+    .head span:nth-child(2) { display:none }
+    .axis .track { grid-row: 1; height: 32px }
+    .legend { gap: 10px; font-size: 12px }
+    .ratio { font-size: 13px }
+    th,td { padding: 5px; font-size: 13px }
+}
+@media (max-width:400px) {
+    nav { gap: 11px; font-size: 13px }
+    .options button { font-size: 12px }
+    .app { gap: 5px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+    <div class="brand"><svg aria-hidden="true" viewBox="0 0 32 28" fill="currentColor"><path d="M1 6a4 4 0 0 1 4-4h7l4 4h11a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4Z"/><path d="m8 16 15-6-5.8 12-1.6-5 4-4-5.1 3.3Z" fill="white"/></svg>Rove<span class="system"><!--SYSTEM--></span></div>
+    <a href="https://github.com/zcuric/Rove/tree/v4.0.0/benchmarks">Method and data ↗</a>
+</header>
+<h1>Folder benchmarks</h1>
+<p id="intro">Compare the time from the keyboard command to the visible result. Each app has one initial run and 20 repeats per folder. Shorter times are better.</p>
+<nav aria-label="Operation">
+    <button data-operation="open_ms" aria-pressed="true">Open folder</button>
+    <button data-operation="up_ms" aria-pressed="false">Go to parent</button>
+    <button data-operation="selected_ms" aria-pressed="false">Find by name</button>
+</nav>
+<section class="panel">
+    <div class="bar">
+        <div class="options" role="group" aria-label="Folder size">
+            <button data-size="1000" aria-pressed="false">1,000 files</button>
+            <button data-size="10000" aria-pressed="false">10,000 files</button>
+            <button data-size="50000" aria-pressed="true">50,000 files</button>
+        </div>
+        <select id="measure" aria-label="Measurement">
+            <option value="1">Repeat median</option>
+            <option value="2">Repeat p95</option>
+            <option value="0">Initial run</option>
+        </select>
+    </div>
+    <div class="chart-title">
+        <h2 id="title"></h2>
+        <div class="legend"><span><i class="key"></i>Initial</span><span><i class="key fill"></i>Repeats</span><span><i class="key focus"></i><b id="mark"></b></span></div>
+    </div>
+    <p id="summary" aria-live="polite"></p>
+    <div id="chart" role="table" aria-label="Timing distributions"></div>
+    <p class="note" id="note"></p>
+</section>
+<details>
+    <summary>Inspect all 21 runs in milliseconds</summary>
+    <div class="scroll"><table id="samples"></table></div>
+</details>
+<footer>Times are in milliseconds on a logarithmic scale. The ratio divides each app’s time by Rove’s time. The 95th percentile is the 19th fastest of 20 repeats. Storage caches stayed warm.</footer>
+</main>
+<script>
+const data = /*TIMINGS*/{};
+const get = id => document.getElementById(id);
+const colors = {Rove: "point", Finder: "finder", ForkLift: "fork", Marta: "marta"};
+const words = {open_ms:"Open the selected folder", up_ms:"Return to the parent", selected_ms:"Select a file by name"};
+const labels = ["Initial", "Median", "p95"];
+const output = n => Number(n).toLocaleString("en-US", { minimumFractionDigits:2, maximumFractionDigits:2 });
+function row(cells, cls, tracks) {
+    return '<div class="row '+cls+'" role="row">'+cells.map((x,i) =>
+        '<span class="'+tracks[i]+'" role="'+(cls === 'head'?'columnheader':'cell')+'">'+x+'</span>').join('')+'</div>';
+}
+function render() {
+    const operation = document.querySelector('[data-operation][aria-pressed=true]').dataset.operation;
+    const size = document.querySelector('[data-size][aria-pressed=true]').dataset.size;
+    const metric = Number(get('measure').value);
+    const group = data[operation][size];
+    const records = Object.values(group);
+    const values = records.flatMap(x=>x.points);
+    const start = Math.log10(Math.min(...values)) - 0.13;
+    const end = Math.log10(Math.max(...values)) + 0.13;
+    const x = value => (Math.log10(value) - start) * 100 / (end - start);
+    const ticks = [];
+    const spacing = window.innerWidth >= 1000 ? 8 : 13;
+    for(let i = Math.floor(start); i < Math.ceil(end); i++) {
+        for(const multiple of [1,2,5]) {
+            const tick = multiple * 10 ** i;
+            if (x(tick)>3 && x(tick)<97 && (!ticks.length || x(tick) - x(ticks[ticks.length-1]) > spacing)) ticks.push(tick);
+        }
+    }
+    const grid = ticks.map(v=>'<i class="grid" style="left:'+x(v)+'%"></i>').join('');
+    const order = Object.keys(group);
+    const rove = Number(group.Rove.values[metric]);
+    const finder = Number(group.Finder.values[metric]);
+    get('title').textContent = words[operation];
+    get('mark').textContent = labels[metric]+' time';
+    get('summary').innerHTML = 'Rove took <strong>'+output(rove)+' ms</strong> and Finder took <strong>'+output(finder)
+        +' ms</strong> with '+Number(size).toLocaleString("en-US")+' files.';
+    let chart = row(["App","Time in ms · log scale",labels[metric]+" time","Ratio"],"head",["","track","time","ratio"]);
+    order.forEach((name, i) => {
+        const record = group[name];
+        const stamp = Number(record.values[metric]);
+        const dot = (v, pos) => {
+            const label = (pos === 0 ? 'Initial run' : 'Repeat '+pos) + ' · '+Number(v).toFixed(3)+' ms';
+            const vertical = pos === 0 ? 50 : 50+((pos*7)%11-5)*6.8;
+            return '<i class="dot'+(pos===0?' first':'')+'" title="'+label+'" style="left:'+x(v)+'%;top:'+vertical+'%"></i>';
+        };
+        const points = record.points.slice(1).map((v,j)=>dot(v,j+1)).join('')+dot(record.points[0],0);
+        const marker = '<i class="dot highlight" style="left:'+x(stamp)+'%" title="'+labels[metric]+' · '+output(stamp)+' ms"></i>';
+        const style = 'style="--color:var(--'+colors[name]+')"';
+        const label = '<span class="app" '+style+'>'+name+'</span>';
+        const marks = '<span aria-hidden="true" '+style+'>'+grid+points+marker+'</span>';
+        chart += row([label,marks,output(stamp)+' ms',i===0?'—':record.ratios[metric]+'×'],
+            'datum'+(i===0?' primary':''),["","track","time","ratio"]);
+    });
+    const axis = ticks.map(v=>'<span class="tick" style="left:'+x(v)+'%">'+v.toLocaleString("en-US")+'</span>').join('');
+    get('chart').innerHTML = chart+'<div class="row axis" aria-hidden="true"><span></span><span class="track">'+axis+'</span></div>';
+    const controls = data.control[size];
+    const description = {
+        open_ms: 'The inspector can prepare a selected folder. With preloading off, a separate Rove run took '+controls[0]+' ms on its first visit, then '+controls[1]+' and '+controls[2]+' ms on repeat visits. Finder visited once to set list view before its initial timed open.',
+        up_ms: 'Each app went back to the same parent folder, which contains one visible child. The timer stops when the filename area settles.',
+        selected_ms: 'Rove filters the current folder. Finder uses type-to-select. Timing starts at the last character of a unique prefix and ends at the verified selection. Earlier input can still be processing. Spotlight is excluded.'
+    };
+    get('note').textContent = description[operation];
+    let table = '<thead><tr><th scope="col">Run</th>'+order.map(name=>'<th scope="col">'+name+'</th>').join('')+'</tr></thead><tbody>';
+    group.Rove.points.forEach((_,i) => {
+        table += '<tr><th scope="row">'+(i===0?'Initial':i)+'</th>'+
+            records.map(record=>'<td>'+record.points[i].toFixed(3)+'</td>').join('')+'</tr>';
+    });
+    get('samples').innerHTML = table+'</tbody>';
+}
+for(const button of document.querySelectorAll('button')) {
+    button.addEventListener('click', () => {
+        for(const other of button.parentElement.querySelectorAll('button')) other.setAttribute('aria-pressed',String(other===button));
+        render();
+    });
+}
+get('measure').addEventListener('change', render);
+window.matchMedia('(min-width: 1000px)').addEventListener('change', render);
+render();
+</script>
+</body>
+</html>
