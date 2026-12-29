@@ -188,6 +188,21 @@ class MeasurementTests(unittest.TestCase):
         self.assertNotIn("| ForkLift |", two_apps)
         self.assertNotIn("| Marta |", two_apps)
 
+    def test_release_archives_reproduce_every_published_table(self):
+        # A build's introduction and source links are written separately.
+        # Require the tables and counts to agree with its own samples.
+        archives = sorted((ROOT / "archive").glob("build-*/build.json"))
+        self.assertTrue(archives)
+        heading = "### Finder time divided by Rove time"
+        for fingerprint in archives:
+            folder = fingerprint.parent
+            with self.subTest(build=folder.name):
+                generated = render("--finder-only", "--results", str(folder))
+                published = (folder / "README.md").read_text()
+                self.assertIn(heading, published)
+                self.assertIn(heading, generated)
+                self.assertEqual(published.split(heading, 1)[1], generated.split(heading, 1)[1])
+
     def test_first_sample_is_separate_and_p95_is_nearest_rank(self):
         data = report.groups("open", read("open"), tuple(report.APPS))
         for rows in data.values():

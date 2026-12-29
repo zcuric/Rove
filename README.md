@@ -336,26 +336,26 @@ The [build 20 comparison](benchmarks/RESULTS.md) also includes ForkLift and Mart
 
 ### Inside Rove
 
-Build 23 passed **200 optimized Swift tests**. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
+Build 24 passed **208 optimized Swift tests** and **20 checks of the benchmark tools**. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
 
 | Local test workload | Elapsed time |
 | --- | ---: |
-| Read and index 50,000 empty files in one directory, before sorting | 52.85 ms |
-| Current folder, 21 indexed searches with one match each | 0.062 ms median |
-| Full index / last letter after a narrow prefix, same 21 names | 0.066 / 0.0053 ms median |
-| One letter matching 50,000 files, return the top 10,000 | 0.658 ms, one sample |
-| Recursive, first scan and query across 50,000 files in 100 directories | 47.68 ms |
-| Same recursive index, 21 more queries | 0.057 ms median |
-| Quick Open, first path search in the same 50,000-file tree / reopen and check 101 folders | 46.12 ms first / 1.07 ms median |
-| Sort 50,000 shuffled entries by name / modified / calculated size | 10.99 / 9.76 / 19.91 ms median |
-| Calculate the size of 20,000 files across 100 subfolders, five passes | 20.27 ms median |
-| Schedule 1,000 one-file folders, first 24 visible totals / all totals | 2.20 / 39.70 ms |
-| Inspector reuses the 24 cached totals | 0.215 ms total |
-| Refresh a visible folder after a single save, three isolated runs of five saves | 12.06–12.37 ms per-run medians |
-| ⌘K command handling, field focus and AppKit draw, 24 runs | 1.07 ms median, 1.37 ms p95 |
-| 12 different 3840 × 2160 JPEGs, first preview decode / immediate reuse | 33.63 / 0.009 ms median |
+| Read and index 50,000 empty files in one directory, before sorting | 48.50 ms |
+| Current folder, 21 indexed searches with one match each | 0.058 ms median |
+| Full index / last letter after a narrow prefix, same 21 names | 0.056 / 0.0050 ms median |
+| One letter matching 50,000 files, return the top 10,000 | 0.652 ms, one sample |
+| Recursive, first scan and query across 50,000 files in 100 directories | 47.77 ms |
+| Same recursive index, 21 more queries | 0.058 ms median |
+| Quick Open, first path search in the same 50,000-file tree / reopen and check 101 folders | 46.48 ms first / 1.06 ms median |
+| Sort 50,000 shuffled entries by name / modified / calculated size | 13.50 / 13.79 / 18.21 ms median |
+| Calculate the size of 20,000 files across 100 subfolders, five passes | 18.47 ms median |
+| Schedule 1,000 one-file folders, first 24 visible totals / all totals | 1.38 / 39.65 ms |
+| Inspector reuses the 24 cached totals | 0.254 ms total |
+| Move or undo a 4 KiB file and refresh both folder totals, 40 operations | 0.92 ms median, 1.71 ms p95 |
+| ⌘K command handling, field focus and AppKit draw, 24 runs | 1.53 ms median, 2.50 ms p95 |
+| 12 different 3840 × 2160 JPEGs, first preview decode / immediate reuse | 37.74 / 0.0095 ms median |
 
-Folder-size invalidation depends on when macOS reports a change. The same save test took **1,568 ms median** during the full suite, after generating large directory trees. The three isolated runs above capture the quieter case. [Timing samples](benchmarks/results/folder-cache-build-23.csv)
+The [folder-size test](benchmarks/FOLDER_SIZES.md) compared two caches on the same moves and undos. Waiting for macOS file events took 107.56 ms median. Sending the cache the affected paths when each operation finished reduced that to 0.92 ms. A separate direct-write test measured 7.38 ms median in the suite and 11.32 ms in a standalone run. Those times include the write and macOS notification.
 
 The Quick Open test starts with a new index on a tree the regular search test just read. It searches for `album24/ pht12345`, closes the picker index, then checks the root and all 100 subfolders on each of 21 more lookups with different numbers.
 
