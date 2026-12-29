@@ -74,6 +74,14 @@ h2 { font-size: 21px; letter-spacing: -.035em; margin: 0 }
 .axis { height: 32px }
 .tick { white-space: nowrap; top: 50%; font-size: 11px; color: var(--muted) }
 .note { font-size: 13px; margin: 8px 0 0; padding: 13px 0 0; border-top: 1px solid var(--line) }
+#rechecks caption { text-align: left; font-weight: 600; padding: 8px 0 }
+#rechecks td:first-child { white-space: normal }
+#overall td { padding: 3px }
+#overall th[scope=row] { font-weight: 500 }
+#overall button { color: var(--accent); padding: 6px 4px; min-width: 4.7em; text-align: right }
+#overall button:hover { text-decoration: underline; text-underline-offset: 3px }
+#overall button:focus-visible { outline-offset: -2px }
+#score { margin: 12px 0 0 }
 details { border-bottom: 1px solid var(--line); padding: 10px 4px 16px; margin-bottom: 15px }
 summary { font-weight: 600; cursor: pointer; color: var(--accent); width: fit-content }
 .scroll { overflow: auto; margin: 10px 0 }
@@ -110,7 +118,7 @@ footer { font-size: 13px; padding: 0 3px }
 <main>
 <header>
     <div class="brand"><svg aria-hidden="true" viewBox="0 0 32 28" fill="currentColor"><path d="M1 6a4 4 0 0 1 4-4h7l4 4h11a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4Z"/><path d="m8 16 15-6-5.8 12-1.6-5 4-4-5.1 3.3Z" fill="white"/></svg>Rove<span class="system"><!--SYSTEM--></span></div>
-    <a href="https://github.com/zcuric/Rove/tree/v4.0.0/benchmarks">Method and data ↗</a>
+    <a href="https://github.com/zcuric/Rove/tree/v4.0.1/benchmarks">Method and data ↗</a>
 </header>
 <h1>Folder benchmarks</h1>
 <p id="intro">Compare the time from the keyboard command to the visible result. Each app has one initial run and 20 repeats per folder. Shorter times are better.</p>
@@ -138,8 +146,16 @@ footer { font-size: 13px; padding: 0 3px }
     </div>
     <p id="summary" aria-live="polite"></p>
     <div id="chart" role="table" aria-label="Timing distributions"></div>
+    <div class="scroll" id="rechecks" hidden></div>
     <p class="note" id="note"></p>
 </section>
+<details>
+    <summary>All 27 comparisons with Finder</summary>
+    <p id="score"></p>
+    <div class="scroll"><table id="overall" aria-label="Finder time divided by Rove time"></table></div>
+    <p>Each ratio divides Finder’s time by Rove’s. Select a ratio to see the individual runs.
+    Counts use the recorded times before rounding and exclude the extra lookup sessions.</p>
+</details>
 <details>
     <summary>Inspect all 21 runs in milliseconds</summary>
     <div class="scroll"><table id="samples"></table></div>
@@ -202,6 +218,16 @@ function render() {
     });
     const axis = ticks.map(v=>'<span class="tick" style="left:'+x(v)+'%">'+v.toLocaleString("en-US")+'</span>').join('');
     get('chart').innerHTML = chart+'<div class="row axis" aria-hidden="true"><span></span><span class="track">'+axis+'</span></div>';
+    const extra = get('rechecks');
+    extra.hidden = operation !== 'selected_ms' || size !== '1000' || !data.rechecks.length;
+    if (!extra.hidden) {
+        const sessions = data.rechecks.map((session, i) =>
+            '<tr><td>'+ (i + 1) +' · '+ Object.keys(session)[0] +' first</td><td>'+
+            session.Rove[metric]+'</td><td>'+session.Finder[metric]+'</td></tr>');
+        extra.innerHTML = '<table><caption>Two more sessions · '+labels[metric].toLowerCase()+
+            ' time in ms</caption><thead><tr><th scope="col">Session</th><th scope="col">Rove</th>'+
+            '<th scope="col">Finder</th></tr></thead><tbody>'+sessions.join('')+'</tbody></table>';
+    }
     const controls = data.control[size];
     const description = {
         open_ms: 'The inspector can prepare a selected folder. With preloading off, a separate Rove run took '+controls[0]+' ms on its first visit, then '+controls[1]+' and '+controls[2]+' ms on repeat visits. Finder visited once to set list view before its initial timed open.',
@@ -216,14 +242,49 @@ function render() {
     });
     get('samples').innerHTML = table+'</tbody>';
 }
-for(const button of document.querySelectorAll('button')) {
+function overview() {
+    const {wins, target, total} = data.score;
+    get('score').textContent = 'Rove was faster in '+wins+' of '+total+' comparisons and reached 3× in '+target+'.';
+    let html = '<thead><tr><th scope="col">Action</th><th scope="col">Files</th>'+
+        labels.map(label=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>';
+    for (const op of document.querySelectorAll('[data-operation]')) {
+        const key = op.dataset.operation;
+        for (const option of document.querySelectorAll('[data-size]')) {
+            const size = option.dataset.size;
+            const count = Number(size).toLocaleString('en-US');
+            html += '<tr><th scope="row">'+op.textContent+'</th><td>'+count+'</td>';
+            data[key][size].Finder.ratios.forEach((value,i) => {
+                html += '<td><button data-ratio="'+key+' '+size+' '+i+'" aria-label="'+
+                    op.textContent+', '+count+' files, '+labels[i]+', '+value+'×">'+value+'×</button></td>';
+            });
+            html += '</tr>';
+        }
+    }
+    get('overall').innerHTML = html+'</tbody>';
+    get('overall').addEventListener('click', event => {
+        if (!event.target.dataset.ratio) return;
+        const [key,size,i] = event.target.dataset.ratio.split(' ');
+        const active = document.querySelector('[data-operation="'+key+'"]');
+        get('measure').value = i;
+        setActive(active);
+        setActive(document.querySelector('[data-size="'+size+'"]'));
+        render();
+        active.focus({preventScroll:true});
+        active.scrollIntoView({block:'start'});
+    });
+}
+function setActive(button) {
+    for(const other of button.parentElement.querySelectorAll('button')) other.setAttribute('aria-pressed',String(other===button));
+}
+for(const button of document.querySelectorAll('[data-operation], [data-size]')) {
     button.addEventListener('click', () => {
-        for(const other of button.parentElement.querySelectorAll('button')) other.setAttribute('aria-pressed',String(other===button));
+        setActive(button);
         render();
     });
 }
 get('measure').addEventListener('change', render);
 window.matchMedia('(min-width: 1000px)').addEventListener('change', render);
+overview();
 render();
 </script>
 </body>

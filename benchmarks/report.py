@@ -5,6 +5,7 @@ import csv
 import json
 import math
 import re
+import sys
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -13,6 +14,8 @@ APPS = {"rove": "Rove", "finder": "Finder", "fork": "ForkLift", "marta": "Marta"
 SIZES = (1000, 10000, 50000)
 NAV = ["app", "items", "iteration", "open_ms", "up_ms", "changed_pixels", "min_band_pixels", "frames"]
 LOOKUP = ["app", "items", "iteration", "target", "selected_ms", "changed_pixels"]
+RECHECK = [("rove", "finder"), ("finder", "rove")]
+OPERATIONS = (("open", "open_ms"), ("open", "up_ms"), ("lookup", "selected_ms"))
 SCENARIOS = {"open": ("navigation.csv", NAV, tuple(APPS)),
              "lookup": ("selection.csv", LOOKUP, ("rove", "finder")),
              "plain": ("without-preload.csv", NAV, ("rove",))}
@@ -23,31 +26,49 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def recording(path, test, app, n):
+    header = SCENARIOS[test][1]
+    text = path.read_text()
+    require("benchmark failed" not in text, f"Incomplete recording in {path.name}")
+    require(",".join(header) in text, f"Wrong column header in {path.name}")
+    if test != "lookup":
+        require("repeat open median" in text, f"Missing completion in {path.name}")
+    extracted = [row for row in csv.reader(text.splitlines()) if row and row[0] == app]
+    for row in extracted:
+        require(len(row) == len(header), f"Partial sample in {path.name}")
+        require(row[1] == str(n), f"Wrong count in {path.name}")
+        for column, value in zip(header, row):
+            if column == "app":
+                continue
+            pattern = r"ledger-\d{5}" if column == "target" else r"\d+(?:\.\d{3})?"
+            require(re.fullmatch(pattern, value), f"Unexpected field in {path.name}")
+    return [dict(zip(header, row)) for row in extracted]
+
+
 def export(logs, output, scenarios):
     """Extract only the known numeric row formats. Discard local diagnostic output."""
+    for optional in ("palette.csv", "recheck.csv"):
+        if optional == "recheck.csv" and (logs / "Confirm").is_dir():
+            continue
+        require(not (output / optional).exists(),
+                f"Choose a fresh CSV directory to avoid mixing new timings with {optional}")
     checked = {}
     for test, (filename, header, apps) in scenarios.items():
         rows = []
         for n in SIZES:
             for app in apps:
                 path = logs / f"release-{test}-{app}-{n}.log"
-                text = path.read_text()
-                require("benchmark failed" not in text, f"Incomplete recording in {path.name}")
-                require(",".join(header) in text, f"Wrong column header in {path.name}")
-                if test != "lookup":
-                    require("repeat open median" in text, f"Missing completion in {path.name}")
-                extracted = [row for row in csv.reader(text.splitlines())
-                             if row and row[0] == app and len(row) == len(header)]
-                for row in extracted:
-                    require(row[1] == str(n), f"Wrong count in {path.name}")
-                    for column, value in zip(header, row):
-                        if column == "app":
-                            continue
-                        pattern = r"ledger-\d{5}" if column == "target" else r"\d+(?:\.\d{3})?"
-                        require(re.fullmatch(pattern, value), f"Unexpected field in {path.name}")
-                rows.extend(dict(zip(header, row)) for row in extracted)
+                rows.extend(recording(path, test, app, n))
         groups(test, rows, apps)
         checked[filename] = (header, rows)
+    if (logs / "Confirm").is_dir():
+        rows = []
+        for trial, order in enumerate(RECHECK, 1):
+            for app in order:
+                path = logs / "Confirm" / f"lookup-{trial}-{app}.log"
+                rows.extend({"session": str(trial), **r} for r in recording(path, "lookup", app, 1000))
+        validate_recheck(rows)
+        checked["recheck.csv"] = (["session", *LOOKUP], rows)
     output.mkdir(exist_ok=True, parents=True)
     for filename, (header, rows) in checked.items():
         with (output / filename).open("w", newline="") as stream:
@@ -56,12 +77,12 @@ def export(logs, output, scenarios):
             writer.writerows(rows)
 
 
-def groups(test, rows, apps):
+def groups(test, rows, apps, sizes=SIZES):
     data = defaultdict(list)
     for row in rows:
         require(set(row) == set(SCENARIOS[test][1]) and all(row.values()), "Incomplete timing row")
         n, i = int(row["items"]), int(row["iteration"])
-        require(n in SIZES and row["app"] in apps, "Unexpected app or folder size")
+        require(n in sizes and row["app"] in apps, "Unexpected app or folder size")
         if test == "lookup":
             target = ((n * 4 // 5 + 130 + i * 7910) % n) + 7
             require(row["target"] == f"ledger-{target:05d}", "Unexpected selection target")
@@ -76,7 +97,7 @@ def groups(test, rows, apps):
         for metric in metrics:
             require(0 < float(row[metric]) < 45000, "Invalid elapsed time")
         data[n, row["app"]].append(row)
-    expected = {(n, app) for n in SIZES for app in apps}
+    expected = {(n, app) for n in sizes for app in apps}
     require(set(data) == expected, f"Unexpected cohorts for {test}")
     expected_count = 3 if test == "plain" else 21
     for key, samples in data.items():
@@ -90,6 +111,91 @@ def metric(samples, column):
     first = float(samples[0][column])
     values = sorted(float(record[column]) for record in samples[1:])
     return first, median(values), values[math.ceil(0.95 * len(values)) - 1]
+
+
+def validate_recheck(rows):
+    expected = [(str(i), app) for i, order in enumerate(RECHECK, 1) for app in order for _ in range(21)]
+    require([(r["session"], r["app"]) for r in rows] == expected, "Wrong recheck order or missing session")
+    result = []
+    for trial, order in enumerate(RECHECK, 1):
+        block = [{k: v for k, v in r.items() if k != "session"} for r in rows if r["session"] == str(trial)]
+        samples = groups("lookup", block, order, sizes=(1000,))
+        result.append({app: metric(samples[1000, app], "selected_ms") for app in order})
+    return result
+
+
+def recheck_table(path):
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        require(reader.fieldnames == ["session", *LOOKUP], "Bad recheck header")
+        sessions = validate_recheck(list(reader))
+    print("\n### Repeat the 1,000-file lookup in both orders\n")
+    print("Two additional sessions in milliseconds. Each app has one initial lookup and 20 repeats per session.")
+    print("Rows follow test order. These samples are separate from the main tables.\n")
+    print("| Session | App | Initial | Repeat median | Repeat p95 |")
+    print("| ---: | :--- | ---: | ---: | ---: |")
+    for trial, values in enumerate(sessions, 1):
+        for app, (first, mid, tail) in values.items():
+            print(f"| {trial} | {APPS[app]} | {first:.2f} | {mid:.2f} | {tail:.2f} |")
+    return sessions
+
+
+def finder_pairs(data):
+    for operation, column in OPERATIONS:
+        for size in SIZES:
+            rove = metric(data[operation][size, "rove"], column)
+            finder = metric(data[operation][size, "finder"], column)
+            yield column, size, rove, finder
+
+
+def finder_score(data):
+    total = wins = target = 0
+    for _, _, rove, finder in finder_pairs(data):
+        for ours, theirs in zip(rove, finder):
+            total += 1
+            wins += ours < theirs
+            target += ours * 3 <= theirs or math.isclose(ours * 3, theirs, rel_tol=1e-14)
+    return {"total": total, "wins": wins, "target": target}
+
+
+def finder_table(data):
+    names = {"open_ms": "Open folder", "up_ms": "Go to parent", "selected_ms": "Find by name"}
+    print("\n### Finder time divided by Rove time\n")
+    print("The 3× target means Rove took at most one third of Finder’s time.")
+    print("The initial run, median and p95 are counted separately. Any extra lookup sessions are separate.\n")
+    print("| Action | Files | Initial | Repeat median | Repeat p95 |")
+    print("| :--- | ---: | ---: | ---: | ---: |")
+    for column, size, rove, finder in finder_pairs(data):
+        cells = [f"{theirs / ours:.2f}×" for ours, theirs in zip(rove, finder)]
+        print(f"| {names[column]} | {size:,} | " + " | ".join(cells) + " |")
+    print("\nRove was faster in **{wins} of {total}** comparisons and reached 3× in **{target} of {total}**."
+          .format(**finder_score(data)))
+    print("Counts use the recorded values before rounding.")
+
+
+def check_finder(data, rechecks=()):
+    """Compare unrounded statistics without averaging away slower workloads."""
+    failures = []
+    stats = ("initial", "median", "p95")
+
+    def compare(name, rove, finder):
+        for label, ours, theirs in zip(stats, rove, finder):
+            if ours >= theirs:
+                failures.append(f"{name} {label}  Rove {ours:g} ms, Finder {theirs:g} ms")
+
+    for column, size, rove, finder in finder_pairs(data):
+        compare(f"{column} {size:,}", rove, finder)
+    total = len(OPERATIONS) * len(SIZES) * len(stats)
+    print(f"Rove beat Finder in {total - len(failures)} of {total} timing comparisons.", file=sys.stderr)
+    if rechecks:
+        prior = len(failures)
+        for trial, values in enumerate(rechecks, 1):
+            compare(f"Recheck {trial}", values["rove"], values["finder"])
+        extra = len(rechecks) * len(stats)
+        wins = extra - (len(failures) - prior)
+        print(f"Rove beat Finder in {wins} of {extra} recheck comparisons.", file=sys.stderr)
+    if failures:
+        raise SystemExit("\n".join(failures))
 
 
 def report(data, column, label):
@@ -128,10 +234,10 @@ def palette(path):
     print(f"| {first} | {len(repeats)} | {median(repeats):.2f} | {p95:.2f} |")
 
 
-def write_chart(path, data, published):
+def write_chart(path, data, published, rechecks=()):
     """Make a local, offline view from the same validated numbers as the tables."""
     series = {}
-    for operation, column in (("open", "open_ms"), ("open", "up_ms"), ("lookup", "selected_ms")):
+    for operation, column in OPERATIONS:
         series[column] = {}
         for size in SIZES:
             baseline = metric(data[operation][size, "rove"], column)
@@ -146,13 +252,18 @@ def write_chart(path, data, published):
                         "ratios": [f"{v / r:.2f}" for v, r in zip(summary, baseline)],
                     }
             series[column][size] = chart
+    series["score"] = finder_score(data)
     series["control"] = {
         size: [f"{float(row['open_ms']):.2f}" for row in data["plain"][size, "rove"]]
         for size in SIZES
     }
+    series["rechecks"] = [
+        {APPS[app]: [f"{value:.2f}" for value in values] for app, values in session.items()}
+        for session in rechecks
+    ]
     template = Path(__file__).with_name("comparison.html.in").read_text(encoding="utf-8")
     if published:
-        template = template.replace("<!--SYSTEM-->", "4.0.0 · M3 Pro · 36 GiB · macOS 27.2.1")
+        template = template.replace("<!--SYSTEM-->", "4.0.1 · M3 Pro · 36 GiB · macOS 27.2.1")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(template.replace("/*TIMINGS*/{}", json.dumps(series)), encoding="utf-8")
 
@@ -162,6 +273,8 @@ def main():
     parser.add_argument("--logs", type=Path, help="extract CSV files from complete runs in this directory")
     parser.add_argument("--results", type=Path, help="CSV directory, required when importing new logs")
     parser.add_argument("--finder-only", action="store_true", help="compare Rove and Finder without other apps")
+    parser.add_argument("--check-finder", action="store_true",
+                        help="fail if any initial, median or p95 time ties or exceeds Finder")
     parser.add_argument("--html", type=Path, help="also save a self-contained interactive comparison")
     args = parser.parse_args()
     scenarios = SCENARIOS.copy()
@@ -182,9 +295,10 @@ def main():
             if args.finder_only and test == "open":
                 rows = (r for r in reader if r["app"] not in ("fork", "marta"))
             data[test] = groups(test, rows, apps)
-    print("# Rove 4.0.0 measurements")
+    print("# Rove 4.0.1 measurements")
     print("\nSee the [test method and raw samples](README.md) for what each operation includes.")
     print("A ratio above 1 means Rove took less time. Values below 1 favor the other app.")
+    finder_table(data)
     report(data["open"], "open_ms", "Open the selected folder")
     report(data["open"], "up_ms", "Navigate back to the parent")
     report(data["lookup"], "selected_ms", "Type a unique filename prefix")
@@ -196,10 +310,15 @@ def main():
     for size in SIZES:
         values = data["plain"][size, "rove"]
         print(f"| {size:,} | " + " | ".join(f"{float(r['open_ms']):.2f}" for r in values) + " |")
+    rechecks = ()
+    if (args.results / "recheck.csv").is_file():
+        rechecks = recheck_table(args.results / "recheck.csv")
     if (args.results / "palette.csv").is_file():
         palette(args.results / "palette.csv")
     if args.html:
-        write_chart(args.html, data, args.results.resolve() == Path(__file__).resolve().parent / "results")
+        write_chart(args.html, data, args.results.resolve() == Path(__file__).resolve().parent / "results", rechecks)
+    if args.check_finder:
+        check_finder(data, rechecks)
 
 
 if __name__ == "__main__":

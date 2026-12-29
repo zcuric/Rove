@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import compare
 import report
 
 ROOT = Path(__file__).parent
@@ -27,6 +28,158 @@ def render(*flags):
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_schedule_covers_the_same_workloads_and_reverses_the_extra_pair(self):
+        steps = list(compare.schedule())
+        expected = {(test, app, n) for test, (_, _, apps) in report.SCENARIOS.items()
+                    for app in apps if app in ("rove", "finder") for n in report.SIZES}
+        self.assertEqual(len(set(name for name, *_ in steps)), 19)
+        self.assertEqual({step[1:] for step in steps[:15]}, expected)
+        self.assertEqual([app for _, _, app, _ in steps[15:]], ["rove", "finder", "finder", "rove"])
+        for _, test, app, n in steps:
+            args = compare.arguments(test, app, n)
+            self.assertEqual(args[:3], [app, str(n), "2" if test == "plain" else "20"])
+            self.assertEqual("--search" in args, test == "lookup")
+            self.assertEqual("--list" in args, app == "finder")
+            self.assertEqual("--no-preload" in args, test == "plain")
+
+    def test_runner_can_write_and_resume_all_sessions_in_an_empty_directory(self):
+        sessions = list(compare.schedule())
+        archive = {test: read(test) for test in report.SCENARIOS}
+
+        def replay(command, cwd, stdout, stderr):
+            app, n = command[1:3]
+            test = "lookup" if "--search" in command else "plain" if "--no-preload" in command else "open"
+            rows = [r for r in archive[test] if r["app"] == app and r["items"] == n]
+            raw = io.StringIO()
+            writer = csv.DictWriter(raw, fieldnames=report.SCENARIOS[test][1])
+            writer.writeheader()
+            writer.writerows(rows)
+            if test != "lookup":
+                raw.write("repeat open median " + str(report.metric(rows, "open_ms")[1]))
+            stdout.write(raw.getvalue().encode())
+            return compare.subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            destination = Path(folder)
+            with patch.object(compare.subprocess, "run", side_effect=replay) as process:
+                for _ in range(2):
+                    for step in sessions:
+                        compare.run(destination, step)
+                self.assertEqual(process.call_count, len(sessions))
+            self.assertEqual({p.relative_to(destination).as_posix() for p in destination.rglob("*") if p.is_file()},
+                             {name for name, *_ in sessions})
+            data = destination / "data"
+            render("--finder-only", "--logs", str(destination), "--results", str(data))
+            self.assertIn("Repeat the 1,000-file lookup", render("--finder-only", "--results", str(data)))
+
+    def test_interrupted_recordings_never_replace_a_complete_comparison(self):
+        step = next(compare.schedule())
+        name, test, app, n = step
+        samples = [row for row in read(test) if row["app"] == app and row["items"] == str(n)]
+        raw = io.StringIO()
+        writer = csv.DictWriter(raw, fieldnames=report.LOOKUP)
+        writer.writeheader()
+        writer.writerows(samples)
+
+        def replay(_command, cwd, stdout, stderr):
+            stdout.write(raw.getvalue().encode())
+            return compare.subprocess.CompletedProcess(_command, 0)
+
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            destination = Path(folder)
+            with patch.object(compare.subprocess, "run") as process:
+                process.return_value.returncode = 1
+                with self.assertRaises(SystemExit):
+                    compare.run(destination, step)
+                self.assertFalse((destination / name).exists())
+                self.assertEqual(len(list(destination.glob("*.partial-*"))), 1)
+                process.side_effect = replay
+                compare.run(destination, step)
+                compare.run(destination, step)
+                self.assertEqual(process.call_count, 2)
+                self.assertEqual(report.recording(destination / name, test, app, n), samples)
+
+    def test_import_never_combines_new_recordings_with_old_optional_samples(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("palette.csv", "recheck.csv"):
+                stale = root / name
+                stale.write_text("stale")
+                with self.assertRaisesRegex(ValueError, "fresh CSV directory"):
+                    report.export(root, root, report.SCENARIOS)
+                self.assertEqual(stale.read_text(), "stale")
+                stale.unlink()
+
+    def test_import_rejects_an_extra_partial_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "incomplete.log"
+            path.write_text(",".join(report.LOOKUP) + "\nrove,1000,0,ledger-00937,25.322,340\nrove,1000,1,\n")
+            with self.assertRaisesRegex(ValueError, "Partial sample"):
+                report.recording(path, "lookup", "rove", 1000)
+
+    def test_three_times_target_uses_unrounded_data_and_counts_every_statistic(self):
+        data = {}
+        for kind, column in report.OPERATIONS:
+            if kind not in data:
+                data[kind] = report.groups(kind, read(kind), report.SCENARIOS[kind][2])
+            for (_, app), rows in data[kind].items():
+                for row in rows:
+                    row[column] = "10" if app == "rove" else "30"
+        # This displays as 3.00× but misses the target by 0.001 ms.
+        data["open"][1000, "finder"][0]["up_ms"] = "29.999"
+        data["lookup"][50000, "finder"][0]["selected_ms"] = "9"
+        with contextlib.redirect_stdout(io.StringIO()) as stream:
+            report.finder_table(data)
+        rendered = stream.getvalue()
+        self.assertIn("faster in **26 of 27**", rendered)
+        self.assertIn("reached 3× in **25 of 27**", rendered)
+        self.assertIn("| Go to parent | 1,000 | 3.00× | 3.00× | 3.00× |", rendered)
+        self.assertIn("| Find by name | 50,000 | 0.90× | 3.00× | 3.00× |", rendered)
+
+    def test_strict_finder_check_catches_a_tie_or_a_single_slow_tail(self):
+        data = {}
+        for test in ("open", "lookup"):
+            groups = report.groups(test, read(test), report.SCENARIOS[test][2])
+            data[test] = groups
+            for (_, app), rows in groups.items():
+                for row in rows:
+                    for column in ("open_ms", "up_ms", "selected_ms"):
+                        if column in row:
+                            row[column] = "1" if app == "rove" else "2"
+        with contextlib.redirect_stderr(io.StringIO()) as stream:
+            report.check_finder(data)
+            self.assertIn("27 of 27", stream.getvalue())
+            data["open"][10000, "rove"][0]["up_ms"] = "2"
+            for row in data["lookup"][1000, "rove"][-2:]:
+                row["selected_ms"] = "2.001"
+            with self.assertRaises(SystemExit) as result:
+                report.check_finder(data)
+            self.assertIn("25 of 27", stream.getvalue())
+            self.assertIn("up_ms 10,000 initial", str(result.exception))
+            self.assertIn("selected_ms 1,000 p95", str(result.exception))
+            self.assertNotIn("median", str(result.exception))
+            extra = [{"rove": (9, 1, 15), "finder": (8, 2, 15)}]
+            with self.assertRaises(SystemExit) as result:
+                report.check_finder(data, extra)
+            self.assertIn("1 of 3 recheck", stream.getvalue())
+            self.assertIn("Recheck 1 initial", str(result.exception))
+            self.assertIn("Recheck 1 p95", str(result.exception))
+
+    def test_recheck_requires_two_complete_sessions_in_opposite_orders(self):
+        samples = read("lookup")
+        rows = [{"session": str(i), **row} for i, order in enumerate(report.RECHECK, 1)
+                for app in order for row in samples if row["items"] == "1000" and row["app"] == app]
+        sessions = report.validate_recheck(rows)
+        self.assertEqual(list(sessions[0]), ["rove", "finder"])
+        self.assertEqual(list(sessions[1]), ["finder", "rove"])
+        self.assertEqual(sessions[0]["rove"], sessions[1]["rove"])
+        for invalid in [rows[:-1], rows[21:42] + rows[:21] + rows[42:]]:
+            with self.assertRaises(ValueError):
+                report.validate_recheck(invalid)
+        rows[-1]["target"] = "ledger-00000"
+        with self.assertRaises(ValueError):
+            report.validate_recheck(rows)
+
     def test_published_tables_match_recordings(self):
         self.assertEqual(render(), (ROOT / "RESULTS.md").read_text())
         two_apps = render("--finder-only")
@@ -50,12 +203,31 @@ class MeasurementTests(unittest.TestCase):
             render("--html", str(path))
             script = path.read_text(encoding="utf-8").split("const data = ", 1)[1]
             chart, _ = json.JSONDecoder().raw_decode(script)
+        scores = {
+            kind: report.groups(kind, read(kind), report.SCENARIOS[kind][2])
+            for kind in ("open", "lookup")
+        }
+        self.assertEqual(chart["score"], report.finder_score(scores))
         for scenario, column in (("open", "open_ms"), ("open", "up_ms"), ("lookup", "selected_ms")):
             rows = report.groups(scenario, read(scenario), report.SCENARIOS[scenario][2])
             for (size, app), samples in rows.items():
                 series = chart[column][str(size)][report.APPS[app]]
                 self.assertEqual(series["points"], [float(r[column]) for r in samples])
                 self.assertEqual(series["values"], [f"{v:.2f}" for v in report.metric(samples, column)])
+
+    def test_chart_keeps_both_rechecks_separate_and_in_recording_order(self):
+        with (ROOT / "results" / "recheck.csv").open(newline="") as stream:
+            sessions = report.validate_recheck(list(csv.DictReader(stream)))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "comparison.html"
+            render("--html", str(path))
+            script = path.read_text(encoding="utf-8").split("const data = ", 1)[1]
+            chart, _ = json.JSONDecoder().raw_decode(script)
+        self.assertEqual(len(chart["rechecks"]), len(report.RECHECK))
+        for series, values in zip(chart["rechecks"], sessions):
+            self.assertEqual(list(series), [report.APPS[app] for app in values])
+            for app, times in values.items():
+                self.assertEqual(series[report.APPS[app]], [f"{v:.2f}" for v in times])
 
     def test_invalid_transitions_and_partial_runs_are_rejected(self):
         for field, value in [("min_band_pixels", "35"), ("frames", "0"), ("up_ms", "nan"),

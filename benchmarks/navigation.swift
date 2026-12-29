@@ -66,6 +66,12 @@ final class Sampler: NSObject, SCStreamOutput {
             }
             try await pause(300)
         }
+        let captured = queue.sync { frames }
+        let count = captured.lazy.filter { $0.ms < start }.count
+        print("Timeout. Complete frames before / after key", count, "/", captured.count - count)
+        // Distinguish a missing capture from a window that never changed.
+        // Retain the same timing and pixel requirements on every run.
+        _ = try Timing.measure(captured, start: start)
         throw Failure.unsettled
     }
 
@@ -556,6 +562,15 @@ func matches(_ title: String, _ expected: String) -> Bool {
         area.width = product == .rove ? 0.245 : 0.335
     }
     let observer = Sampler(area)
+    func transition(start: Double, minimum: Int, inside: Bool) async throws -> Timing {
+        do {
+            return try await observer.completed(start: start, minimum: minimum)
+        } catch {
+            let reached = (try? check(inside)) != nil
+            print(inside ? "Open" : "Return", "failed. Target window verified", reached)
+            throw error
+        }
+    }
     try stream.addStreamOutput(observer, type: .screen, sampleHandlerQueue: observer.queue)
     try await stream.startCapture()
     var times = [Double]()
@@ -575,15 +590,15 @@ func matches(_ title: String, _ expected: String) -> Bool {
             try check(false)
             _ = try observer.take()
             let open = product.enter(pid)
-            let first = try await observer.completed(
-                start: open, minimum: size <= 1000 ? 740 : size <= 10000 ? 1350 : 2800)
+            let first = try await transition(
+                start: open, minimum: size <= 1000 ? 740 : size <= 10000 ? 1350 : 2800, inside: true)
             try check(true)
             if i == 0, product == .marta {
                 try await verifyMarta(window, marker: folder.lastPathComponent)
                 try await pause(500)
             }
             let up = product.leave(pid)
-            let second = try await observer.completed(start: up, minimum: 650)
+            let second = try await transition(start: up, minimum: 650, inside: false)
             try check(false)
             print(
                 "\(product.rawValue),\(size),\(i),\(String(format:"%.3f",first.elapsed)),\(String(format:"%.3f",second.elapsed)),\(first.count),\(first.contrast),\(first.captured)"
