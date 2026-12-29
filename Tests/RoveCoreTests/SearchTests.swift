@@ -1,0 +1,427 @@
+import Foundation
+import RoveCore
+import XCTest
+
+final class SearchTests: XCTestCase {
+    private let fm = FileManager.default
+    private var root: URL!
+    private var index: FileIndex!
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent("Rove-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        index = FileIndex()
+    }
+
+    override func tearDownWithError() throws {
+        index = nil
+        try fm.removeItem(at: root)
+    }
+
+    @discardableResult
+    private func folder(_ path: String) throws -> URL {
+        let url = root.appendingPathComponent(path, isDirectory: true)
+        try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @discardableResult
+    private func file(_ path: String, _ size: Int = 0) throws -> URL {
+        let url = root.appendingPathComponent(path)
+        try Data(count: size).write(to: url)
+        return url
+    }
+
+    private func search(_ query: String, recursive: Bool = true, hidden: Bool = false) throws -> SearchSnapshot {
+        try index.search(root, query: query, hidden: hidden, recursive: recursive) { _ in }
+    }
+
+    private func names(_ query: String, recursive: Bool = true, hidden: Bool = false) throws -> [String] {
+        try search(query, recursive: recursive, hidden: hidden).entries.map(\.name)
+    }
+
+    func testExplicitTextSearchUsesCurrentScopeMatchesAndInvalidation() throws {
+        let a = try file("first.md")
+        let b = try file("second.txt")
+        try Data("Hello from the Rove project.\nMore text".utf8).write(to: a)
+        try Data("Hello from a different project".utf8).write(to: b)
+        _ = try folder("subfolder")
+        try Data("Rove Project in the nested folder".utf8).write(to: file("subfolder/child.md"))
+        _ = try index.list(root, hidden: false)
+        XCTAssertEqual(try names("text:hello", recursive: false).sorted(), ["first.md", "second.txt"])
+        let result = try search(#"text:"hello from the rove" ext:md"#, recursive: false)
+        XCTAssertEqual(result.entries.map(\.name), ["first.md"])
+        XCTAssertTrue(result.excerpts[a.path]?.contains("Rove project") == true)
+        XCTAssertEqual(try names("text:project text:hello", recursive: false).sorted(), ["first.md", "second.txt"])
+        XCTAssertEqual(try names(#"text:"Rove Project""#).sorted(), ["child.md", "first.md"])
+        XCTAssertEqual(try names("text:rove ext:md", recursive: false), ["first.md"])
+        XCTAssertTrue(try search("first", recursive: false).excerpts.isEmpty)
+        try Data("Updated".utf8).write(to: a)
+        index.invalidate()
+        XCTAssertTrue(try names("text:rove", recursive: false).isEmpty)
+        XCTAssertEqual(try names("text:updated", recursive: false), ["first.md"])
+    }
+
+    func testTextSearchSkipsBinaryLargeAndLinkedItemsAndCombinesTags() throws {
+        let a = try file("good.md")
+        let b = try file("other.txt")
+        try Data("Četiri čaše".utf8).write(to: a)
+        try Data("Četiri čaše".utf8).write(to: b)
+        try (a as NSURL).setResourceValue(["Project"], forKey: .tagNamesKey)
+        try Data("Četiri čaše\u{0}ignored".utf8).write(to: file("binary"))
+        try fm.createSymbolicLink(at: root.appendingPathComponent("link.txt"), withDestinationURL: a)
+        _ = try file("large.txt", 8 * 1024 * 1024 + 1)
+        let result = try search("text:ČAŠE", recursive: false)
+        XCTAssertEqual(result.entries.map(\.name).sorted(), ["good.md", "other.txt"])
+        XCTAssertGreaterThanOrEqual(result.skipped, 2)
+        XCTAssertEqual(try names("tag:project text:Četiri", recursive: false), ["good.md"])
+        XCTAssertEqual(try names("text:Četiri -ext:md", recursive: false), ["other.txt"])
+        XCTAssertEqual(try names("first text:nothing", recursive: false), [])
+    }
+
+    func testGlobsExclusionsAndMultipleDateFields() throws {
+        try file("Report A.txt")
+        try file("Report B Final.txt")
+        try file("Report 13.csv")
+        try file("Résumé 🦊.txt")
+        try file("-Dashes??")
+        try folder("Reports")
+        XCTAssertEqual(try names("*.txt -final -résumé"), ["Report A.txt"])
+        XCTAssertEqual(try names("r*p*t*?.TXT -final -resume"), ["Report A.txt"])
+        XCTAssertEqual(try names(#""Report" -ext:csv -final kind:file"#), ["Report A.txt"])
+        XCTAssertEqual(try names(#""Report" -"B Final" kind:file -*.csv"#), ["Report A.txt"])
+        XCTAssertEqual(try names("résumé*?.txt"), ["Résumé 🦊.txt"])
+        XCTAssertEqual(try names(#""-Dashes??""#), ["-Dashes??"])
+        XCTAssertEqual(try names("created:<1d -ext:txt,md ext:csv"), ["Report 13.csv"])
+        XCTAssertTrue(try names("created:>30d").isEmpty)
+        XCTAssertTrue(try names("accessed:>30d").isEmpty)
+    }
+
+    func testTagFilterCombinesWithNameAndInvalidates() throws {
+        let first = try file("One.txt")
+        let second = try file("Two.txt")
+        try file("Other.md")
+        try folder("Inside")
+        let nested = try file("Inside/Three.txt")
+        for value in [first, nested] {
+            try (value as NSURL).setResourceValue(["Review Needed", "RoveSample"], forKey: .tagNamesKey)
+        }
+        try (second as NSURL).setResourceValue(["RoveSample"], forKey: .tagNamesKey)
+        _ = try index.list(root, hidden: false)
+        XCTAssertEqual(try names(#"tag:"review needed" ext:txt"#, recursive: false), ["One.txt"])
+        XCTAssertEqual(try names(#"tag:rovesample -tag:"Review Needed""#, recursive: false), ["Two.txt"])
+        XCTAssertEqual(try names("-tag:* ext:md"), ["Other.md"])
+        XCTAssertEqual(try search("tag:*").matched, 3)
+        let result = try index.search(root, query: "tag:rovesample", hidden: false, recursive: true, limit: 1) { _ in }
+        XCTAssertEqual(result.entries.count, 1)
+        XCTAssertEqual(result.matched, 3)
+        try (nested as NSURL).setResourceValue([], forKey: .tagNamesKey)
+        index.invalidateSubfolders()
+        XCTAssertEqual(try search("tag:*").matched, 2)
+        try (second as NSURL).setResourceValue([], forKey: .tagNamesKey)
+        index.invalidate()
+        XCTAssertEqual(try names("tag:*", recursive: false), ["One.txt"])
+        XCTAssertEqual(
+            SearchSyntax.split(#"kind:file tag:"Rove Sample" "test file""#),
+            ["kind:file", #"tag:"Rove Sample""#, #""test file""#])
+    }
+
+    func testInspectorPreviewKeepsBoundedRowsAndCountsDirectRegularFiles() throws {
+        try folder("subdirectory")
+        try file("subdirectory/file", 512)
+        try file("report", 24)
+        try file(".hidden", 7)
+        try fm.createSymbolicLink(
+            at: root.appendingPathComponent("alias"), withDestinationURL: root.appendingPathComponent("report"))
+        var snapshot = try FileIndex.preview(root, hidden: false)
+        XCTAssertEqual(snapshot.count, 3)
+        XCTAssertEqual(snapshot.directBytes, 24)
+        XCTAssertEqual(snapshot.sample.first?.name, "subdirectory")
+        for i in 0..<1510 { try file("photo \(i)", 1) }
+        snapshot = try FileIndex.preview(root, hidden: true)
+        XCTAssertEqual(snapshot.count, 1514)
+        XCTAssertEqual(snapshot.directBytes, 1541)
+        XCTAssertEqual(snapshot.sample.count, 8)
+        let listing = try index.list(root, hidden: true)
+        XCTAssertEqual(FolderInventory(entries: listing).directBytes, snapshot.directBytes)
+        XCTAssertEqual(listing.count, snapshot.count)
+    }
+
+    func testBulkMetadataMatchesDisk() throws {
+        let item = try file("Ångström + 100% #test.swift", 9876)
+        try fm.setAttributes([.posixPermissions: 0o641], ofItemAtPath: item.path)
+        let stat = try fm.attributesOfItem(atPath: item.path)
+        let resource = try item.resourceValues(forKeys: [.addedToDirectoryDateKey, .contentAccessDateKey])
+        let entries = try index.list(root, hidden: true)
+        let entry = try XCTUnwrap(entries.first)
+        XCTAssertEqual(entry.size, 9876)
+        XCTAssertEqual(entry.id, item.path)
+        XCTAssertEqual(entry.id, entry.url.path)
+        XCTAssertEqual(entry.permissions, 0o641)
+        XCTAssertEqual(entry.owner, getuid())
+        let created = try XCTUnwrap(stat[.creationDate] as? Date)
+        XCTAssertEqual(try XCTUnwrap(entry.created).timeIntervalSince(created), 0, accuracy: 0.002)
+        if let date = resource.contentAccessDate {
+            XCTAssertEqual(try XCTUnwrap(entry.accessed).timeIntervalSince(date), 0, accuracy: 0.002)
+        }
+        if let date = resource.addedToDirectoryDate, date.timeIntervalSince1970 > 0 {
+            XCTAssertEqual(try XCTUnwrap(entry.added).timeIntervalSince(date), 0, accuracy: 0.002)
+        }
+    }
+
+    func testNaturalOrderAndColumnMetadata() throws {
+        for name in [
+            "File10.TXT", "File2.txt", "file002.txt", "File12345678901234567890123.txt",
+            "File9.txt", "abc", "Résumé1.md", ".env", "file100.txt",
+        ] {
+            try file(name)
+        }
+        try folder("Last.zip.dir")
+        try folder("Tool.app/Contents")
+        let list = try index.list(root, hidden: true)
+        let sorted = NameSort.sorted(list, ascending: true, foldersFirst: true)
+        XCTAssertEqual(sorted.first?.name, "Last.zip.dir")
+        XCTAssertEqual(
+            sorted.filter { $0.fileExtension.lowercased() == "txt" }.map(\.name),
+            ["File2.txt", "file002.txt", "File9.txt", "File10.TXT", "file100.txt", "File12345678901234567890123.txt"])
+        XCTAssertTrue(try XCTUnwrap(sorted.first { $0.name == "Tool.app" }).needsTotal)
+        XCTAssertEqual(sorted.first { $0.name == ".env" }?.fileExtension, "")
+        let reversed = NameSort.sorted(list, ascending: false, foldersFirst: true)
+        XCTAssertEqual(reversed.first?.name, "Last.zip.dir")
+        XCTAssertEqual(Array(reversed.dropFirst()), Array(sorted.dropFirst().reversed()))
+        let small = try index.search(root, query: "file", hidden: true, recursive: false, limit: 2) { _ in }
+        XCTAssertEqual(small.matched, 6)
+        XCTAssertEqual(small.entries.count, 2)
+    }
+
+    func testListAndRecursiveTraversal() throws {
+        let sub = try folder("Photo edits/July")
+        let photo = try file("Photo edits/July/Tokyo #5 %.HEIC", 1234)
+        let hidden = try folder(".config")
+        try file(".config/app.ini")
+        let flagged = try file("flagged")
+        var values = URLResourceValues()
+        values.isHidden = true
+        var mutableURL = flagged
+        try mutableURL.setResourceValues(values)
+        try folder("Editor.APP/Contents")
+        try file("Editor.APP/Contents/Info.plist")
+        try fm.createSymbolicLink(at: sub.appendingPathComponent("loop"), withDestinationURL: root)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: hidden)
+
+        let visible = try index.list(root, hidden: false)
+        XCTAssertEqual(Set(visible.map(\.name)), ["Editor.APP", "Photo edits", "link"])
+        XCTAssertTrue(visible.first { $0.name == "link" }?.isLink == true)
+        XCTAssertFalse(try XCTUnwrap(visible.first { $0.name == "Editor.APP" }).isDirectory)
+        XCTAssertEqual(try names("", recursive: false).count, 3)
+        XCTAssertEqual(Set(try names("kind:folder")), ["Photo edits", "July"])
+        let flat = try search("")
+        XCTAssertEqual(flat.scanned, 6)
+        XCTAssertEqual(flat.matched, 6)
+        XCTAssertEqual(flat.skipped, 0)
+        let hit = try XCTUnwrap(flat.entries.first { $0.name == photo.lastPathComponent })
+        XCTAssertEqual(hit.url.path, photo.path)
+        XCTAssertEqual(hit.size, 1234)
+        let modified = try XCTUnwrap(
+            try photo.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        XCTAssertEqual(hit.modified.timeIntervalSince(modified), 0, accuracy: 0.001)
+        XCTAssertEqual(try names("ext:ini", hidden: true), ["app.ini"])
+        XCTAssertTrue(try names("", hidden: true).contains("flagged"))
+        XCTAssertEqual(try search("", hidden: true).matched, 9)
+    }
+
+    func testModifiersAndCaseFolding() throws {
+        try file("Résumé 2024.PDF", 1001)
+        try file("Résumé 2023.md", 1000)
+        try file("Žuti čamac.pdf", 1024)
+        try file("Résumé 2024.png", 1100)
+        try folder("Résumé 2024.png.dir")
+        try file("2024.zip")
+        try file("audio.flac")
+        try file("video.mkv")
+        try file("音楽📂.wav")
+        XCTAssertEqual(try names("resume ext:.pdf,md size:>1KB"), ["Résumé 2024.PDF"])
+        XCTAssertEqual(try names("resume ext:pdf,md size:<1.001kb"), ["Résumé 2023.md"])
+        XCTAssertEqual(try names("ext:pdf size:<1kib"), ["Résumé 2024.PDF"])
+        XCTAssertEqual(try names("zuti cmc kind:document"), ["Žuti čamac.pdf"])
+        XCTAssertEqual(try names("\"resuME 2024\" kind:image"), ["Résumé 2024.png"])
+        XCTAssertTrue(try names("\"rsm\"").isEmpty)
+        XCTAssertEqual(try names("📂 kind:audio"), ["音楽📂.wav"])
+        XCTAssertEqual(try names("kind:video"), ["video.mkv"])
+        XCTAssertEqual(try names("kind:archive"), ["2024.zip"])
+        XCTAssertEqual(try names("kind:file kind:folder"), [])
+        XCTAssertEqual(try names("kind:audio ext:flac"), ["audio.flac"])
+        XCTAssertEqual(try names("size:>99999999999999999999999gb"), [])
+    }
+
+    func testRankingAndLiteralMatching() throws {
+        for name in ["debug-log.txt", "log", "learning-of-goats", "catalog.txt", "logger.txt"] {
+            try file(name)
+        }
+        XCTAssertEqual(try names("log"), ["log", "logger.txt", "debug-log.txt", "catalog.txt", "learning-of-goats"])
+        XCTAssertEqual(try names("\"log\"").count, 4)
+    }
+
+    func testWordAndInitialRanking() throws {
+        for name in [
+            "pots.md", "Project Test Suite.md", "PaymentTrackingSystem.md", "pts.md",
+            "prototype-testing.md", "sitemap.pdf", "ProjectMap.pdf",
+        ] {
+            try file(name)
+        }
+        _ = try index.list(root, hidden: false)
+        let hits = try names("pts", recursive: false)
+        XCTAssertEqual(hits.first, "pts.md")
+        XCTAssertEqual(Set(hits.dropFirst().prefix(2)), ["Project Test Suite.md", "PaymentTrackingSystem.md"])
+        XCTAssertEqual(try names("map", recursive: false), ["ProjectMap.pdf", "sitemap.pdf"])
+    }
+
+    func testListingPrimesDirectSearchAndKeepsRecursiveCacheSeparate() throws {
+        let sub = try folder("sub")
+        try file("Root.dat")
+        try file("sub/Child.dat")
+        _ = try index.list(root, hidden: false)
+        // No watcher in this fixture. A fresh directory read would include
+        // Extra.dat, proving whether the first query used the listing.
+        try file("Extra.dat")
+        XCTAssertEqual(try names("ext:dat", recursive: false), ["Root.dat"])
+        XCTAssertEqual(Set(try names("ext:dat")), ["Root.dat", "Child.dat", "Extra.dat"])
+        try file("sub/Second.dat")
+        XCTAssertEqual(try names("ext:dat", recursive: false), ["Root.dat"])
+        XCTAssertEqual(try names("ext:dat").count, 3)
+        index.invalidateSubfolders()
+        XCTAssertEqual(try names("ext:dat").count, 4)
+        XCTAssertEqual(try names("ext:dat", recursive: false), ["Root.dat"])
+
+        _ = try index.list(root, hidden: false)
+        XCTAssertEqual(try names("ext:dat", recursive: false).count, 2)
+        XCTAssertEqual(try names("ext:dat").count, 4)
+        try file("Another.dat")
+        try file("sub/Third.dat")
+        index.invalidate()
+        XCTAssertEqual(try names("ext:dat", recursive: false).count, 3)
+        XCTAssertEqual(try names("ext:dat").count, 6)
+        try file("Last.dat")
+        _ = try index.search(sub, query: "ext:dat", hidden: false, recursive: false) { _ in }
+        XCTAssertEqual(try names("ext:dat", recursive: false).count, 4)
+        XCTAssertEqual(try names("ext:dat").count, 7)
+    }
+
+    func testModifiedAgeWithOtherFilters() throws {
+        try file("New.pdf")
+        let older = try file("Older.pdf")
+        let oldest = try file("Archive.pdf")
+        let oldFolder = try folder("Archive")
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3 * 86400)], ofItemAtPath: older.path)
+        for item in [oldest, oldFolder] {
+            try fm.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -45 * 86400)], ofItemAtPath: item.path)
+        }
+        XCTAssertEqual(Set(try names("modified:<7d")), ["New.pdf", "Older.pdf"])
+        XCTAssertEqual(try names("modified:>30d ext:pdf"), ["Archive.pdf"])
+        XCTAssertEqual(try names("modified:<1w modified:>24h"), ["Older.pdf"])
+        XCTAssertEqual(try names("modified:<60m"), ["New.pdf"])
+        XCTAssertEqual(try names("modified:>30D kind:folder"), ["Archive"])
+    }
+
+    func testRefreshAndRootFailure() throws {
+        try folder("sub")
+        try file("sub/original")
+        XCTAssertEqual(try names("orig"), ["original"])
+        try file("sub/new")
+        index.invalidate()
+        XCTAssertEqual(try names("new"), ["new"])
+        XCTAssertThrowsError(try index.list(root.appendingPathComponent("missing"), hidden: false))
+        XCTAssertThrowsError(try index.list(root.appendingPathComponent("sub/new"), hidden: false))
+    }
+
+    func testCancellationAndReuse() async throws {
+        try file("visible")
+        let task = Task.detached { [index = index!, root = root!] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try index.search(root, query: "", hidden: false, recursive: true) { _ in }
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertEqual(try names("vis"), ["visible"])
+    }
+
+    /// Run separately to keep the default test suite lightweight:
+    /// ROVE_BENCHMARK=1 swift test -c release --filter SearchTests.testBenchmark
+    func testBenchmarkCurrentFolder() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_BENCHMARK"] == "1")
+        for number in 0..<50_000 {
+            let name = String(format: "Photo-%05d.jpg", number)
+            try Data().write(to: root.appendingPathComponent(name))
+        }
+        let start = ContinuousClock.now
+        let listing = try index.list(root, hidden: false)
+        let listingDuration = start.duration(to: .now)
+        XCTAssertEqual(listing.count, 50_000)
+        let previewStart = ContinuousClock.now
+        let preview = try FileIndex.preview(root, hidden: false)
+        let previewDuration = previewStart.duration(to: .now)
+        XCTAssertEqual(preview.count, listing.count)
+        XCTAssertEqual(preview.sample.count, 8)
+        print("50k bounded inspector preview \(previewDuration)")
+        var timings = [Duration]()
+        for number in 12400..<12421 {
+            let start = ContinuousClock.now
+            let result = try search("pht \(number) kind:image", recursive: false)
+            timings.append(start.duration(to: .now))
+            XCTAssertEqual(result.entries.first?.name, "Photo-\(number).jpg")
+            XCTAssertEqual(result.matched, 1)
+            XCTAssertEqual(result.scanned, 50_000)
+        }
+        let broadStart = ContinuousClock.now
+        let broad = try search("p", recursive: false)
+        let broadDuration = broadStart.duration(to: .now)
+        XCTAssertEqual(broad.matched, 50_000)
+        XCTAssertEqual(broad.entries.count, FileIndex.resultLimit)
+        print(
+            "Rove: 50,000 empty JPEG fixtures, one directory. Unsorted listing \(listingDuration). "
+                + "First search (one hit) \(timings[0]). Median of 21 distinct searches \(timings.sorted()[10]). "
+                + "One-letter search returning \(FileIndex.resultLimit) of 50,000 hits \(broadDuration).")
+    }
+
+    func testBenchmarkRecursive() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_BENCHMARK"] == "1")
+        for group in 0..<100 {
+            let folderURL = try folder("Album-\(group)")
+            for number in (group * 500)..<(group * 500 + 500) {
+                let name = String(format: "Photo-%05d.jpg", number)
+                try Data().write(to: folderURL.appendingPathComponent(name))
+            }
+        }
+        let start = ContinuousClock.now
+        let first = try search("pht 12345 kind:image")
+        let elapsed = start.duration(to: .now)
+        XCTAssertEqual(first.scanned, 50_100)
+        XCTAssertEqual(first.matched, 1)
+        XCTAssertEqual(first.entries.first?.name, "Photo-12345.jpg")
+        var timings = [Duration]()
+        for number in 12400..<12421 {
+            let start = ContinuousClock.now
+            let result = try search("pht \(number) kind:image")
+            timings.append(start.duration(to: .now))
+            XCTAssertEqual(result.entries.first?.name, "Photo-\(number).jpg")
+            XCTAssertEqual(result.matched, 1)
+        }
+        let broadStart = ContinuousClock.now
+        let broad = try search("pht ext:jpg")
+        let broadDuration = broadStart.duration(to: .now)
+        XCTAssertEqual(broad.matched, 50_000)
+        XCTAssertEqual(broad.entries.count, FileIndex.resultLimit)
+        XCTAssertEqual(Set(broad.entries.map(\.id)).count, FileIndex.resultLimit)
+        // Prefix hits must replace lower-ranking hits already in a full heap.
+        let ranked = try search("Photo-4")
+        XCTAssertGreaterThan(ranked.matched, FileIndex.resultLimit)
+        XCTAssertEqual(ranked.entries.count, FileIndex.resultLimit)
+        XCTAssertTrue(ranked.entries.allSatisfy { $0.name.hasPrefix("Photo-4") })
+        print(
+            "Rove: 50,000 empty JPEG fixtures, 100 directories. Initial scan + search \(elapsed). "
+                + "Median of 21 distinct warm searches (one hit) \(timings.sorted()[10]). "
+                + "Broad search returning \(FileIndex.resultLimit) of 50,000 hits \(broadDuration).")
+    }
+}

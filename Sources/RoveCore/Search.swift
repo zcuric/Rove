@@ -1,0 +1,359 @@
+import CRove
+import Foundation
+
+public struct FolderPreview: Sendable {
+    public let count: Int
+    public let directBytes: Int64
+    public let sample: [Entry]
+
+    public init(count: Int, directBytes: Int64, sample: [Entry]) {
+        self.count = count
+        self.directBytes = directBytes
+        self.sample = sample
+    }
+}
+
+public struct SearchSnapshot: Sendable {
+    public let entries: [Entry]
+    public let scanned: Int
+    public let matched: Int
+    public let skipped: Int
+    public let excerpts: [String: String]
+
+    public init(entries: [Entry], scanned: Int, matched: Int, skipped: Int, excerpts: [String: String] = [:]) {
+        self.excerpts = excerpts
+        self.entries = entries
+        self.scanned = scanned
+        self.matched = matched
+        self.skipped = skipped
+    }
+}
+
+/// One cache per pane. The short cache lock is separate from the cursor's
+/// scan lock so invalidating on the UI thread never waits for a directory read.
+public final class FileIndex: @unchecked Sendable {
+    public static let resultLimit = 10_000
+    private let cacheLock = NSLock()
+    private var cache: Folder?
+
+    public init() {}
+
+    /// Only small directories need a full sort for the eight inspector links.
+    /// In large ones we count everything and materialize just the visible names.
+    public static func preview(_ root: URL, hidden: Bool) throws -> FolderPreview {
+        try Task.checkCancellation()
+        let cursor = try Cursor(root: root, hidden: hidden, recursive: false)
+        let threshold: UInt32 = 1_500
+        rove_limit_preview(cursor.handle, threshold)
+        while try cursor.step() { try Task.checkCancellation() }
+        let result = rove_preview(cursor.handle)
+        let small = result.count <= threshold
+        let sample = try cursor.entries(count: small ? cursor.count : min(cursor.count, 8)) { $0 }
+        let sorted = small ? NameSort.sorted(sample, ascending: true, foldersFirst: true) : sample
+        return FolderPreview(count: Int(result.count), directBytes: result.bytes, sample: Array(sorted.prefix(8)))
+    }
+
+    /// The inspector needs only eight names. On a local disk it can hand the
+    /// same scan to the browser. Cap retained metadata even if a directory
+    /// grows during enumeration. A truncated cursor is never searchable.
+    public func preparePreview(_ root: URL, hidden: Bool, limit: Int) throws
+        -> (preview: FolderPreview, listing: [Entry]?)
+    {
+        try Task.checkCancellation()
+        let cursor = try Cursor(root: root, hidden: hidden, recursive: false)
+        rove_limit_preview(cursor.handle, UInt32(clamping: max(8, limit)))
+        while try cursor.step() { try Task.checkCancellation() }
+        let info = rove_preview(cursor.handle)
+        let count = Int(info.count)
+        guard count <= limit, cursor.count == info.count else {
+            let sample = try cursor.entries(count: min(cursor.count, 8)) { $0 }
+            return (FolderPreview(count: count, directBytes: info.bytes, sample: sample), nil)
+        }
+        let entries = try cursor.entries(count: cursor.count) { $0 }
+        let slot = folder(root, hidden: hidden, refresh: true).direct
+        slot.scanLock.withLock {
+            cursor.listing = entries
+            slot.cursor = cursor
+            slot.finished = true
+        }
+        return (FolderPreview(count: count, directBytes: info.bytes, sample: Array(entries.prefix(8))), entries)
+    }
+
+    public func invalidate() {
+        let old = cacheLock.withLock {
+            defer { cache = nil }
+            return cache
+        }
+        if let old {
+            // Releasing thousands of URL objects can stall keyboard input.
+            DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
+        }
+    }
+
+    /// A deep edit doesn't change the list currently on screen. Drop just the
+    /// recursive snapshot so the next "Subfolders" search sees that edit.
+    public func invalidateSubfolders() {
+        let old = cacheLock.withLock {
+            defer { cache?.tree = nil }
+            return cache?.tree
+        }
+        if let old {
+            DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
+        }
+    }
+
+    private func folder(_ root: URL, hidden: Bool, refresh: Bool = false) -> Folder {
+        cacheLock.withLock {
+            if !refresh, let cache, cache.root == root, cache.hidden == hidden { return cache }
+            let next = Folder(root: root, hidden: hidden)
+            cache = next
+            return next
+        }
+    }
+
+    /// Browsing the folder also builds the search index. Keep the entries in
+    /// their original row order so a keystroke needs no I/O or URL parsing.
+    public func list(_ root: URL, hidden: Bool) throws -> [Entry] {
+        try Task.checkCancellation()
+        let slot = folder(root, hidden: hidden, refresh: true).direct
+        return try slot.scanLock.withLock {
+            try Task.checkCancellation()
+            let cursor = try Cursor(root: root, hidden: hidden, recursive: false)
+            slot.cursor = cursor
+            do {
+                while try cursor.step() { try Task.checkCancellation() }
+            } catch {
+                if !(error is CancellationError) { slot.cursor = nil }
+                throw error
+            }
+            slot.finished = true
+            let entries = try cursor.entries(count: cursor.count) { $0 }
+            cursor.listing = entries
+            return entries
+        }
+    }
+
+    /// Call from a background task. Progress is delivered synchronously on that
+    /// task. A cancelled cursor is resumable by a later query of the same scope.
+    public func search(
+        _ root: URL, query: String, hidden: Bool, recursive: Bool, limit: Int = FileIndex.resultLimit,
+        progress: @escaping @Sendable (SearchSnapshot) -> Void
+    ) throws -> SearchSnapshot {
+        try Task.checkCancellation()
+        let current = folder(root, hidden: hidden)
+        let slot: Cache =
+            recursive
+            ? cacheLock.withLock {
+                if let tree = current.tree { return tree }
+                let tree = Cache()
+                current.tree = tree
+                return tree
+            } : current.direct
+        let limit = min(Self.resultLimit, max(1, limit))
+        let compiled = try SearchQuery(query, limit: limit)
+        return try slot.scanLock.withLock {
+            try Task.checkCancellation()
+            // Browser watches catch direct changes. Also bound staleness when a
+            // different app modifies a deeply nested item outside that watch.
+            if slot.cursor == nil || slot.expires < .now {
+                slot.cursor = try Cursor(root: root, hidden: hidden, recursive: recursive)
+            }
+            guard let cursor = slot.cursor else { throw POSIXError(.ENOMEM) }
+            let needsFilter = !compiled.contents.isEmpty || !compiled.tags.isEmpty
+            let filter = needsFilter ? FilePredicate(cursor, query: compiled) : nil
+            let batch: UInt32 = !compiled.contents.isEmpty ? 8 : needsFilter ? 96 : 8192
+            var evaluated: UInt32 = 0
+            var nextReport = ContinuousClock.now.advanced(by: .milliseconds(36))
+            do {
+                repeat {
+                    try Task.checkCancellation()
+                    let high = min(cursor.count, evaluated + batch)
+                    if evaluated < high {
+                        if let filter {
+                            filter.evaluate(from: evaluated, to: high)
+                        } else {
+                            rove_evaluate(compiled.handle, cursor.handle, evaluated, high)
+                        }
+                        evaluated = high
+                    }
+                    if ContinuousClock.now >= nextReport {
+                        progress(
+                            try cursor.snapshot(compiled, scanned: evaluated, limit: min(limit, 256), capacity: limit))
+                        try Task.checkCancellation()
+                        nextReport = .now.advanced(by: .milliseconds(150))
+                    }
+                    if evaluated == cursor.count, try !cursor.step() { break }
+                } while true
+                if recursive && !slot.finished {
+                    slot.expires = .now.addingTimeInterval(30)
+                }
+                slot.finished = true
+                return try cursor.snapshot(compiled, scanned: evaluated, limit: limit, capacity: limit)
+            } catch {
+                if error is CancellationError {
+                    if recursive && !slot.finished { slot.expires = .now.addingTimeInterval(30) }
+                } else {
+                    slot.cursor = nil
+                }
+                throw error
+            }
+        }
+    }
+
+    // Independent locks let a direct search start even while a cancelled
+    // recursive scan is finishing a slow filesystem call in a subfolder.
+    private final class Folder: @unchecked Sendable {
+        let root: URL
+        let hidden: Bool
+        let direct = Cache()
+        var tree: Cache?  // Only read or swapped under cacheLock.
+        init(root: URL, hidden: Bool) {
+            self.root = root
+            self.hidden = hidden
+        }
+    }
+
+    private final class Cache: @unchecked Sendable {
+        let scanLock = NSLock()
+        var cursor: Cursor? { didSet { finished = false } }
+        var finished = false
+        var expires = Date.distantFuture
+    }
+}
+
+private final class Cursor {
+    let handle: OpaquePointer
+    let root: URL
+    var listing: [Entry]?
+    var untagged = IndexSet()
+    var textIndex: TextSearch?
+    var tagsByRow = [UInt32: [String]]()
+    var count: UInt32 { rove_count(handle) }
+
+    init(root: URL, hidden: Bool, recursive: Bool) throws {
+        self.root = root
+        guard let index = rove_create(root.path, hidden, recursive) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSFilePathErrorKey: root.path])
+        }
+        handle = index
+    }
+
+    deinit { rove_destroy(handle) }
+
+    func step() throws -> Bool {
+        let result = rove_step(handle)
+        if result < 0 {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(-result), userInfo: [NSFilePathErrorKey: root.path])
+        }
+        return result != 0
+    }
+
+    func entries(count: UInt32, row: (UInt32) -> UInt32) throws -> [Entry] {
+        var result = [Entry]()
+        result.reserveCapacity(Int(count))
+        if let listing {
+            for i in 0..<count {
+                if i % 256 == 0 { try Task.checkCancellation() }
+                result.append(listing[Int(row(i))])
+            }
+            return result
+        }
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        for i in 0..<count {
+            if i % 256 == 0 { try Task.checkCancellation() }
+            let info = rove_read(handle, row(i), &path)
+            result.append(Entry(path: String(cString: path), metadata: info))
+        }
+        return result
+    }
+
+    func snapshot(_ query: SearchQuery, scanned: UInt32, limit: Int, capacity: Int) throws -> SearchSnapshot {
+        try Task.checkCancellation()
+        let matched = Int(rove_match_count(query.handle))
+        var ranked = [RoveHit](repeating: RoveHit(), count: min(matched, capacity))
+        rove_ranked(query.handle, &ranked)
+        let hits = try entries(count: UInt32(min(limit, ranked.count))) { ranked[Int($0)].row }
+        var excerpts = [String: String]()
+        if !query.contents.isEmpty, let textIndex {
+            for i in hits.indices {
+                if let snippet = textIndex.excerpts[ranked[i].row] { excerpts[hits[i].id] = snippet }
+            }
+        }
+        return SearchSnapshot(
+            entries: hits, scanned: Int(scanned), matched: matched,
+            skipped: Int(rove_skipped(handle)) + query.skipped, excerpts: excerpts)
+    }
+}
+
+/// Runs only for explicit tag or text predicates, under the same cursor lock as
+/// normal matching. Read metadata after the cheap filters and before the
+/// top-k cutoff so a tagged item beyond the first 10,000 rows is discoverable.
+private final class FilePredicate {
+    let cursor: Cursor
+    let query: SearchQuery
+    private var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+    init(_ cursor: Cursor, query: SearchQuery) {
+        self.cursor = cursor
+        self.query = query
+        if !query.contents.isEmpty {
+            if cursor.textIndex == nil { cursor.textIndex = TextSearch() }
+            cursor.textIndex?.prepare(query.contents)
+        }
+    }
+    func evaluate(from start: UInt32, to end: UInt32) {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        withExtendedLifetime(self) {
+            rove_evaluate_filtered(
+                query.handle, cursor.handle, start, end,
+                { row, context in
+                    guard let context, !Task.isCancelled else { return false }
+                    return Unmanaged<FilePredicate>.fromOpaque(context).takeUnretainedValue().matches(row)
+                }, context)
+        }
+    }
+
+    private func matches(_ row: UInt32) -> Bool {
+        if !query.tags.isEmpty && !matchTags(row) { return false }
+        if query.contents.isEmpty { return true }
+        return cursor.textIndex?.matches(row, query: query) {
+            if let listing = cursor.listing { return listing[Int(row)] }
+            let metadata = rove_read(cursor.handle, row, &path)
+            return Entry(path: String(cString: path), metadata: metadata)
+        } == true
+    }
+
+    private func matchTags(_ row: UInt32) -> Bool {
+        let tags: [String]
+        if cursor.untagged.contains(Int(row)) {
+            tags = []
+        } else if let cached = cursor.tagsByRow[row] {
+            tags = cached
+        } else {
+            let url: URL
+            if let listing = cursor.listing {
+                let item = listing[Int(row)]
+                guard !item.isLink else { return false }
+                url = item.url
+            } else {
+                let metadata = rove_read(cursor.handle, row, &path)
+                guard !metadata.link else { return false }
+                url = URL(fileURLWithPath: String(cString: path), isDirectory: metadata.directory)
+            }
+            do {
+                tags = try (url.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []).map { $0.lowercased() }
+                if tags.isEmpty {
+                    cursor.untagged.insert(Int(row))
+                } else if cursor.tagsByRow.count < 50_000 {
+                    cursor.tagsByRow[row] = tags
+                }
+            } catch {
+                query.skipped += 1
+                return false
+            }
+        }
+        return query.tags.allSatisfy { term in
+            let includes = term.name == "*" ? !tags.isEmpty : tags.contains(term.name)
+            return includes != term.excluding
+        }
+    }
+}

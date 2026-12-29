@@ -1,0 +1,889 @@
+import AppKit
+import Observation
+import RoveCore
+
+let home = FileManager.default.homeDirectoryForCurrentUser
+let rootDisk = URL(fileURLWithPath: "/", isDirectory: true)
+let defaults: UserDefaults = {
+    if ProcessInfo.processInfo.processName.contains("xctest") || NSClassFromString("XCTestCase") != nil {
+        return UserDefaults(suiteName: "local.rove.tests.\(ProcessInfo.processInfo.processIdentifier)")!
+    }
+    return .standard
+}()
+
+extension URL {
+    var displayName: String { path == "/" ? driveName : lastPathComponent }
+    var compactPath: String {
+        if path == home.path { return "~" }
+        return path.hasPrefix(home.path + "/") ? "~" + path.dropFirst(home.path.count) : path
+    }
+    var directory: Bool {
+        var flag: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &flag) && flag.boolValue
+    }
+    static func folder(_ path: String) -> URL {
+        URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL
+    }
+}
+
+let driveName = (try? rootDisk.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? "Macintosh HD"
+
+extension Entry {
+    var kind: String {
+        if isLink { return "Alias" }
+        if isDirectory { return "Folder" }
+        let ext = fileExtension.lowercased()
+        switch ext {
+        case "app": return "Application"
+        case "zip", "rar", "7z", "gz", "tar", "bz2": return "Archive"
+        case "png", "jpg", "jpeg", "tiff", "webp", "heic", "gif", "svg", "bmp", "avif":
+            return ext.uppercased() + " image"
+        case "mp3", "wav", "aiff", "m4a", "flac", "aac": return "Audio"
+        case "mp4", "mov", "mkv", "avi", "m4v": return "Movie"
+        case "md": return "Markdown"
+        case "pdf": return "PDF"
+        case "txt": return "Plain text"
+        case "": return "File"
+        default: return ext.prefix(9).uppercased() + " file"
+        }
+    }
+}
+
+final class DirectoryWatch {
+    let source: DispatchSourceFileSystemObject
+    init?(_ url: URL, onChange: @escaping () -> Void) {
+        let fd = open(url.path, O_EVTONLY)
+        guard fd >= 0 else { return nil }
+        source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main)
+        source.setEventHandler(handler: onChange)
+        source.setCancelHandler { close(fd) }
+        source.resume()
+    }
+    deinit { source.cancel() }
+}
+
+struct Location {
+    var root: URL
+    var query = ""
+    var recursive = false
+    var flat = false
+    var searching: Bool { flat || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
+@Observable @MainActor
+final class Pane: Identifiable {
+    nonisolated let id = UUID()
+    // Reading the current path or search mode must not subscribe every
+    // breadcrumb, tab and sidebar row to every character typed.
+    private(set) var root: URL
+    private(set) var searching = false
+    private var expression = ""
+    private var includesChildren = false
+    private(set) var flat = false
+    private(set) var spot: Location {
+        get { Location(root: root, query: expression, recursive: includesChildren, flat: flat) }
+        set {
+            if root != newValue.root { root = newValue.root }
+            if expression != newValue.query { expression = newValue.query }
+            if includesChildren != newValue.recursive { includesChildren = newValue.recursive }
+            if flat != newValue.flat { flat = newValue.flat }
+            let active = newValue.searching
+            if active != searching { searching = active }
+        }
+    }
+    var query: String {
+        get { expression }
+        set {
+            guard newValue != expression else { return }
+            let wasSearching = searching
+            spot.query = newValue
+            if !wasSearching || !searching { searchOrder = .relevance }
+            if !searching { includesChildren = false }
+            reload(reset: true, typing: true)
+        }
+    }
+    var recursive: Bool {
+        get { includesChildren }
+        set {
+            spot.recursive = newValue
+            spot.flat = false
+            reload(reset: true)
+        }
+    }
+    var iconSize: CGFloat = CGFloat(defaults.object(forKey: "iconSize") as? Double ?? 96) {
+        didSet { if !rememberView() { defaults.set(Double(iconSize), forKey: "iconSize") } }
+    }
+    var mode: BrowserMode {
+        didSet {
+            guard !applyingView else { return }
+            if mode != .list { collapseAll() }
+            if !rememberView() {
+                defaults.set(mode.rawValue, forKey: "browserMode")
+                defaults.set(mode == .grid, forKey: "grid")
+            }
+            configureSizes()
+            focus()
+        }
+    }
+    var grid: Bool {
+        get { mode == .grid }
+        set { mode = newValue ? .grid : .list }
+    }
+    var displayMode: BrowserMode {
+        if let spring { return spring.mode }
+        return searching && mode == .columns ? .list : mode
+    }
+    var hidden: Bool { didSet { refresh() } }
+    var foldersFirst: Bool {
+        didSet {
+            defaults.set(foldersFirst, forKey: "foldersFirst")
+            unfiltered = nil
+            resort()
+        }
+    }
+    var order: Order = .name { didSet { rememberView() } }
+    var ascending = true { didSet { rememberView() } }
+    var searchOrder: Order = .relevance
+    var searchAscending = true
+    var sort: Order { searching ? searchOrder : order }
+    var asc: Bool { searching ? searchAscending : ascending }
+    var rows = [Entry]()
+    private var selectedRows = IndexSet()
+    var selection: IndexSet {
+        get {
+            let committed = selectedRows
+            return calculatingMatches ? [] : committed
+        }
+        set { selectedRows = newValue }
+    }
+    var firstSelected: Entry? {
+        guard let index = selection.first, rows.indices.contains(index) else { return nil }
+        return rows[index]
+    }
+    var selected: [Entry] { selection.compactMap { rows.indices.contains($0) ? rows[$0] : nil } }
+    var revision = 0
+    var columns = defaults.stringArray(forKey: "columns")?.compactMap(Order.init(rawValue:)) ?? Order.standard {
+        didSet {
+            guard !applyingView else { return }
+            if !rememberView() { defaults.set(columns.map(\.rawValue), forKey: "columns") }
+            configureSizes()
+        }
+    }
+    var adaptiveColumns = defaults.object(forKey: "adaptiveColumns") as? Bool ?? true {
+        didSet { if !rememberView() { defaults.set(adaptiveColumns, forKey: "adaptiveColumns") } }
+    }
+    var listThumbnails = defaults.object(forKey: "listThumbnails") as? Bool ?? true {
+        didSet { defaults.set(listThumbnails, forKey: "listThumbnails") }
+    }
+    var autoSize = defaults.object(forKey: "autoSize") as? Bool ?? true {
+        didSet {
+            defaults.set(autoSize, forKey: "autoSize")
+            configureSizes()
+        }
+    }
+    var inventoryVersion = 0
+    var childPreviewVersion = 0
+    @ObservationIgnored var inventory = FolderInventory(paths: [])
+    @ObservationIgnored var viewport = [String]()
+    @ObservationIgnored var displayed = false
+    @ObservationIgnored private var needsRefresh = false
+    @ObservationIgnored private var pendingSelection: [URL]?
+    @ObservationIgnored var refreshSize: ((String) -> Void)?
+    @ObservationIgnored var reordering: Task<Void, Never>?
+    @ObservationIgnored var sizeTimer: Task<Void, Never>?
+    @ObservationIgnored var sortAgain = false
+    @ObservationIgnored var sortID = UUID()
+    @ObservationIgnored private var unfilteredInventory = FolderInventory(paths: [])
+    @ObservationIgnored var ranked: [Entry]?
+
+    var scrollReset = 0
+    var reveal = 0
+    private var busy = false
+    // Keep an in-memory search from laying out a spinner, a zero count
+    // and an empty inspector just to replace all three on the next turn.
+    @ObservationIgnored private var calculatingMatches = false
+    var loading: Bool {
+        get { busy || calculatingMatches }
+        set {
+            calculatingMatches = false
+            busy = newValue
+        }
+    }
+    var error: String?
+    var scanned = 0
+    var matched = 0
+    var skipped = 0
+    var past = [Location]()
+    var future = [Location]()
+    @ObservationIgnored var unfiltered: [Entry]?
+    @ObservationIgnored var outline: FolderOutline?
+    @ObservationIgnored var excerpts = [String: String]()
+    var expanded = Set<String>()
+    @ObservationIgnored private var requestID = UUID()
+    @ObservationIgnored private var beforeFirstMatch = false
+    @ObservationIgnored private var pendingArrows = 0
+    @ObservationIgnored private var submit: (() -> Void)?
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var debounce: Task<Void, Never>?
+    @ObservationIgnored private var watcher: DirectoryMonitor?
+    @ObservationIgnored private(set) var index = FileIndex()
+    @ObservationIgnored weak var listView: NSView?
+    @ObservationIgnored weak var owner: Workspace?
+    @ObservationIgnored private var applyingView = false
+    @ObservationIgnored private var baselineView: TabState.Side?
+
+    init(_ url: URL, grid: Bool? = nil, mode: BrowserMode? = nil) {
+        root = url
+        let saved = BrowserMode(rawValue: defaults.string(forKey: "browserMode") ?? "")
+        self.mode = mode ?? grid.map { $0 ? .grid : .list } ?? saved ?? (defaults.bool(forKey: "grid") ? .grid : .list)
+        hidden = defaults.bool(forKey: "hidden")
+        foldersFirst = defaults.object(forKey: "foldersFirst") as? Bool ?? true
+        baselineView = TabState.Side(self)
+        restoreFolderView()
+    }
+
+    @discardableResult private func rememberView() -> Bool {
+        guard !applyingView else { return true }
+        let preferences = Preferences.shared
+        if preferences.rememberFolderViews {
+            preferences.setFolderView(TabState.Side(self))
+            return true
+        }
+        baselineView = TabState.Side(self)
+        return false
+    }
+
+    /// Apply a complete view before the first read. This deliberately bypasses
+    /// global defaults, focus requests and sizing on the outgoing folder.
+    func applyView(_ view: TabState.Side) {
+        applyingView = true
+        defer { applyingView = false }
+        mode = view.mode ?? (view.grid ? .grid : .list)
+        order = view.order == .relevance ? .name : view.order
+        ascending = view.ascending
+        if view.columns.contains(.name), !view.columns.contains(.relevance),
+            Set(view.columns).count == view.columns.count
+        {
+            columns = view.columns
+            adaptiveColumns = view.adaptive
+        }
+        if let size = view.iconSize { iconSize = min(176, max(56, size)) }
+        if !Preferences.shared.rememberFolderViews { baselineView = TabState.Side(self) }
+    }
+
+    private func restoreFolderView() {
+        let preferences = Preferences.shared
+        guard preferences.rememberFolderViews,
+            let view = preferences.folderViews.first(where: { $0.path == root.path }) ?? baselineView
+        else { return }
+        applyView(view)
+    }
+
+    deinit {
+        work?.cancel()
+        debounce?.cancel()
+        reordering?.cancel()
+        sizeTimer?.cancel()
+    }
+
+    func focus() {
+        DispatchQueue.main.async { [weak self] in
+            if let self, self.displayed, let owner = self.owner, owner.pane === self,
+                let view = self.listView, let window = view.window, window.attachedSheet == nil,
+                !owner.palette.visible, owner.gallery == nil, owner.assistant == nil
+            {
+                window.makeFirstResponder(view)
+            }
+        }
+    }
+
+    func activate() { owner?.activate(self) }
+    func start() {
+        displayed = true
+        owner?.sizes.observe(id) { [weak self] path in
+            guard let self, self.viewport.contains(path) else { return }
+            self.refreshSize?(path)
+            if self.sort.usesTotals && !SizePolicy.automatic(path) { self.scheduleSizeSort() }
+        }
+        let first = watcher == nil
+        if first { watch() }
+        if needsRefresh || first {
+            reload(reset: first && rows.isEmpty, invalidate: needsRefresh, select: pendingSelection)
+            needsRefresh = false
+            pendingSelection = nil
+        } else {
+            configureSizes()
+        }
+    }
+
+    func leave() {
+        finishSpring(accepted: false)
+        displayed = false
+        owner?.sizes.observe(id, nil)
+        owner?.sizes.untrack(id)
+        sizeTimer?.cancel()
+        sizeTimer = nil
+        if loading || debounce != nil || reordering != nil {
+            needsRefresh = true
+            debounce?.cancel()
+            debounce = nil
+            reordering?.cancel()
+            reordering = nil
+            sortID = UUID()
+            stop()
+        }
+    }
+
+    /// A hidden tab keeps its ready-to-display rows. Changes coalesce to a
+    /// single refresh next time it appears, even during a build or bulk copy.
+    func refresh(select: [URL]? = nil) {
+        debounce?.cancel()
+        debounce = nil
+        guard displayed else {
+            needsRefresh = true
+            if let select { pendingSelection = select }
+            return
+        }
+        reload(invalidate: true, select: select)
+    }
+
+    /// Keep a moved tab in place, without synthesizing a new history entry or
+    /// stealing focus from the window that initiated the operation.
+    func follow(_ moves: FileRelocations) -> [URL]? {
+        func update(_ locations: inout [Location]) {
+            for index in locations.indices {
+                if let path = moves.replacement(for: locations[index].root.path) {
+                    locations[index].root = .folder(path)
+                }
+            }
+        }
+        if !past.isEmpty { update(&past) }
+        if !future.isEmpty { update(&future) }
+        let next = moves.replacement(for: root.path)
+        let branches = Set(expanded.map { moves.replacement(for: $0) ?? $0 })
+        let movedSelection = firstSelected.map { moves.replacement(for: $0.id) != nil } ?? false
+        guard next != nil || branches != expanded || movedSelection else { return nil }
+        let keep = (pendingSelection ?? selected.map(\.url)).map(moves.updated)
+        expanded = branches
+        outline = nil
+        if let next {
+            stop()
+            spot.root = .folder(next)
+            watcher = nil
+            if displayed { watch() }
+            // Stale rows may now identify different files after a swap.
+            rows = []
+            selection = []
+            ranked = nil
+            unfiltered = nil
+            excerpts = [:]
+            revision &+= 1
+            owner?.sizes.untrack(id)
+        }
+        return keep
+    }
+
+    private func watch(_ existing: DirectoryMonitor? = nil) {
+        watcher = existing ?? DirectoryMonitor(root)
+        // Directory descriptors miss edits to the contents of existing files.
+        let path = root.path
+        let prefix = path == "/" ? "/" : path + "/"
+        let alias = prefix.hasPrefix("/tmp/") || prefix.hasPrefix("/var/") || prefix.hasPrefix("/etc/")
+        let physical = alias ? "/private" + prefix : prefix
+        watcher?.onChange = { [weak self] paths in
+            guard let self, self.root.path == path, !self.needsRefresh else { return }
+            if self.searching && self.recursive
+                || paths?.contains(where: { path in
+                    let start = alias && path.hasPrefix(physical) ? physical : prefix
+                    guard path.hasPrefix(start) else { return false }
+                    let relative = path.dropFirst(start.count)
+                    guard let end = relative.lastIndex(of: "/") else { return true }
+                    return !self.expanded.isEmpty && self.expanded.contains(prefix + relative[..<end])
+                }) != false
+            {
+                self.changed()
+            } else {
+                self.index.invalidateSubfolders()
+                // Updating a file inside the selected child need not reload
+                // the entire parent. Refresh just its immediate preview.
+                if self.displayed, let selected = self.firstSelected, selected.isDirectory, let paths {
+                    let child = selected.id + "/"
+                    let resolved = alias ? "/private" + child : child
+                    if paths.contains(where: { event in
+                        let start = alias && event.hasPrefix(resolved) ? resolved : child
+                        guard event.hasPrefix(start) else { return false }
+                        return !event.dropFirst(start.count).contains("/")
+                    }) {
+                        self.owner?.library.history.invalidate(selected.id)
+                        self.childPreviewVersion &+= 1
+                    }
+                }
+            }
+        }
+    }
+
+    private func changed() {
+        guard displayed else {
+            needsRefresh = true
+            return
+        }
+        debounce?.cancel()
+        debounce = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            self?.debounce = nil
+            self?.refresh()
+        }
+    }
+
+    private struct SpringOrigin {
+        let location: Location
+        let mode: BrowserMode
+        let selected: [URL]
+        let expanded: Set<String>
+    }
+    private var spring: SpringOrigin?
+
+    /// A spring-loaded pane keeps its NSDraggingDestination alive. Defer
+    /// history, recent folders and per-folder layouts until a drop succeeds.
+    func springOpen(_ folder: URL) {
+        guard folder.path != root.path else { return }
+        if spring == nil {
+            spring = SpringOrigin(location: spot, mode: displayMode, selected: selected.map(\.url), expanded: expanded)
+        }
+        expanded.removeAll()
+        outline = nil
+        debounce?.cancel()
+        spot = Location(root: folder)
+        watch()
+        reload(reset: true, invalidate: true)
+    }
+
+    func finishSpring(accepted: Bool) {
+        guard let origin = spring else { return }
+        spring = nil
+        if accepted {
+            past.append(origin.location)
+            if past.count > 120 { past.removeFirst() }
+            future.removeAll()
+            searchOrder = .relevance
+            owner?.record(root)
+            if Preferences.shared.rememberFolderViews {
+                restoreFolderView()
+                reload(reset: true)
+            }
+        } else {
+            debounce?.cancel()
+            spot = origin.location
+            expanded = origin.expanded
+            outline = nil
+            watch()
+            reload(reset: true, invalidate: true, select: origin.selected)
+        }
+    }
+
+    func go(_ target: URL, query: String = "", recursive: Bool = false, flat: Bool = false, select: [URL]? = nil) {
+        let origin = spot
+        set(
+            Location(root: target, query: query, recursive: flat || (recursive && !query.isEmpty), flat: flat),
+            select: select)
+        if origin.root.path != target.path || origin.searching {
+            past.append(origin)
+            if past.count > 120 { past.removeFirst() }
+        }
+        future.removeAll()
+    }
+
+    private func set(_ target: Location, select: [URL]? = nil) {
+        let changed = root.path != target.root.path
+        var ready: DirectoryHistory.Snapshot?
+        var shown = false
+        if changed, !target.searching, !Preferences.shared.rememberFolderViews {
+            ready = owner?.library.history.take(DirectoryHistory.Key(self, destination: target.root))
+        }
+        if changed { saveListing() }
+        if let ready, displayed, !searching, !loading, expanded.isEmpty, outline == nil, displayMode == .list,
+            let table = listView as? FileTable, let quick = quickSelection(ready, select: select)
+        {
+            shown = table.transition?(ready.rows, quick) == true
+        }
+        spring = nil
+        spot = target
+        searchOrder = .relevance
+        if changed {
+            expanded.removeAll()
+            outline = nil
+            restoreFolderView()
+            debounce?.cancel()
+            debounce = nil
+            owner?.record(root)
+            if !target.searching, let snapshot = ready ?? owner?.library.history.take(DirectoryHistory.Key(self)) {
+                restoreListing(snapshot, select: select, shown: shown)
+                focus()
+                return
+            }
+            watch()
+        }
+        reload(reset: true, invalidate: changed, select: select)
+        focus()
+    }
+
+    var canKeepListing: Bool {
+        displayed && !loading && !needsRefresh && error == nil && !searching && !order.usesTotals
+            && spring == nil && expanded.isEmpty && outline == nil && reordering == nil && debounce == nil
+            && watcher?.path == root.path && unfiltered != nil
+    }
+
+    private func saveListing() {
+        guard canKeepListing, let watcher, let owner, let unfiltered else { return }
+        let snapshot = DirectoryHistory.Snapshot(
+            key: .init(self), rows: unfiltered, index: index, inventory: unfilteredInventory,
+            monitor: watcher, selection: selection)
+        if owner.library.history.store(snapshot) {
+            index = FileIndex()
+            self.watcher = nil
+        }
+    }
+
+    private func quickSelection(_ snapshot: DirectoryHistory.Snapshot, select: [URL]?) -> IndexSet? {
+        guard let select, !select.isEmpty else { return [] }
+        guard select.count == 1, snapshot.selection.count == 1, let old = snapshot.selection.first,
+            snapshot.rows.indices.contains(old), snapshot.rows[old].id == select[0].path
+        else { return nil }
+        return snapshot.selection
+    }
+
+    private func restoreListing(_ snapshot: DirectoryHistory.Snapshot, select: [URL]?, shown: Bool) {
+        stop()
+        reordering?.cancel()
+        reordering = nil
+        sortID = UUID()
+        sortAgain = false
+        needsRefresh = false
+        pendingSelection = nil
+        index = snapshot.index
+        watch(snapshot.monitor)
+        unfiltered = snapshot.rows
+        rows = snapshot.rows
+        excerpts = [:]
+        ranked = nil
+        scanned = rows.count
+        matched = rows.count
+        skipped = 0
+        error = nil
+        if let quick = quickSelection(snapshot, select: select) {
+            selection = quick
+        } else {
+            let keep = Set((select ?? []).map(\.path))
+            selection = IndexSet(rows.indices.filter { keep.contains(rows[$0].id) })
+        }
+        if !selection.isEmpty { reveal &+= 1 }
+        unfilteredInventory = snapshot.inventory
+        prepareSizing(snapshot.inventory)
+        revision &+= 1
+        scrollReset &+= 1
+        if !shown { presentList() }
+    }
+
+    /// Publish the live table on the same turn as a navigation. The normal
+    /// SwiftUI update then sees the matching revision and can skip the reload.
+    private func presentList() {
+        guard displayed, displayMode == .list, let table = listView as? FileTable,
+            table.pane === self, let show = table.presentRows, let scroll = table.enclosingScrollView,
+            let window = table.window, window.isVisible, !window.inLiveResize
+        else { return }
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        show()
+        scroll.layoutSubtreeIfNeeded()
+        scroll.displayIfNeeded()
+        NSAnimationContext.endGrouping()
+        CATransaction.flush()
+    }
+
+    func back(_ steps: Int = 1) {
+        guard steps > 0, steps <= past.count else { return }
+        var target = spot
+        for _ in 0..<steps {
+            future.append(target)
+            target = past.removeLast()
+        }
+        set(target)
+    }
+    func forward(_ steps: Int = 1) {
+        guard steps > 0, steps <= future.count else { return }
+        var target = spot
+        for _ in 0..<steps {
+            past.append(target)
+            target = future.removeLast()
+        }
+        set(target)
+    }
+    func up() {
+        if searching {
+            clearSearch()
+        } else if root.path != "/" {
+            let from = root
+            go(from.deletingLastPathComponent(), select: [from])
+        }
+    }
+    func clearSearch() {
+        spot.flat = false
+        spot.recursive = false
+        spot.query = ""
+        reload(reset: true)
+        focus()
+    }
+    func changeSort(_ value: Order, toggle: Bool = true) {
+        let forward = (toggle && sort == value) ? !asc : !value.newestFirst
+        if searching {
+            searchOrder = value
+            searchAscending = forward
+        } else {
+            order = value
+            ascending = forward
+        }
+        configureSizes()
+        resort()
+    }
+    func stop() {
+        if calculatingMatches { selectedRows = [] }
+        resetSearchIntent()
+        work?.cancel()
+        requestID = UUID()
+        loading = false
+    }
+
+    private func resetSearchIntent() {
+        beforeFirstMatch = false
+        pendingArrows = 0
+        submit = nil
+    }
+
+    /// The old rows can remain on screen during an asynchronous keystroke.
+    /// Input received before the first matching snapshot belongs to the new
+    /// request. Editing again, navigating or cancelling discards that input.
+    func whenSearchReady(_ action: @escaping () -> Void) {
+        if beforeFirstMatch && loading { submit = action } else { action() }
+    }
+
+    func moveResult(_ delta: Int) {
+        if beforeFirstMatch && loading {
+            pendingArrows = max(0, pendingArrows + delta)
+            return
+        }
+        guard !rows.isEmpty else { return }
+        let next = min(rows.count - 1, max(0, (selection.first ?? -1) + delta))
+        selection = IndexSet(integer: next)
+        reveal &+= 1
+    }
+
+    func reload(
+        reset: Bool = false, typing: Bool = false, invalidate: Bool = false, select: [URL]? = nil,
+        disclosure: Bool = false
+    ) {
+        work?.cancel()
+        reordering?.cancel()
+        reordering = nil
+        sortID = UUID()
+        sortAgain = false
+        let token = UUID()
+        requestID = token
+        let location = spot
+        resetSearchIntent()
+        beforeFirstMatch = location.searching && reset
+        let index = index
+        let showHidden = hidden
+        let order = sort
+        let totals = order.usesTotals ? owner?.sizes.totals ?? [:] : [:]
+        let asc = asc
+        let first = foldersFirst
+        let folders = !location.searching && mode == .list ? expanded : []
+        let cachedRoots = disclosure && !loading && unfiltered != nil ? (outline?.roots ?? unfiltered) : nil
+        let cachedOutline = cachedRoots != nil ? outline : nil
+        if disclosure { unfiltered = nil }
+        if invalidate {
+            owner?.library.history.invalidate(location.root.path)
+            index.invalidate()
+            unfiltered = nil
+        }
+        error = nil
+        if reset && select == nil && !location.searching, let unfiltered {
+            rows = unfiltered
+            excerpts = [:]
+            ranked = nil
+            prepareSizing(unfilteredInventory)
+            selection = []
+            revision &+= 1
+            scrollReset &+= 1
+            loading = false
+            if sort.usesTotals { scheduleSizeSort() }
+            return
+        }
+        if !location.searching, cachedRoots == nil { watcher?.beginScan() }
+        let incremental = reset && typing && location.searching && !invalidate && !location.recursive
+        if incremental {
+            calculatingMatches = true
+            // A slower query (for example file contents) still gets normal
+            // progress and cancellation controls.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self] in
+                guard let self, self.requestID == token, self.calculatingMatches else { return }
+                self.selection = []
+                self.scrollReset &+= 1
+                self.loading = true
+                self.scanned = 0
+                self.matched = 0
+                self.skipped = 0
+            }
+        } else if reset {
+            owner?.sizes.untrack(id)
+            selection = []
+            if !typing {
+                rows = []
+                revision &+= 1
+            }
+            scrollReset &+= 1
+            matched = 0
+            scanned = 0
+            skipped = 0
+        }
+        if !incremental { loading = true }
+        let update: @Sendable (SearchSnapshot, Bool, FolderOutline?) -> Void = { [weak self] snapshot, done, tree in
+            guard !Task.isCancelled else { return }
+            let sorted: [Entry]
+            if let tree {
+                sorted = tree.visible
+            } else if location.searching {
+                sorted = order.sorted(snapshot.entries, ascending: asc, foldersFirst: first, totals: totals)
+            } else {
+                sorted = snapshot.entries
+            }
+            let inventory = FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
+            guard !Task.isCancelled else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.requestID == token, self.loading else { return }
+                let keep = Set(select?.map(\.path) ?? self.selected.map(\.id))
+                if self.calculatingMatches {
+                    self.loading = !done
+                    self.scrollReset &+= 1
+                }
+                self.rows = sorted
+                self.excerpts = snapshot.excerpts
+                self.ranked = location.searching ? snapshot.entries : nil
+                if !location.searching {
+                    self.unfiltered = sorted
+                    self.unfilteredInventory = inventory
+                    self.outline = tree
+                    if let tree {
+                        self.expanded = Set(tree.children.keys)
+                        if let failure = tree.failure { self.owner?.flash(failure) }
+                    }
+                }
+                self.prepareSizing(inventory)
+                if keep.isEmpty && reset && !location.query.isEmpty && !sorted.isEmpty {
+                    self.selection = IndexSet(integer: 0)
+                } else {
+                    self.selection =
+                        keep.isEmpty ? [] : IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
+                }
+                self.matched = snapshot.matched
+                self.scanned = snapshot.scanned
+                self.skipped = snapshot.skipped
+                self.revision &+= 1
+                if self.beforeFirstMatch && (!sorted.isEmpty || done) {
+                    self.beforeFirstMatch = false
+                    if self.pendingArrows > 0 { self.moveResult(self.pendingArrows) }
+                    self.pendingArrows = 0
+                }
+                if done {
+                    self.loading = false
+                    if select != nil { self.reveal &+= 1 }
+                    if reset && !disclosure { self.presentList() }
+                    let opening = self.submit
+                    self.submit = nil
+                    opening?()
+                }
+            }
+        }
+        work = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try Task.checkCancellation()
+                if location.searching {
+                    let result = try index.search(
+                        location.root, query: location.query, hidden: showHidden,
+                        recursive: location.recursive
+                    ) { update($0, false, nil) }
+                    update(result, true, nil)
+                } else {
+                    func sort(_ items: [Entry]) -> [Entry] {
+                        order.sorted(items, ascending: asc, foldersFirst: first, totals: totals)
+                    }
+                    let items = try cachedRoots ?? sort(index.list(location.root, hidden: showHidden))
+                    try Task.checkCancellation()
+                    let tree =
+                        folders.isEmpty
+                        ? nil
+                        : try FolderOutline.read(
+                            roots: items, expanded: folders, previous: cachedOutline, hidden: showHidden, sort: sort)
+                    update(
+                        SearchSnapshot(entries: items, scanned: items.count, matched: items.count, skipped: 0), true,
+                        tree)
+                }
+            } catch {
+                if Task.isCancelled { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.requestID == token else { return }
+                    self.rows = []
+                    self.outline = nil
+                    self.prepareSizing(FolderInventory(paths: []))
+                    self.selection = []
+                    self.revision &+= 1
+                    self.error = error.localizedDescription
+                    self.resetSearchIntent()
+                    self.loading = false
+                }
+            }
+        }
+    }
+}
+
+@Observable @MainActor
+final class Page: Identifiable {
+    nonisolated let id = UUID()
+    var left: Pane
+    var right: Pane?
+    var active: Pane
+    var ratio: CGFloat = 0.5
+    var stacked = false
+    var comparing = false
+    var sessions = [TerminalSession]()
+    var consoleID: UUID?
+    var consoleVisible = false
+    var consoleHeight: CGFloat = 278
+    var session: TerminalSession? { sessions.first { $0.id == consoleID } ?? sessions.last }
+    var splitIcon: String { stacked ? "rectangle.split.1x2" : "rectangle.split.2x1" }
+    var tabTitle: String {
+        if let right, right.root != left.root { return left.root.displayName + "  ·  " + right.root.displayName }
+        return active.root.displayName
+    }
+    init(_ root: URL, owner: Workspace, grid: Bool? = nil, mode: BrowserMode? = nil) {
+        let pane = Pane(root, grid: grid, mode: mode)
+        left = pane
+        active = pane
+        pane.owner = owner
+    }
+    var other: Pane? { active === left ? right : left }
+    var panes: [Pane] { [left, right].compactMap { $0 } }
+}
+
+struct Bookmark: Codable, Identifiable {
+    var id = UUID()
+    var path: String
+    let query: String
+    let recursive: Bool
+    let flat: Bool
+    var url: URL { .folder(path) }
+    var title: String { query.isEmpty ? (flat ? "All in " + url.displayName : url.displayName) : query }
+}

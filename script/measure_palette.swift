@@ -1,0 +1,174 @@
+// Run from the project root after ./script/build_and_run.sh --build-only.
+// ScreenCaptureKit samples only the dedicated sample window. The script
+// keeps a few timing and color counters per frame and discards pixel data.
+import AppKit
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import ScreenCaptureKit
+
+guard CGPreflightPostEventAccess(), CGPreflightScreenCaptureAccess() else {
+    print("Screen or keyboard access not enabled. No prompt requested.")
+    exit(2)
+}
+_ = NSApplication.shared
+NSApp.setActivationPolicy(.prohibited)
+_ = NSScreen.main?.frame
+struct Stamp {
+    let seconds: Double
+    let blue: Int
+    let light: Int
+}
+var tb = mach_timebase_info_data_t()
+mach_timebase_info(&tb)
+let secondsPerTick = Double(tb.numer) / Double(tb.denom) * 1e-9
+final class Observer: NSObject, SCStreamOutput {
+    let events = DispatchQueue(label: "local.rove.verify")
+    var points = [Stamp]()
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sample.isValid,
+            let list = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+            let metadata = list.first, let tick = metadata[.displayTime] as? UInt64,
+            let image = sample.imageBuffer
+        else { return }
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let buffer = CVPixelBufferGetBaseAddress(image)?.assumingMemoryBound(to: UInt8.self) else { return }
+        let width = CVPixelBufferGetWidth(image)
+        let height = CVPixelBufferGetHeight(image)
+        let stride = CVPixelBufferGetBytesPerRow(image)
+        var blue = 0
+        var light = 0
+        for y in (height * 15 / 100)..<(height * 35 / 100) {
+            for x in (width * 38 / 100)..<(width * 60 / 100) {
+                let i = y * stride + x * 4
+                if Int(buffer[i]) - Int(buffer[i + 2]) > 33 { blue += 1 }
+                if buffer[i] > 137 && buffer[i + 2] > 137 { light += 1 }
+            }
+        }
+        points.append(Stamp(seconds: Double(tick) * secondsPerTick, blue: blue, light: light))
+    }
+}
+enum Stop: Error { case invalidBundle, missingWindow, noFrames }
+@MainActor func run() async throws {
+    let fm = FileManager.default
+    let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
+    let original = cwd.appendingPathComponent("dist/Rove.app")
+    let scratch = fm.temporaryDirectory.appendingPathComponent("RoveMeasure-" + UUID().uuidString)
+    let bundle = scratch.appendingPathComponent("RoveMeasure.app")
+    let fixture = scratch.appendingPathComponent("Sample")
+    try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: scratch) }
+    try fm.createDirectory(at: fixture, withIntermediateDirectories: false)
+    for folder in ["Archive", "Photos", "Projects", "src"] {
+        try fm.createDirectory(at: fixture.appendingPathComponent(folder), withIntermediateDirectories: false)
+    }
+    for file in ["Report-A.md", "Report-B.md"] {
+        try Data("Report".utf8).write(to: fixture.appendingPathComponent(file))
+    }
+    try fm.copyItem(at: original, to: bundle)
+    let plist = bundle.appendingPathComponent("Contents/Info.plist")
+    guard
+        var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
+            as? [String: Any]
+    else { throw Stop.invalidBundle }
+    info["CFBundleIdentifier"] = "local.rove.test.palette"
+    for key in ["NSServices", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"] {
+        info.removeValue(forKey: key)
+    }
+    try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["--force", "--sign", "-", "--timestamp=none", bundle.path]
+    try sign.run()
+    sign.waitUntilExit()
+    guard sign.terminationStatus == 0 else { throw Stop.invalidBundle }
+    let test = Process()
+    test.executableURL = bundle.appendingPathComponent("Contents/MacOS/Rove")
+    test.arguments = [
+        "-startup", "Choose folder…", "-startPath", fixture.path, "-windowStyle", "Liquid Glass", "-verticalTabs", "NO",
+        "-browserMode", "list", "-finderKeys", "NO", "-appearance", "Dark",
+    ]
+    try test.run()
+    let pid = test.processIdentifier
+    defer {
+        if test.isRunning { test.terminate() }
+        test.waitUntilExit()
+    }
+    var target: SCWindow?
+    for _ in 0..<20 {
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let available = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        if let match = available.windows.first(where: {
+            $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.frame.width > 500
+        }) {
+            target = match
+            break
+        }
+    }
+    guard let window = target else { throw Stop.missingWindow }
+    try await Task.sleep(nanoseconds: 1_000_000_000)
+    // The sample app opens with no selection. In the center of the dark
+    // window, only the open palette has a blue highlight and bright labels.
+    let params = SCStreamConfiguration()
+    params.width = Int(window.frame.width)
+    params.height = Int(window.frame.height)
+    params.minimumFrameInterval = CMTime(value: 1, timescale: 120)
+    params.ignoreShadowsSingleWindow = true
+    params.pixelFormat = kCVPixelFormatType_32BGRA
+    params.showsCursor = false
+    params.capturesAudio = false
+    params.queueDepth = 3
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let stream = SCStream(filter: filter, configuration: params, delegate: nil)
+    let observer = Observer()
+    try stream.addStreamOutput(observer, type: .screen, sampleHandlerQueue: observer.events)
+    try await stream.startCapture()
+    try await Task.sleep(nanoseconds: 450_000_000)
+    func key(_ key: CGKeyCode) -> Double {
+        guard test.isRunning else { return 0 }
+        var time: Double = 0
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
+            event.flags = key == 40 ? .maskCommand : []
+            if down { time = Double(mach_absolute_time()) * secondsPerTick }
+            event.postToPid(pid)
+        }
+        return time
+    }
+    var samples = [(Double, Double)]()
+    for _ in 0..<12 {
+        let start = key(40)
+        try await Task.sleep(nanoseconds: 240_000_000)
+        let end = key(53)
+        samples.append((start, end))
+        try await Task.sleep(nanoseconds: 150_000_000)
+    }
+    try await stream.stopCapture()
+    let frames = observer.events.sync { observer.points }
+    var visible = [Double]()
+    for (begin, end) in samples {
+        let span = frames.filter { $0.seconds >= begin && $0.seconds < end }
+        if let match = span.first(where: { $0.blue > 1000 && $0.light > 130 }) {
+            visible.append((match.seconds - begin) * 1000)
+        }
+    }
+    print("Visible frame ms", visible.map { String(format: "%.2f", $0) })
+    guard visible.count == samples.count else { throw Stop.noFrames }
+    let warm = visible.dropFirst().sorted()
+    print(
+        String(
+            format: "First press %.2f ms, median of %d repeat presses %.2f ms",
+            visible[0], Int32(warm.count), warm[warm.count / 2]))
+}
+Task {
+    do {
+        try await run()
+        exit(0)
+    } catch {
+        print(error)
+        exit(1)
+    }
+}
+RunLoop.main.run()

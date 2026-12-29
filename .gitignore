@@ -1,0 +1,7 @@
+.swiftpm/
+.build/
+dist/
+.DS_Store
+
+/BenchmarkScratch/
+/.codex/

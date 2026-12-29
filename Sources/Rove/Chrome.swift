@@ -1,0 +1,513 @@
+import RoveCore
+import SwiftUI
+
+struct TabStrip: View {
+    let w: Workspace
+    let width: CGFloat
+    @Environment(\.roveGlass) private var glass
+    @State private var searchFocused = false
+    @State private var filters = false
+    var body: some View {
+        HStack(spacing: 6) {
+            if !w.sidebar {
+                Color.clear.frame(width: 73)
+                Tool("sidebar.left", "Show sidebar   " + Action.sidebar.hint, size: 15) { w.sidebar = true }
+            }
+            if !w.preferences.showTabBar || (w.verticalTabs && w.sidebar) {
+                Text(w.page.tabTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    .padding(.leading, 7)
+                Spacer(minLength: 4)
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 4) {
+                            ForEach(w.tabs) { tab in
+                                TabChip(w: w, tab: tab).frame(width: 177).id(tab.id)
+                            }
+                            Tool("plus", "New tab   ⌘T", size: 14) { w.newTab() }
+                        }.frame(height: 42)
+                    }.scrollIndicators(.never).onChange(of: w.currentID, initial: true) { _, id in
+                        if let id { reader.scrollTo(id) }
+                    }
+                }
+            }
+            GlassGroup {
+                HStack(spacing: 10) {
+                    searchBox
+                    if w.preferences.showTools && !w.preferences.toolbar.isEmpty {
+                        TabTools(w: w, width: max(66, width - (w.sidebar ? 487 : 601)))
+                            .padding(.horizontal, glass ? 6 : 0).frame(height: 32)
+                            .navigationSurface(radius: 12)
+                    }
+                }
+            }.fixedSize()
+        }
+        .padding(.horizontal, 12).frame(height: 50).background(glass ? Color.clear : Color.rail)
+        .contextMenu {
+            Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }
+            Button(w.label(.tabBar)) { w.perform(.tabBar) }
+            Button(w.label(.toolBar)) { w.perform(.toolBar) }
+            Button("Customize Toolbar…") { w.showSettings(.toolbar) }
+        }
+    }
+
+    private var searchBox: some View {
+        let p = w.pane
+        return HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).font(.system(size: 13, weight: .medium))
+            SearchField(w: w, focused: $searchFocused).frame(maxWidth: .infinity).frame(height: 17)
+            Group {
+                if p.searching || !p.query.isEmpty {
+                    Tool("xmark.circle.fill", "Clear search", size: 13, width: 28) { p.clearSearch() }
+                } else {
+                    KeyCap("⌘F").onTapGesture { w.searchField?.begin() }
+                }
+            }.frame(width: 28)
+            Tool("slider.horizontal.3", "Search filters", size: 13, width: 22) { filters.toggle() }
+                .popover(isPresented: $filters, arrowEdge: .bottom) {
+                    FilterPanel(p: p) {
+                        filters = false
+                        w.searchField?.begin()
+                    }
+                }
+        }.padding(.leading, 10).padding(.trailing, 6).frame(width: 260, height: 31)
+            .navigationSurface(.primary.opacity(0.055), radius: 9)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8).strokeBorder(
+                    searchFocused ? Color.tint.opacity(0.74) : .primary.opacity(0.09), lineWidth: 1
+                )
+                .allowsHitTesting(false)
+            )
+            .transaction { $0.animation = nil }
+    }
+}
+
+/// Edit one value of each filter without destroying other tokens. Custom
+/// numeric ranges and quoted names round-trip through the popover.
+struct FilterDraft {
+    static let dates = ["modified", "created", "added", "accessed"]
+    static let kinds = ["Folder", "File", "Document", "Image", "Audio", "Video", "Archive"]
+    var kind = "", ext = "", date = "", size = "", tag = "", excluding = "", contents = ""
+    var dateField = "modified"
+    var preserved = [String]()
+
+    init(_ query: String) {
+        for token in SearchSyntax.split(query) {
+            let lower = token.lowercased()
+            if ext.isEmpty && lower.hasPrefix("ext:") {
+                ext = String(token.dropFirst(4))
+            } else if kind.isEmpty && Self.kinds.contains(where: { lower == "kind:" + $0.lowercased() }) {
+                kind = lower
+            } else if size.isEmpty && (lower.hasPrefix("size:>") || lower.hasPrefix("size:<")) {
+                size = lower
+            } else if date.isEmpty,
+                let field = Self.dates.first(where: { lower.hasPrefix($0 + ":<") || lower.hasPrefix($0 + ":>") })
+            {
+                dateField = field
+                date = String(lower.dropFirst(field.count + 1))
+            } else if contents.isEmpty && lower.hasPrefix("text:") {
+                contents = SearchSyntax.unquoted(String(token.dropFirst(5)))
+            } else if tag.isEmpty && lower.hasPrefix("tag:") {
+                tag = SearchSyntax.unquoted(String(token.dropFirst(4)))
+            } else if excluding.isEmpty && lower.hasPrefix("-") && lower.count > 1 && !lower.contains(":") {
+                excluding = String(token.dropFirst()).replacingOccurrences(of: "\"", with: "")
+            } else {
+                preserved.append(token)
+            }
+        }
+    }
+
+    var query: String {
+        let cleaned = ext.filter { !$0.isWhitespace }
+        var values =
+            preserved + [
+                kind, cleaned.isEmpty ? "" : "ext:" + cleaned, date.isEmpty ? "" : dateField + ":" + date, size,
+            ]
+        if !tag.isEmpty { values.append(Self.tagQuery(tag)) }
+        if !contents.isEmpty { values.append("text:" + SearchSyntax.quoted(contents)) }
+        if !excluding.isEmpty {
+            let value = excluding.replacingOccurrences(of: "\"", with: "")
+            values.append(value.contains(where: \.isWhitespace) ? "-\"\(value)\"" : "-" + value)
+        }
+        return values.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    static func tagQuery(_ tag: String) -> String {
+        "tag:" + SearchSyntax.quoted(tag)
+    }
+}
+
+struct FilterPanel: View {
+    let p: Pane
+    var completion: () -> Void
+    @State private var draft = FilterDraft("")
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Search filters").font(.headline)
+            Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("Kind")
+                    Picker("Kind", selection: $draft.kind) {
+                        Text("Any kind").tag("")
+                        ForEach(FilterDraft.kinds, id: \.self) {
+                            Text($0).tag("kind:" + $0.lowercased())
+                        }
+                    }.labelsHidden()
+                }
+                GridRow {
+                    Text("Extension")
+                    TextField("pdf,docx", text: $draft.ext)
+                }
+                GridRow {
+                    Picker("Date field", selection: $draft.dateField) {
+                        ForEach(FilterDraft.dates, id: \.self) { Text($0.capitalized).tag($0) }
+                    }.labelsHidden().frame(width: 103)
+                    Picker("Age", selection: $draft.date) {
+                        Text("Any time").tag("")
+                        Text("Last 24 hours").tag("<1d")
+                        Text("Last week").tag("<7d")
+                        Text("Last month").tag("<30d")
+                        Text("Over a year ago").tag(">365d")
+                        if !["", "<1d", "<7d", "<30d", ">365d"].contains(draft.date) {
+                            Text(draft.date).tag(draft.date)
+                        }
+                    }.labelsHidden()
+                }
+                GridRow {
+                    Text("Size")
+                    Picker("Size", selection: $draft.size) {
+                        Text("Any size").tag("")
+                        Text("Under 1 MB").tag("size:<1mb")
+                        Text("Over 10 MB").tag("size:>10mb")
+                        Text("Over 100 MB").tag("size:>100mb")
+                        Text("Over 1 GB").tag("size:>1gb")
+                        if !["", "size:<1mb", "size:>10mb", "size:>100mb", "size:>1gb"].contains(draft.size) {
+                            Text(draft.size).tag(draft.size)
+                        }
+                    }.labelsHidden()
+                }
+                GridRow {
+                    Text("Contents")
+                    TextField("Words inside files", text: $draft.contents)
+                }
+                GridRow {
+                    Text("Finder tag")
+                    TextField("Tag name or *", text: $draft.tag)
+                }
+                GridRow {
+                    Text("Exclude")
+                    TextField("draft or *.tmp", text: $draft.excluding)
+                }
+            }
+            Text(
+                draft.contents.isEmpty
+                    ? "Use quotes for a phrase, * for any text and ? for one character."
+                    : "Searches local UTF-8 text files up to 8 MB. Skips links and cloud-only files."
+            ).font(.callout)
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Clear") {
+                    p.clearSearch()
+                    completion()
+                }
+                Spacer()
+                Button("Apply") {
+                    p.query = draft.query
+                    completion()
+                }.keyboardShortcut(.defaultAction)
+            }
+        }.frame(width: 310).padding(18)
+            .onAppear { draft = FilterDraft(p.query) }
+    }
+}
+
+struct PathBar: View {
+    let w: Workspace
+    let pane: Pane
+    var split: Bool { w.page.right != nil }
+    var body: some View {
+        if w.preferences.pathBar {
+            HStack(spacing: 2) {
+                Tool("chevron.left", "Back   ⌘[", size: 13, width: 26) {
+                    pane.activate()
+                    pane.back()
+                }.disabled(pane.past.isEmpty).contextMenu { history(forward: false) }
+                Tool("chevron.right", "Forward   ⌘]", size: 13, width: 26) {
+                    pane.activate()
+                    pane.forward()
+                }.disabled(pane.future.isEmpty).contextMenu { history(forward: true) }
+                if !split {
+                    Tool("arrow.up", "Enclosing folder   ⌘↑", size: 14) { pane.up() }.disabled(
+                        pane.root.path == "/" && !pane.searching)
+                }
+                Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
+                breadcrumbs
+                Spacer(minLength: 2)
+                Tool(pane.hidden ? "eye.fill" : "eye.slash", "Show hidden files   ⇧⌘.", active: pane.hidden, size: 14) {
+                    pane.activate()
+                    w.toggleHidden()
+                }
+                if !split {
+                    Tool("folder.badge.plus", "New folder   ⇧⌘N", size: 15) { w.present(.newFolder) }
+                    sortMenu
+                    Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
+                    HStack(spacing: 2) {
+                        ForEach(BrowserMode.allCases, id: \.self) { mode in
+                            let action = mode.action
+                            Tool(
+                                action.symbol, action.rawValue + "   " + action.hint, active: pane.mode == mode,
+                                size: 14, width: 26
+                            ) { pane.mode = mode }
+                        }
+                    }
+                }
+                if split && w.page.stacked { sortMenu }
+                moreMenu.padding(.leading, 4)
+            }.padding(.horizontal, 12).frame(height: 47)
+                .background(Color.canvas)
+                .overlay(alignment: .bottom) {
+                    if split && w.pane === pane { Color.tint.frame(height: 2) } else { Rule() }
+                }.simultaneousGesture(TapGesture().onEnded { pane.activate() })
+        }
+        if pane.searching {
+            HStack(spacing: 9) {
+                if pane.flat {
+                    Label("All descendants", systemImage: "square.stack.3d.down.right").lineLimit(1)
+                } else {
+                    Picker("Scope", selection: Binding(get: { pane.recursive }, set: { pane.recursive = $0 })) {
+                        Text("This folder").tag(false)
+                        Text("Subfolders").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 175)
+                }
+                Spacer()
+                if !split { Text("Sorted by " + pane.sort.rawValue.lowercased()).foregroundStyle(Color.muted) }
+                Tool("bookmark", "Save search   ⌘S", size: 13, width: 24) {
+                    pane.activate()
+                    w.saveSearch()
+                }
+                Tool("xmark", "End search", size: 11, width: 24) { pane.clearSearch() }
+            }.font(.system(size: 12)).padding(.horizontal, 13).frame(height: 39).background(Color.chrome)
+            Rule()
+        }
+    }
+    @ViewBuilder private func history(forward: Bool) -> some View {
+        let stack = forward ? pane.future : pane.past
+        ForEach(0..<min(stack.count, 30), id: \.self) { i in
+            let location = stack[stack.count - 1 - i]
+            let suffix = location.searching ? " · " + (location.query.isEmpty ? "All descendants" : location.query) : ""
+            Button(location.root.compactPath + suffix) {
+                pane.activate()
+                if forward { pane.forward(i + 1) } else { pane.back(i + 1) }
+            }
+        }
+    }
+
+    private var ancestors: [URL] {
+        var url = pane.root
+        var result = [url]
+        while url.path != "/" && result.count < 64 {
+            url = url.deletingLastPathComponent()
+            result.insert(url, at: 0)
+        }
+        return result
+    }
+    private var breadcrumbs: some View {
+        let parts = ancestors
+        return HStack(spacing: 3) {
+            let count = split ? 1 : 4
+            if parts.count > count || split {
+                Menu {
+                    ForEach(parts.reversed(), id: \.path) { url in
+                        Button(url.displayName) {
+                            pane.activate()
+                            pane.go(url)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 20, height: 24)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+            ForEach(parts.suffix(count), id: \.path) { url in
+                let here = url.path == pane.root.path
+                if url.path != "/" && !split {
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(
+                        Color.muted.opacity(0.65))
+                }
+                Button {
+                    pane.activate()
+                    if NSEvent.modifierFlags.contains(.command) {
+                        w.newTab(url)
+                    } else if NSEvent.modifierFlags.contains(.option) {
+                        w.split(url)
+                    } else if here {
+                        w.present(.jump)
+                    } else {
+                        pane.go(url)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if url.path == "/" && !split { Image(systemName: "internaldrive").font(.system(size: 14)) }
+                        Text(url.displayName).lineLimit(1).truncationMode(.middle).font(
+                            .system(size: 13, weight: here ? .semibold : .regular))
+                    }.foregroundStyle(here ? Color.ink : Color.muted).padding(.horizontal, 4).frame(height: 26)
+                }.buttonStyle(Press()).layoutPriority(here ? 2 : 1)
+                    .help(here ? "Go to folder   ⇧⌘G" : url.path)
+                    .contextMenu {
+                        Button("Open in New Tab") { w.newTab(url) }
+                        Button("Open in New Window") { w.newWindow(url) }
+                        Button("Open in Other Pane") { w.split(url) }
+                        FolderTransfers(w: w, folder: url)
+                        Button("Open in Terminal Panel") { w.terminalHere(url) }
+                        Button("Inspect with AI…") { w.inspect(in: url) }
+                        Divider()
+                        Button("Copy Path") { w.copyPaths([url]) }
+                        Button(w.pinned(url) ? "Unpin Folder" : "Pin Folder") { w.togglePin(url) }
+                    }
+            }
+        }
+    }
+    private var sortMenu: some View {
+        Menu {
+            ForEach(Order.allCases.filter { $0 != .relevance || pane.searching }, id: \.rawValue) { order in
+                Button {
+                    pane.changeSort(order)
+                } label: {
+                    if pane.sort == order {
+                        Label(order.rawValue, systemImage: pane.asc ? "arrow.up" : "arrow.down")
+                    } else {
+                        Text(order.rawValue)
+                    }
+                }
+            }
+            Divider()
+            Menu("Show Columns") {
+                ForEach(Order.columns, id: \.self) { column in
+                    Toggle(
+                        column.rawValue,
+                        isOn: Binding(
+                            get: { pane.columns.contains(column) },
+                            set: { _ in pane.toggleColumn(column) })
+                    ).disabled(column == .name)
+                }
+                Divider()
+                Button("Reset Columns") { pane.resetColumns() }
+            }
+            Toggle("Image Thumbnails", isOn: Binding(get: { pane.listThumbnails }, set: { pane.listThumbnails = $0 }))
+            Toggle("Calculate Folder Sizes", isOn: Binding(get: { pane.autoSize }, set: { pane.autoSize = $0 }))
+            Toggle("Folders First", isOn: Binding(get: { pane.foldersFirst }, set: { pane.foldersFirst = $0 }))
+        } label: {
+            Image(systemName: "arrow.up.arrow.down").font(.system(size: 14)).frame(width: 28, height: 28)
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Sort items")
+    }
+    private var moreMenu: some View {
+        Menu {
+            actions([.folder, .file, .group])
+            Divider()
+            if split {
+                actions([.up, .list, .grid, .columnsView, .galleryView, .switchPane, .compare])
+                Divider()
+            }
+            actions([.pin, .jump, .copyPath, .console, .terminal, .reveal])
+            Divider()
+            actions([.photos, .slideshow])
+            Divider()
+            actions([.flat, .hidden, .viewOptions, .reload, .palette])
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.system(size: 16)).frame(width: 26, height: 28)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More actions")
+    }
+    private func actions(_ list: [Action]) -> some View {
+        ForEach(list, id: \.self) { action in
+            if action == .hidden {
+                Toggle("Show Hidden Files", isOn: Binding(get: { pane.hidden }, set: { _ in w.toggleHidden() }))
+            } else {
+                Button {
+                    pane.activate()
+                    w.perform(action)
+                } label: {
+                    Label(w.label(action), systemImage: action.symbol)
+                }
+                .disabled(action == .group && pane.selection.isEmpty)
+            }
+        }
+    }
+}
+
+struct TabChip: View {
+    let w: Workspace
+    let tab: Page
+    @Environment(\.roveGlass) private var glass
+    @State private var target = false
+    private var position: Int { w.tabs.firstIndex { $0 === tab } ?? 0 }
+    var body: some View {
+        let active = tab === w.page
+        return HStack(spacing: 6) {
+            Button {
+                w.switchTab(tab)
+            } label: {
+                HStack(spacing: 8) {
+                    if w.preferences.tabIcons != .none {
+                        if w.preferences.tabIcons == .folders && tab.right == nil {
+                            Image(nsImage: Icons.icon(tab.active.root, folder: true))
+                                .resizable().scaledToFit().frame(width: 19, height: 19)
+                        } else {
+                            Image(systemName: tab.right == nil ? "folder.fill" : tab.splitIcon + ".fill")
+                                .font(.system(size: 14)).foregroundStyle(Color.tint)
+                        }
+                    }
+                    Text(tab.tabTitle).font(.system(size: 13, weight: .medium))
+                        .truncationMode(.middle).lineLimit(1)
+                    Spacer(minLength: 0)
+                }.padding(.leading, 11).frame(height: 32).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Tool("xmark", "Close tab   ⌘W", size: 10, width: 22) { w.close(tab) }
+        }.padding(.trailing, 4)
+            .background {
+                if active {
+                    if w.verticalTabs && w.sidebar && glass {
+                        RoundedRectangle(cornerRadius: 8).fill(Color.chosen)
+                    } else {
+                        Color.clear.navigationSurface(
+                            Color(nsColor: .pair(0xffffff, 0x303238)), radius: 9, interactive: true)
+                    }
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 9)
+                    .strokeBorder(
+                        target ? Color.tint : .primary.opacity(active && !glass ? 0.065 : 0), lineWidth: target ? 2 : 1
+                    )
+                    .allowsHitTesting(false)
+            )
+            .help(tab.active.root.path)
+            .draggable(BarItem(tab.id)) {
+                Label(tab.tabTitle, systemImage: "folder").padding(8)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .dropDestination(for: BarItem.self) { payload, _ in
+                guard let token = payload.first, token.kind == .tab,
+                    let source = w.tabs.first(where: { $0.id.uuidString == token.value })
+                else { return false }
+                w.moveTab(source, to: position)
+                return true
+            } isTargeted: {
+                target = $0
+            }
+            .contextMenu {
+                Button("Duplicate Tab") { w.duplicate(tab) }
+                Button("Move Tab Earlier") { w.moveTab(tab, to: position - 1) }.disabled(position == 0)
+                Button("Move Tab Later") { w.moveTab(tab, to: position + 1) }.disabled(position + 1 >= w.tabs.count)
+                Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }
+                FolderTransfers(w: w, folder: tab.active.root)
+                Button("Copy Path") { w.copyPaths([tab.active.root]) }
+                Divider()
+                Button("Reopen Closed Tab") { w.reopen() }.disabled(w.closed.isEmpty)
+                Button("Close Tab") { w.close(tab) }
+                Button("Close Other Tabs") {
+                    w.closeOthers(tab)
+                }.disabled(w.tabs.count == 1)
+            }
+    }
+
+}

@@ -1,0 +1,73 @@
+import AppKit
+import XCTest
+
+@testable import Rove
+
+final class IntegrationTests: XCTestCase {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    var nested: URL { root.appendingPathComponent("One & Two", isDirectory: true) }
+    var file: URL { root.appendingPathComponent("Report.swift", isDirectory: false) }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data().write(to: file)
+    }
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    func testOpeningFiltersDuplicateFoldersAndRejectsOtherSchemesAndDocuments() {
+        let nonlocal = URL(string: "file://elsewhere/tmp/example")!
+        let requests = [root, root, URL(string: "https://example.org")!, file, nonlocal, nested, root]
+        XCTAssertEqual(ServiceRequest.folders(requests).map(\.path), [root.path, nested.path])
+    }
+
+    @MainActor func testLaunchAndReopenPreferTheRequestedPane() throws {
+        _ = NSApplication.shared
+        let prefs = Preferences.shared
+        let saved = (prefs.startup, defaults.object(forKey: "recent"))
+        prefs.startup = .home
+        defer {
+            prefs.startup = saved.0
+            defaults.set(saved.1, forKey: "recent")
+        }
+        let w = Workspace(opening: [root])
+        XCTAssertEqual(w.tabs.count, 1)
+        XCTAssertEqual(w.pane.root.path, root.path)
+        let left = w.pane
+        w.split(nested, stacked: true)
+        let right = w.pane
+        w.showFolder(root)
+        XCTAssertTrue(w.pane === left)
+        w.showFolder(nested)
+        XCTAssertTrue(w.pane === right)
+        XCTAssertEqual(w.tabs.count, 1)
+        left.query = "report"
+        defer { left.stop() }
+        w.showFolder(root)
+        XCTAssertEqual(w.tabs.count, 2)
+        XCTAssertFalse(w.pane.searching)
+        XCTAssertEqual(left.query, "report")
+        w.showFolder(root)
+        XCTAssertEqual(w.tabs.count, 2)
+    }
+
+    func testChangingBackDoesNotOverwritePreviousHandlerWithRove() {
+        let previous = "example.file-browser"
+        let rove = "local.rove.desktop"
+        XCTAssertEqual(
+            FolderApplication.previousID(
+                current: previous, replacingWith: rove, rove: rove, saved: nil), previous)
+        XCTAssertEqual(
+            FolderApplication.previousID(
+                current: rove, replacingWith: rove, rove: rove, saved: previous), previous)
+        XCTAssertNil(
+            FolderApplication.previousID(
+                current: rove, replacingWith: previous, rove: rove, saved: previous))
+        XCTAssertNil(
+            FolderApplication.previousID(
+                current: rove, replacingWith: rove, rove: rove, saved: rove))
+        XCTAssertFalse(FolderApplication.canAssociate(URL(fileURLWithPath: "/tmp/AppTranslocation/Example.app")))
+        XCTAssertFalse(FolderApplication.canAssociate(file))
+    }
+}

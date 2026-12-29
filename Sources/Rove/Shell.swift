@@ -1,0 +1,323 @@
+import RoveCore
+import SwiftUI
+
+struct Shell: View {
+    @Bindable var w: Workspace
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var sidebarWidth = CGFloat(defaults.double(forKey: "sidebarWidth"))
+    @State private var inspectorWidth = CGFloat(defaults.double(forKey: "inspectorWidth"))
+    private var glass: Bool { w.preferences.glass && !reduceTransparency }
+    var body: some View {
+        GeometryReader { geo in
+            let sideLimit = max(188, min(360, geo.size.width - 674))
+            let side = min(sideLimit, sidebarWidth == 0 ? (geo.size.width < 1050 ? 190 : 214) : sidebarWidth)
+            let browserWidth = geo.size.width - (w.sidebar ? side : 0)
+            let split = w.page.right != nil && !w.page.stacked
+            let showInspector = w.inspector && (!split || browserWidth > 810)
+            let inspectorLimit = min(556, max(225, browserWidth - (split ? 568 : 429)))
+            let info = min(inspectorLimit, inspectorWidth == 0 ? (geo.size.width < 1100 ? 236 : 265) : inspectorWidth)
+            HStack(spacing: 0) {
+                if w.sidebar {
+                    Sidebar(w: w)
+                        .navigationSurface(.rail, radius: glass ? 18 : 0)
+                        .padding(glass ? 6 : 0)
+                        .frame(width: side)
+                        .overlay(alignment: .trailing) {
+                            WidthHandle(value: $sidebarWidth, current: side, limits: 188...sideLimit, leading: false)
+                        }.zIndex(1)
+                    if !glass { Rule(vertical: true) }
+                }
+                VStack(spacing: 0) {
+                    TabStrip(w: w, width: browserWidth)
+                    Rule()
+                    if w.page.comparing, let right = w.page.right { ComparisonBar(w: w, right: right) }
+                    HStack(spacing: 0) {
+                        panes
+                        if showInspector {
+                            Rule(vertical: true)
+                            Inspector(w: w).frame(width: info)
+                                .overlay(alignment: .leading) {
+                                    WidthHandle(
+                                        value: $inspectorWidth, current: info, limits: 225...inspectorLimit,
+                                        leading: true)
+                                }
+                        }
+                    }
+                    Console(
+                        w: w, page: w.page,
+                        maxHeight: max(
+                            130,
+                            geo.size.height - (w.page.stacked && w.page.right != nil ? 390 : 235)
+                                - (w.shelfVisible ? 62 : 0)))
+                    if w.shelfVisible { TransferShelf(w: w) }
+                    if w.preferences.statusBar || w.activity != nil || w.notice != nil {
+                        Rule()
+                        Footer(w: w)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(Color.ink).tint(Color.tint).background {
+            if glass { WindowBackdrop() } else { Color.canvas }
+        }
+        .overlay {
+            if let gallery = w.gallery { GalleryView(gallery: gallery) }
+            if let request = w.assistant { AssistantView(w: w, request: request).id(request.id) }
+        }
+        .environment(\.roveGlass, glass)
+        .ignoresSafeArea()
+        .sheet(item: $w.dialog, onDismiss: { w.pane.focus() }) { mode in
+            DialogView(w: w, mode: mode)
+        }
+        .alert(
+            "Rove couldn’t complete the action",
+            isPresented: Binding(get: { w.error != nil }, set: { if !$0 { w.error = nil } })
+        ) {
+            Button("OK") { w.error = nil }
+        } message: {
+            Text(w.error ?? "")
+        }
+        .onChange(of: w.pane.root, initial: true) { _, root in
+            w.window?.title = root.displayName + " — Rove"
+        }
+        .onChange(of: w.page.id, initial: true) { w.pane.focus() }
+    }
+
+    private var panes: some View {
+        let tab = w.page
+        let stacked = tab.stacked && tab.right != nil
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return GeometryReader { geo in
+            let length = stacked ? geo.size.height : geo.size.width
+            let minimum = min(length / 2, stacked ? 145 : 237)
+            let first =
+                tab.right == nil ? length : max(minimum, min(length - minimum - 1, (length * tab.ratio).rounded()))
+            let second = max(1, length - first - 1)
+            layout {
+                Browser(w: w, p: tab.left).id(tab.left.id)
+                    .frame(width: stacked ? nil : first, height: stacked ? first : nil)
+                if let right = tab.right {
+                    Rule(vertical: !stacked)
+                    Browser(w: w, p: right).id(right.id)
+                        .frame(width: stacked ? nil : second, height: stacked ? second : nil)
+                }
+            }
+            if tab.right != nil {
+                Color.clear.frame(width: stacked ? nil : 7, height: stacked ? 7 : nil)
+                    .contentShape(Rectangle()).offset(x: stacked ? 0 : first - 3, y: stacked ? first - 3 : 0)
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .named("panes")).onChanged { value in
+                            let at = stacked ? value.location.y : value.location.x
+                            tab.ratio = min(0.8, max(0.2, at / max(1, length)))
+                        }
+                    ).onTapGesture(count: 2) { tab.ratio = 0.5 }
+                    .onHover {
+                        if $0 {
+                            (stacked ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).push()
+                        } else {
+                            NSCursor.pop()
+                        }
+                    }
+                    .accessibilityLabel("Resize split")
+            }
+        }.coordinateSpace(name: "panes")
+    }
+}
+
+struct Browser: View {
+    let w: Workspace
+    let p: Pane
+    var body: some View {
+        VStack(spacing: 0) {
+            PathBar(w: w, pane: p)
+            ZStack {
+                switch p.displayMode {
+                case .grid: FileGrid(pane: p)
+                case .list: FileList(pane: p)
+                case .columns: ColumnBrowser(pane: p)
+                case .gallery: GalleryBrowser(pane: p)
+                }
+                if p.rows.isEmpty && !p.loading {
+                    VStack(spacing: 10) {
+                        Image(
+                            systemName: p.error != nil
+                                ? "folder.badge.questionmark" : p.searching ? "magnifyingglass" : "folder"
+                        )
+                        .font(.system(size: 36, weight: .light)).foregroundStyle(Color.muted)
+                        Text(p.error != nil ? "Can’t read this folder" : p.searching ? "No matches" : "Empty folder")
+                            .font(.title3.bold())
+                        if let error = p.error {
+                            Text(error).multilineTextAlignment(.center).foregroundStyle(Color.muted)
+                            Button("Try Again") { p.reload(invalidate: true) }
+                        } else if p.searching {
+                            Button("Clear Search") { p.clearSearch() }
+                        } else {
+                            Button("New Folder") {
+                                p.activate()
+                                w.present(.newFolder)
+                            }
+                        }
+                    }.frame(maxWidth: 270).padding()
+                }
+                if p.loading && p.rows.isEmpty {
+                    ProgressView().controlSize(.small)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+        }.background(Color.canvas).onAppear { p.start() }.onDisappear { p.leave() }
+    }
+}
+
+struct Footer: View {
+    let w: Workspace
+    private var p: Pane { w.pane }
+    var body: some View {
+        HStack(spacing: 10) {
+            if let activity = w.activity {
+                ProgressView().controlSize(.small)
+                Text(activity)
+                if let progress = w.transfer {
+                    if progress.total > 1 { Text("\(progress.position) of \(progress.total)").monospacedDigit() }
+                    Text(progress.name).truncationMode(.middle).help(progress.name)
+                    if progress.nestedFiles > 0 {
+                        Text("\(progress.nestedFiles.formatted()) files").monospacedDigit()
+                    } else if progress.bytes > 0 {
+                        Text(fileSize(progress.bytes)).monospacedDigit()
+                    }
+                }
+                if w.canCancel {
+                    Button("Cancel") { w.cancelTransfer() }.buttonStyle(.plain)
+                        .foregroundStyle(Color.tint).fixedSize().help("Stop the transfer and roll back completed items")
+                }
+            } else if let notice = w.notice {
+                Image(systemName: "checkmark.circle").foregroundStyle(Color.tint)
+                Text(notice)
+                if let title = w.redoTitle, notice == "Undo complete" {
+                    Button("Redo " + title) { w.perform(.redo) }.buttonStyle(.plain).foregroundStyle(Color.tint)
+                } else if let title = w.undoTitle, notice == "Done" || notice == "Redo complete" {
+                    Button("Undo " + title) { w.perform(.undo) }.buttonStyle(.plain).foregroundStyle(Color.tint)
+                }
+            } else {
+                if p.loading { ProgressView().controlSize(.small) }
+                if !p.selection.isEmpty {
+                    Text("\(p.selection.count) selected").foregroundStyle(Color.tint)
+                    dot
+                }
+                if p.searching {
+                    Text(
+                        p.matched > p.rows.count && !p.loading
+                            ? "Showing \(p.rows.count) of \(p.matched)"
+                            : "\(p.matched) " + (p.matched == 1 ? "match" : "matches"))
+                    dot
+                    Text("\(p.scanned) scanned")
+                    if p.loading { Button("Stop") { p.stop() }.buttonStyle(.plain).foregroundStyle(Color.tint) }
+                    if p.skipped > 0 {
+                        Text("·  \(p.skipped) skipped").help(
+                            "Some locations are inaccessible or excluded. Content filters also skip binary, cloud-only and oversized files."
+                        )
+                    }
+                } else {
+                    Text("\(p.rows.count) " + (p.rows.count == 1 ? "item" : "items"))
+                }
+            }
+            Spacer(minLength: 0)
+            if w.page.right != nil && w.activity == nil {
+                ForEach([Action.copyAcross, .moveAcross, .compare], id: \.self) { action in
+                    Button {
+                        w.perform(action)
+                    } label: {
+                        HStack(spacing: 5) {
+                            if action == .compare { Image(systemName: action.symbol) } else { KeyCap(action.hint) }
+                            Text(action == .copyAcross ? "Copy" : action == .moveAcross ? "Move" : "Compare")
+                        }
+                    }.buttonStyle(.plain).disabled(!w.enabled(action)).help(w.label(action))
+                        .foregroundStyle(action == .compare && w.page.comparing ? Color.tint : Color.muted)
+                }
+            } else if p.selection.count > 0 && !p.searching && w.activity == nil {
+                Button {
+                    w.perform(.preview)
+                } label: {
+                    HStack {
+                        KeyCap("Space")
+                        Text("Quick Look")
+                    }
+                }.buttonStyle(.plain)
+            }
+            if p.searching && !p.selection.isEmpty && w.activity == nil {
+                Button {
+                    w.perform(.open)
+                } label: {
+                    HStack {
+                        KeyCap("↩")
+                        Text("Open")
+                    }
+                }.buttonStyle(.plain)
+                Button {
+                    w.perform(.palette)
+                } label: {
+                    HStack {
+                        KeyCap("⌘K")
+                        Text("Actions")
+                    }
+                }.buttonStyle(.plain)
+            }
+            if p.grid && !p.searching {
+                Image(systemName: "square.grid.3x3").font(.system(size: 10))
+                Slider(value: Binding(get: { p.iconSize }, set: { p.iconSize = $0 }), in: 56...176, step: 8)
+                    .controlSize(.small).frame(width: 100).help("Thumbnail size").accessibilityLabel("Thumbnail size")
+                Image(systemName: "square.grid.2x2").font(.system(size: 13))
+            }
+            HStack(spacing: 3) {
+                Tool(
+                    w.shelf.isEmpty ? "tray" : "tray.full", "Toggle transfer shelf   ⇧⌘B",
+                    active: w.shelfVisible, size: 13, width: 25
+                ) { w.shelfVisible.toggle() }
+                if !w.shelfVisible && !w.shelf.isEmpty {
+                    Text(w.shelf.count.formatted()).foregroundStyle(Color.tint)
+                }
+            }.dropDestination(for: URL.self) { urls, _ in
+                guard urls.contains(where: \.isFileURL) else { return false }
+                w.collect(urls)
+                return true
+            }
+            Tool("arrow.clockwise", "Refresh   ⌥⌘R", size: 12, width: 24) { w.perform(.reload) }
+        }.font(.system(size: 12)).lineLimit(1).foregroundStyle(Color.muted)
+            .padding(.leading, 18).padding(.trailing, 12).frame(height: 34).windowSurface(Color.chrome)
+    }
+    private var dot: some View { Circle().fill(Color.muted.opacity(0.55)).frame(width: 3, height: 3) }
+}
+
+private struct WidthHandle: View {
+    @Binding var value: CGFloat
+    let current: CGFloat
+    let limits: ClosedRange<CGFloat>
+    let leading: Bool
+    @State private var start: CGFloat?
+    @State private var hovered = false
+    private var key: String { leading ? "inspectorWidth" : "sidebarWidth" }
+    var body: some View {
+        Color.clear.frame(width: 7).contentShape(Rectangle())
+            .overlay(Rectangle().fill(Color.tint.opacity(hovered ? 0.6 : 0)).frame(width: 2))
+            .offset(x: leading ? -3 : 3)
+            .onHover { inside in
+                hovered = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { change in
+                    if start == nil { start = current }
+                    let candidate = (start ?? current) + change.translation.width * (leading ? -1 : 1)
+                    value = max(limits.lowerBound, min(limits.upperBound, candidate.rounded()))
+                }.onEnded { _ in
+                    start = nil
+                    defaults.set(Double(value), forKey: key)
+                }
+            ).onTapGesture(count: 2) {
+                value = 0
+                defaults.removeObject(forKey: key)
+            }.accessibilityLabel(leading ? "Resize inspector" : "Resize sidebar")
+            .accessibilityAdjustableAction { direction in
+                value = min(limits.upperBound, max(limits.lowerBound, current + (direction == .increment ? 12 : -12)))
+                defaults.set(Double(value), forKey: key)
+            }
+    }
+}

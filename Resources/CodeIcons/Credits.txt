@@ -1,0 +1,19 @@
+vscode-icons 13.0.0
+Artwork and theme mappings by Roberto Huertas and the vscode-icons contributors
+https://github.com/vscode-icons/vscode-icons
+https://github.com/vscode-icons/vscode-icons/graphs/contributors
+
+The icon artwork is distributed under Creative Commons Attribution-ShareAlike
+4.0 International (CC BY-SA 4.0).
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Branded icons retain the licenses and copyrights of their respective owners.
+All trademarks belong to their respective owners. No endorsement is implied.
+
+Rove bundles a selection of the original SVGs without artwork changes.
+The catalog combines light and dark filename, extension and folder mappings
+from the extension's VS Code and Zed themes, with additional filename aliases.
+The SVGs are losslessly compressed for on-demand loading.
+
+The source code and theme mappings are distributed under the MIT license.
+The original copyright notice and license appear in LICENSE.txt.

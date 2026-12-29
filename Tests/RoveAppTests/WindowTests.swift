@@ -1,0 +1,333 @@
+import AppKit
+import GhosttyTerminal
+import RoveCore
+import XCTest
+
+@testable import Rove
+
+/// Opt-in local visual checks use a scratch folder and an isolated, offscreen
+/// window. No requests for screen recording or accessibility access.
+final class WindowTests: XCTestCase {
+    @MainActor func testNativeWindow() async throws {
+        guard let path = ProcessInfo.processInfo.environment["ROVE_UI_FIXTURE"] else {
+            throw XCTSkip("Set ROVE_UI_FIXTURE to a local test directory for visual checks")
+        }
+        let root = URL.folder(path)
+        let images = root.deletingLastPathComponent().appendingPathComponent("Screens", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        w.recent = []
+        w.pane.grid = false
+        w.pane.hidden = false
+        w.pane.autoSize = true
+        w.pane.resetColumns()
+        w.sidebar = true
+        w.inspector = true
+        let size = NSSize(width: 1280, height: 812)
+        let view = w.makeContent(size)
+        let window = RoveWindow(
+            contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.workspace = w
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = view
+        w.window = window
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            w.pane.leave()
+        }
+        func shot(_ label: String) async throws {
+            try await Task.sleep(for: .milliseconds(150))
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: images.appendingPathComponent(label + ".png"))
+        }
+        try await eventually(5) { w.pane.listView != nil && !w.pane.rows.isEmpty && !w.pane.loading }
+        let p = w.pane
+        let table = try XCTUnwrap(p.listView as? FileTable)
+        try await eventually(5) { !w.sizes.totals.isEmpty && !p.viewport.isEmpty }
+        let search = try XCTUnwrap(w.searchField)
+        func searchFrame() -> NSRect { search.convert(search.bounds, to: nil) }
+        try await shot("12-search-idle")
+        let idleFrame = searchFrame()
+        w.perform(.search)
+        try await shot("13-search-focus")
+        let focusedFrame = searchFrame()
+        let editor = try XCTUnwrap(search.currentEditor() as? NSTextView)
+        editor.insertText("Report", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await eventually { p.query == "Report" && !p.loading }
+        try await shot("14-search-type")
+        let typingFrame = searchFrame()
+        XCTAssertEqual(p.rows.count, 2)
+        XCTAssertFalse(p.recursive)
+        XCTAssertEqual(search.stringValue, "Report")
+        editor.setSelectedRange(NSRange(location: 1, length: 3))
+        w.palette.show(.command)
+        w.palette.dismiss()
+        XCTAssertTrue(window.firstResponder === search.currentEditor())
+        XCTAssertEqual(search.currentEditor()?.selectedRange, NSRange(location: 1, length: 3))
+        window.makeFirstResponder(table)
+        try await shot("15-search-blur")
+        XCTAssertEqual(idleFrame, focusedFrame)
+        XCTAssertEqual(idleFrame, typingFrame)
+        XCTAssertEqual(idleFrame, searchFrame())
+        p.clearSearch()
+        try await eventually { !p.loading && !p.searching && p.rows.count > 2 }
+        let photos = try XCTUnwrap(p.rows.firstIndex { $0.name == "Photos" })
+        p.selection = IndexSet(integer: photos)
+        try await shot("01-list")
+        let folderCell = try XCTUnwrap(table.view(atColumn: 0, row: photos, makeIfNecessary: true) as? NameCell)
+        let button = try XCTUnwrap(folderCell.subviews.compactMap { $0 as? NSButton }.first)
+        button.performClick(nil)
+        try await eventually(5) { p.rows.count == 18 && p.expanded.count == 1 }
+        try await shot("22-expanded")
+        p.selection = IndexSet(integersIn: 0...6)
+        try await shot("23-multiple")
+        p.selection = IndexSet(integer: photos)
+        w.perform(.collapseFolders)
+        try await eventually(5) { !p.loading && p.rows.count == 6 }
+        XCTAssertEqual(p.selected.first?.name, "Photos")
+        let prefs = w.preferences
+        let saved = (prefs.style, prefs.density, prefs.hideExtensions, prefs.tabIcons, prefs.toolbar)
+        prefs.density = .compact
+        prefs.hideExtensions = true
+        prefs.style = .classic
+        prefs.toolbar = [.folder, .console, .split, .shelf, .ai, .hidden, .inspector]
+        w.recent = [root.path + "/Projects", root.path + "/Photos"]
+        w.verticalTabs = true
+        prefs.verticalPosition = .locations
+        prefs.tabIcons = .symbols
+        try await eventually { table.rowHeight == 26 }
+        try await shot("16-classic")
+        XCTAssertTrue(p.listView === table)
+        let report = try XCTUnwrap(p.rows.firstIndex(where: { $0.name == "Report-A.md" }))
+        let nameColumn = try XCTUnwrap(table.tableColumns.firstIndex { $0.field == .name })
+        let cell = try XCTUnwrap(table.view(atColumn: nameColumn, row: report, makeIfNecessary: true) as? NameCell)
+        XCTAssertEqual(cell.name.stringValue, "Report-A")
+        prefs.density = .roomy
+        prefs.hideExtensions = false
+        prefs.style = saved.0
+        prefs.tabIcons = saved.3
+        prefs.pathBar = false
+        prefs.statusBar = false
+        try await eventually { table.rowHeight == 42 }
+        try await shot("17-glass")
+        XCTAssertEqual(
+            (table.view(atColumn: nameColumn, row: report, makeIfNecessary: true) as? NameCell)?.name.stringValue,
+            "Report-A.md")
+        prefs.density = saved.1
+        prefs.hideExtensions = saved.2
+        prefs.toolbar = saved.4
+        prefs.verticalPosition = .top
+        prefs.pathBar = true
+        prefs.statusBar = true
+        w.verticalTabs = false
+        try await eventually { table.rowHeight == 34 }
+        XCTAssertTrue(table.tableColumns.contains { $0.field == .size })
+        XCTAssertNotNil(w.sizes.totals[p.rows[photos].id])
+        let header = try XCTUnwrap(table.headerView)
+        let sizeIndex = try XCTUnwrap(table.tableColumns.firstIndex { $0.field == .size })
+        let rect = header.headerRect(ofColumn: sizeIndex)
+        let point = header.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        let up = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseUp, location: point, modifierFlags: [],
+                timestamp: now + 0.01, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1,
+                pressure: 0))
+        let down = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown, location: point, modifierFlags: [],
+                timestamp: now, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                pressure: 1))
+        NSApp.postEvent(up, atStart: true)
+        header.mouseDown(with: down)
+        XCTAssertEqual(p.sort, .size)
+        let choices = try XCTUnwrap(header.menu(for: down))
+        let create = try XCTUnwrap(choices.item(withTitle: Order.created.rawValue))
+        XCTAssertEqual(create.state, .off)
+        choices.performActionForItem(at: choices.index(of: create))
+        try await eventually { p.reordering == nil && table.tableColumns.contains { $0.field == .created } }
+        try await shot("02-columns")
+        let original = table.tableColumns.map(\.field)
+        table.moveColumn(original.count - 1, toColumn: 1)
+        XCTAssertEqual(p.columns[1], .created)
+        p.resetColumns()
+        w.palette.prepare()
+        let key = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40))
+        var timings = [Double]()
+        for _ in 0..<24 {
+            let start = CFAbsoluteTimeGetCurrent()
+            XCTAssertTrue(window.performKeyEquivalent(with: key))
+            XCTAssertTrue(w.palette.visible)
+            XCTAssertTrue(window.firstResponder is NSTextView)
+            w.palette.displayIfNeeded()
+            timings.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+            XCTAssertTrue(window.performKeyEquivalent(with: key))
+            XCTAssertFalse(w.palette.visible)
+        }
+        print("Palette open + draw ms, median \(timings.sorted()[12]), p95 \(timings.sorted()[22])")
+        w.palette.show(.command, query: "new")
+        try await shot("03-palette")
+        w.palette.dismiss()
+        w.split(root.appendingPathComponent("Photos", isDirectory: true))
+        try await shot("04-split")
+        w.collect([root.appendingPathComponent("Report-A.md"), root.appendingPathComponent("Report-B.md")])
+        try await shot("04-shelf")
+        w.shelfVisible = false
+        w.duplicate(w.page)
+        w.verticalTabs = true
+        w.split(stacked: true)
+        w.page.comparing = true
+        try await shot("05-stacked")
+        XCTAssertTrue(w.page.stacked)
+        XCTAssertNotNil(w.page.right)
+        w.swapPanes()
+        try await shot("06-swap")
+        w.page.comparing = false
+        w.split()
+        w.verticalTabs = false
+        w.catalog.refresh()
+        try await eventually(5) { !w.catalog.scanning }
+        print("Installed terminals", w.catalog.available.map(\.name), "automatic", w.catalog.preferredTerminal.name)
+        print("Installed CLIs", w.catalog.agents.map(\.name))
+        w.inspect()
+        try await shot("07-assistant")
+        w.assistant = nil
+        let spec = TerminalLaunch(
+            title: "Test shell", folder: root, executable: "/bin/zsh",
+            arguments: ["-f", "-c", "pwd; ls; printf '\\nRove PTY test\\n'"], path: "/bin:/usr/bin")
+        w.launch(spec)
+        try await eventually(5) { w.page.session?.screenText?.contains("Rove PTY test") == true }
+        let buffer = try XCTUnwrap(w.page.session?.screenText)
+        XCTAssertTrue(buffer.contains("Rove PTY test"), buffer)
+        let first = try XCTUnwrap(w.page.session)
+        let secondFolder = w.pane.root
+        let second = TerminalLaunch(
+            title: "Test session", folder: secondFolder, executable: "/bin/sh",
+            arguments: ["-c", #"printf 'ready\n'; read x; printf 'received: %s\n' "$x"; pwd"#],
+            path: "/bin:/usr/bin", agent: true)
+        w.launch(second)
+        let live = try XCTUnwrap(w.page.session)
+        try await eventually(5) { live.screenText?.contains("ready") == true }
+        XCTAssertTrue(first.view.isHidden)
+        XCTAssertEqual(live.location.path, secondFolder.path)
+        XCTAssertTrue(w.terminalFocused)
+        XCTAssertEqual(w.page.sessions.count, 2)
+        w.palette.show(.command, query: "Test session")
+        XCTAssertTrue(w.palette.results.contains { $0.hint == "Terminal" })
+        w.palette.dismiss()
+        XCTAssertTrue(window.firstResponder === live.view)
+        try await shot("08-terminal")
+        w.toggleConsole()
+        try await eventually { live.view.isHidden }
+        XCTAssertNotNil(live.view.window)
+        XCTAssertTrue(live.view.paste(text: "Rove check"))
+        _ = live.view.sendKey(TerminalKeyPress(.enter))
+        try await eventually(5) { live.screenText?.contains("received: Rove check") == true }
+        w.showSession(first)
+        try await eventually { !first.view.isHidden && live.view.isHidden }
+        XCTAssertTrue(first.screenText?.contains("Rove PTY test") == true)
+        w.showSession(live)
+        try await eventually { first.view.isHidden && !live.view.isHidden }
+        XCTAssertTrue(live.screenText?.contains(secondFolder.lastPathComponent) == true)
+        w.toggleConsole()
+        first.terminate()
+        live.terminate()
+        w.closeSession(first)
+        w.closeSession(live)
+        XCTAssertTrue(w.page.sessions.isEmpty)
+        let photosPane = w.pane
+        XCTAssertEqual(photosPane.root.lastPathComponent, "Photos")
+        photosPane.selection = IndexSet(integer: 0)
+        let current = try XCTUnwrap(photosPane.selected.first)
+        let start = CFAbsoluteTimeGetCurrent()
+        let full = try await image(current)
+        let decodeTime = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        let hitStart = CFAbsoluteTimeGetCurrent()
+        let hit = try await image(current)
+        let hitTime = (CFAbsoluteTimeGetCurrent() - hitStart) * 1000
+        XCTAssertTrue(full === hit)
+        print("Photo decode \(decodeTime) ms, warm hit \(hitTime) ms")
+        w.showPhotos(autoplay: true)
+        try await eventually(5) { w.gallery?.entries.count == 12 && w.gallery?.dimensions != nil }
+        let gallery = try XCTUnwrap(w.gallery)
+        XCTAssertTrue(gallery.playing)
+        gallery.togglePlayback()
+        gallery.filmstrip = true
+        try await eventually(5) { Icons.cachedThumbnail(gallery.entries[1], size: 1280) != nil }
+        try await shot("09-gallery")
+        gallery.step(1)
+        XCTAssertEqual(gallery.item.name, photosPane.rows[1].name)
+        gallery.toggleControls()
+        try await shot("10-immersive")
+        gallery.close()
+        XCTAssertEqual(photosPane.selection, IndexSet(integer: 1))
+        photosPane.selection = [2, 4, 7]
+        w.quickLook()
+        try await eventually { w.gallery?.entries.count == 3 }
+        w.gallery?.close()
+        XCTAssertEqual(photosPane.selection, [2, 4, 7])
+        photosPane.selection = [2]
+        w.perform(.columnsView)
+        try await eventually {
+            photosPane.listView is FileTable && (photosPane.listView as? FileTable)?.headerView == nil
+        }
+        XCTAssertEqual((photosPane.listView as? FileTable)?.tableColumns.count, 1)
+        try await shot("18-columns-mode")
+        let currentID = photosPane.rows[2].id
+        photosPane.up()
+        try await eventually { !photosPane.loading && photosPane.selected.first?.name == "Photos" }
+        try await shot("19-folder-columns")
+        w.openSelection()
+        try await eventually { !photosPane.loading && photosPane.root.lastPathComponent == "Photos" }
+        XCTAssertEqual(photosPane.rows[2].id, currentID)
+        w.perform(.galleryView)
+        try await eventually { photosPane.listView is NSCollectionView && photosPane.selection == [0] }
+        let strip = try XCTUnwrap(photosPane.listView as? NSCollectionView)
+        try await shot("20-gallery-mode")
+        XCTAssertGreaterThan(strip.visibleItems().count, 1)
+        let arrow = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{f703}", charactersIgnoringModifiers: "\u{f703}", isARepeat: false,
+                keyCode: 124))
+        for _ in 0..<11 { strip.keyDown(with: arrow) }
+        XCTAssertEqual(photosPane.selection, [11])
+        try await shot("21-gallery-last")
+        let last = IndexPath(item: 11, section: 0)
+        let frame = try XCTUnwrap(strip.collectionViewLayout?.layoutAttributesForItem(at: last)?.frame)
+        XCTAssertTrue(strip.visibleRect.contains(frame))
+        XCTAssertTrue(strip.indexPathsForVisibleItems().contains(last))
+        XCTAssertEqual(TabState(w.page).restore(in: w)?.active.mode, .gallery)
+        let priorWidth = strip.visibleRect.width
+        XCTAssertNil(w.page.right)
+        w.split()
+        try await shot("24-resized-strip")
+        let resizedStrip = try XCTUnwrap(photosPane.listView as? NSCollectionView)
+        XCTAssertLessThan(resizedStrip.visibleRect.width, priorWidth)
+        XCTAssertTrue(resizedStrip.visibleRect.contains(frame))
+        XCTAssertEqual(photosPane.selection, [11])
+        w.activate(photosPane)
+        w.split()
+        window.appearance = NSAppearance(named: .aqua)
+        photosPane.grid = true
+        try await shot("11-light")
+    }
+    @MainActor private func image(_ entry: RoveCore.Entry) async throws -> NSImage {
+        let photo = await Icons.thumbnail(entry, size: 1280)
+        return try XCTUnwrap(photo)
+    }
+}

@@ -1,0 +1,559 @@
+import AppKit
+import Observation
+import QuickLookUI
+import RoveCore
+
+enum Dialog: String, Identifiable {
+    case command, jump, tags, connect, newFolder, newFile, rename, group, trash, copyTo, moveTo
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .command: "Commands"
+        case .tags: "Edit Tags"
+        case .connect: "Connect to Server"
+        case .jump: "Go to Folder"
+        case .newFolder: "New Folder"
+        case .newFile: "New File"
+        case .rename: "Rename"
+        case .group: "New Folder with Selection"
+        case .trash: "Move to Trash"
+        case .copyTo: "Copy to Folder"
+        case .moveTo: "Move to Folder"
+        }
+    }
+}
+
+@Observable @MainActor
+final class Workspace {
+    private(set) var tabs = [Page]()
+    private(set) var closed = [TabState]()
+    var verticalTabs = defaults.bool(forKey: "verticalTabs") {
+        didSet {
+            defaults.set(verticalTabs, forKey: "verticalTabs")
+            if verticalTabs {
+                sidebar = true
+                preferences.showTabBar = true
+                preferences.collapsed.remove("Tabs")
+            }
+        }
+    }
+    var currentID: UUID?
+    var page: Page { tabs.first { $0.id == currentID } ?? tabs[0] }
+    var pane: Pane { page.active }
+    var sidebar = defaults.object(forKey: "sidebar") as? Bool ?? true {
+        didSet { defaults.set(sidebar, forKey: "sidebar") }
+    }
+    var inspector = defaults.object(forKey: "inspector") as? Bool ?? true {
+        didSet { defaults.set(inspector, forKey: "inspector") }
+    }
+    let library: WorkspaceLibrary
+    let preferences = Preferences.shared
+    var pins: [Bookmark] {
+        get { library.pins }
+        set { library.pins = newValue }
+    }
+    var recent: [String] {
+        get { library.recent }
+        set { library.recent = newValue }
+    }
+    @ObservationIgnored lazy var palette = CommandPalette(self)
+    var dialog: Dialog?
+    var dialogSelection: [Entry] = []
+    var target: URL = home
+    var error: String?
+    var activity: String?
+    var transfer: TransferProgress?
+    var canCancel = false
+    @ObservationIgnored private var transferID: UUID?
+    @ObservationIgnored private var runningTransfer: Task<Void, Never>?
+    var notice: String?
+    var undoTitle: String?
+    var redoTitle: String?
+    @ObservationIgnored weak var searchField: SearchInput?
+    var volumeRevision = 0
+    var shelf: [URL] {
+        get { library.shelf }
+        set { library.shelf = newValue }
+    }
+    var shelfVisible = false
+    var gallery: Gallery?
+    @ObservationIgnored var galleryWork: Task<Void, Never>?
+    var assistant: AssistantRequest?
+    var catalog: ToolCatalog { library.catalog }
+    var sizes: FolderSizeCache { library.sizes }
+    @ObservationIgnored private let operations = FileOperations()
+    @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+    @ObservationIgnored let preview = Preview()
+    @ObservationIgnored weak var window: NSWindow?
+
+    init(root: URL? = nil, sharing library: WorkspaceLibrary? = nil, opening: [URL] = []) {
+        self.library = library ?? WorkspaceLibrary(restore: root == nil)
+        self.library.browsers.add(self)
+        if let root {
+            tabs.append(Page(root, owner: self))
+            currentID = tabs[0].id
+            if library != nil { record(root) }
+            return
+        }
+        if preferences.startup != .restore {
+            let folder = opening.first ?? preferences.initialFolder
+            tabs = [Page(folder.directory ? folder : home, owner: self)]
+        } else if let data = defaults.data(forKey: "layouts"),
+            let states = try? JSONDecoder().decode([TabState].self, from: data)
+        {
+            tabs = states.prefix(48).compactMap { $0.restore(in: self) }
+        } else {
+            for path in (defaults.stringArray(forKey: "tabs") ?? []).prefix(48) {
+                let url = URL.folder(path)
+                if url.directory { tabs.append(Page(url, owner: self)) }
+            }
+        }
+        if tabs.isEmpty { tabs.append(Page(opening.first ?? home, owner: self)) }
+        currentID = tabs[min(max(0, defaults.integer(forKey: "tab")), tabs.count - 1)].id
+        for folder in opening { showFolder(folder) }
+        record(pane.root)
+        shelfVisible = !shelf.isEmpty
+    }
+
+    func save() {
+        defaults.set(try? JSONEncoder().encode(tabs.map(TabState.init)), forKey: "layouts")
+        defaults.set(tabs.map { $0.active.root.path }, forKey: "tabs")
+        defaults.set(tabs.firstIndex { $0.id == currentID } ?? 0, forKey: "tab")
+    }
+
+    func record(_ url: URL) {
+        guard preferences.rememberRecent, recent.first != url.path else { return }
+        recent = [url.path] + Array(recent.lazy.filter { $0 != url.path }.prefix(29))
+    }
+
+    func pinned(_ url: URL) -> Bool { pins.contains { $0.path == url.path && $0.query.isEmpty && !$0.flat } }
+    func togglePin(_ url: URL) {
+        if pinned(url) {
+            pins.removeAll { $0.path == url.path && $0.query.isEmpty && !$0.flat }
+        } else {
+            pins.append(Bookmark(path: url.path, query: "", recursive: true, flat: false))
+            sidebar = true
+        }
+    }
+    func saveSearch() {
+        let s = pane.spot
+        guard s.searching else { return }
+        pins.removeAll {
+            $0.path == s.root.path && $0.query == s.query && $0.recursive == s.recursive && $0.flat == s.flat
+        }
+        pins.append(Bookmark(path: s.root.path, query: s.query, recursive: s.recursive, flat: s.flat))
+        sidebar = true
+        flash("Saved search")
+    }
+    func activate(_ item: Pane) {
+        if page.panes.contains(where: { $0 === item }) && pane !== item { page.active = item }
+    }
+    func switchTab(_ tab: Page) {
+        currentID = tab.id
+        record(pane.root)
+        pane.focus()
+    }
+    func cycle(_ offset: Int) {
+        let i = tabs.firstIndex { $0.id == page.id } ?? 0
+        switchTab(tabs[(i + offset + tabs.count) % tabs.count])
+    }
+    func newTab(_ url: URL? = nil) {
+        let tab = Page(url ?? pane.root, owner: self, mode: pane.mode)
+        tabs.append(tab)
+        switchTab(tab)
+    }
+    func close(_ tab: Page) {
+        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.id == tab.id }) else {
+            window?.performClose(nil)
+            return
+        }
+        guard confirmEnd(tab.sessions) else { return }
+        for session in tab.sessions { session.terminate() }
+        let active = tab.id == page.id
+        closed.append(TabState(tab))
+        if closed.count > 16 { closed.removeFirst() }
+        tabs.remove(at: i)
+        if active { switchTab(tabs[min(i, tabs.count - 1)]) }
+    }
+    func closeOthers(_ tab: Page) {
+        let others = tabs.filter { $0 !== tab }
+        guard !others.isEmpty else { return }
+        let sessions = others.flatMap(\.sessions)
+        guard confirmEnd(sessions) else { return }
+        for session in sessions { session.terminate() }
+        closed.append(contentsOf: others.map(TabState.init))
+        closed = Array(closed.suffix(16))
+        tabs = [tab]
+        switchTab(tab)
+    }
+    func duplicate(_ tab: Page) {
+        guard let copy = TabState(tab).restore(in: self) else { return }
+        let index = tabs.firstIndex { $0 === tab } ?? (tabs.count - 1)
+        tabs.insert(copy, at: index + 1)
+        switchTab(copy)
+    }
+    func reopen() {
+        while let last = closed.popLast() {
+            if let tab = last.restore(in: self) {
+                tabs.append(tab)
+                switchTab(tab)
+                return
+            }
+        }
+        flash("No closed tabs available")
+    }
+    func moveTab(_ tab: Page, to index: Int) {
+        guard let old = tabs.firstIndex(where: { $0 === tab }), index != old else { return }
+        tabs.remove(at: old)
+        tabs.insert(tab, at: max(0, min(index, tabs.count)))
+    }
+    func split(_ url: URL? = nil, stacked: Bool? = nil) {
+        let tab = page
+        if let right = tab.right {
+            if let url, let other = tab.other {
+                activate(other)
+                other.go(url)
+                return
+            }
+            if let stacked, tab.stacked != stacked {
+                tab.stacked = stacked
+                tab.ratio = 0.5
+            } else {
+                if pane === right { tab.left = right }
+                tab.right = nil
+                tab.comparing = false
+            }
+        } else {
+            let second = Pane(url ?? pane.root, mode: pane.mode)
+            second.owner = self
+            tab.stacked = stacked ?? false
+            tab.ratio = 0.5
+            tab.right = second
+            tab.active = second
+        }
+        pane.focus()
+    }
+    func swapPanes() {
+        let tab = page
+        guard let second = tab.right else { return }
+        let first = tab.left
+        tab.left = second
+        tab.right = first
+        tab.ratio = 1 - tab.ratio
+        pane.focus()
+    }
+    func sendToOther(move: Bool) {
+        guard let other = page.other, !pane.selection.isEmpty else { return }
+        guard other.root.path != pane.root.path else {
+            flash("Choose another destination in the other pane")
+            return
+        }
+        drop(pane.selected.map(\.url), into: other.root, move: move)
+    }
+    private func browseAsFolder(_ item: Entry) -> Bool {
+        item.isDirectory || (item.isPackage && preferences.browsePackages) || (item.isLink && item.url.directory)
+    }
+
+    func open(_ item: Entry) {
+        if browseAsFolder(item) {
+            let folder = URL(fileURLWithPath: item.id, isDirectory: true)
+            if preferences.foldersInTabs { newTab(folder) } else { pane.go(folder) }
+        } else if preferences.openPhotos && Icons.isImage(item) {
+            if pane.selection.count == 1, pane.firstSelected?.id == item.id {
+                showPhotos()
+            } else if let index = pane.rows.firstIndex(where: { $0.id == item.id }) {
+                pane.selection = IndexSet(integer: index)
+                showPhotos()
+            } else {
+                window?.makeFirstResponder(nil)
+                gallery = Gallery(pane, entries: [item], index: 0, preserveSelection: true)
+            }
+        } else if !NSWorkspace.shared.open(item.url) {
+            error = "Couldn’t open “\(item.name)”. Choose an app with Open With."
+        }
+    }
+    private var photoSelection: Bool {
+        let p = pane
+        guard !p.selection.isEmpty else { return false }
+        let rows = p.rows
+        return p.selection.allSatisfy { rows.indices.contains($0) && Icons.isImage(rows[$0]) }
+    }
+
+    func openSelection() {
+        if preferences.openPhotos && photoSelection {
+            showPhotos()
+            return
+        }
+        let selected = pane.selected
+        guard !selected.isEmpty else { return }
+        guard selected.count >= 20 else {
+            openItems(selected)
+            return
+        }
+        guard let window else { return }
+        let prompt = NSAlert()
+        prompt.messageText = "Open \(selected.count) items?"
+        prompt.informativeText = "Folders will open in tabs. Files will open in their default apps."
+        prompt.addButton(withTitle: "Open All")
+        prompt.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        prompt.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .alertFirstButtonReturn { self?.openItems(selected) }
+        }
+    }
+
+    private func openItems(_ selected: [Entry]) {
+        if selected.count == 1, let first = selected.first {
+            open(first)
+            return
+        }
+        for item in selected {
+            if browseAsFolder(item) {
+                newTab(URL.folder(item.id))
+            } else if !NSWorkspace.shared.open(item.url) {
+                error = "Couldn’t open “\(item.name)”. Choose an app with Open With."
+            }
+        }
+    }
+
+    func quickLook() {
+        if let gallery {
+            gallery.close()
+            return
+        }
+        if !preferences.systemQuickLook && photoSelection {
+            showPhotos()
+        } else {
+            preview.showSelection(in: pane)
+        }
+    }
+
+    func present(_ next: Dialog, target url: URL? = nil) {
+        if next == .jump || next == .command {
+            palette.show(next)
+            return
+        }
+        dialogSelection = pane.selected
+        target = url ?? pane.root
+        dialog = next
+    }
+    func flash(_ message: String) {
+        noticeTimer?.cancel()
+        notice = message
+        noticeTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.notice = nil }
+        }
+    }
+
+    func toggleHidden() {
+        let value = !pane.hidden
+        defaults.set(value, forKey: "hidden")
+        for p in tabs.flatMap(\.panes) where p.hidden != value { p.hidden = value }
+        flash(value ? "Hidden files visible" : "Hidden files off")
+    }
+
+    func copy(_ cut: Bool, to board: NSPasteboard = .general) {
+        let urls = pane.selected.map(\.url)
+        guard !urls.isEmpty else { return }
+        board.clearContents()
+        guard board.writeObjects(urls as [NSURL]) else {
+            flash("Couldn’t copy the selection to the clipboard")
+            return
+        }
+        library.cut = cut ? ClipboardVersion(board) : nil
+        flash(cut ? "Ready to move \(urls.count) item(s)" : "Copied \(urls.count) item(s)")
+    }
+    func copyPaths(_ urls: [URL], format: PathFormat = .absolute) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(format.text(urls), forType: .string)
+        flash(urls.count == 1 ? "Path copied" : "Copied \(urls.count) paths")
+    }
+    func paste(move: Bool = false, from board: NSPasteboard = .general, into folder: URL? = nil) {
+        let version = ClipboardVersion(board)
+        guard let urls = fileURLs(board), !urls.isEmpty else {
+            flash("No files to paste")
+            return
+        }
+        guard version == ClipboardVersion(board) else {
+            flash("The clipboard changed. Paste again to use the new selection.")
+            return
+        }
+        let cut = library.cut == version || move
+        let destination = folder ?? pane.root
+        run(cut ? .move(urls, destination) : .copy(urls, destination), cut ? "Moving" : "Copying") { [library] in
+            if library.cut == version { library.cut = nil }
+        }
+    }
+    @discardableResult
+    func acceptDrop(_ urls: [URL], into folder: URL, operation: NSDragOperation) -> Bool {
+        guard !urls.isEmpty, activity == nil else { return false }
+        switch operation {
+        case .link: run(.aliases(urls, into: folder), "Creating aliases")
+        case .move, .copy: drop(urls, into: folder, move: operation == .move)
+        default: return false
+        }
+        return true
+    }
+    func drop(_ urls: [URL], into folder: URL, move: Bool) {
+        guard !urls.isEmpty else { return }
+        if move { run(.move(urls, folder), "Moving") } else { run(.copy(urls, folder), "Copying") }
+    }
+    func cancelTransfer() {
+        guard canCancel, let runningTransfer else { return }
+        canCancel = false
+        transferID = nil
+        transfer = nil
+        activity = "Cancelling…"
+        runningTransfer.cancel()
+    }
+
+    func run(_ action: FileAction?, _ verb: String, redo: Bool = false, onSuccess: (() -> Void)? = nil) {
+        guard activity == nil else {
+            flash("Wait for the current operation to finish")
+            return
+        }
+        activity = verb + "…"
+        let origin = pane
+        canCancel = action?.isTransfer == true
+        let token = UUID()
+        transferID = canCancel ? token : nil
+        let job = Task {
+            do {
+                let command = action.map(FileOperations.Command.apply) ?? (redo ? .redo : .undo)
+                let result = try await operations.execute(command) { [weak workspace = self] value in
+                    Task { @MainActor [weak workspace] in
+                        guard let workspace, workspace.transferID == token else { return }
+                        workspace.transfer = value
+                    }
+                }
+                // An explicit Move Shelf clears those source items first.
+                onSuccess?()
+                library.history.purge()
+                if result.relocations.isEmpty {
+                    refresh(targets: result.selection)
+                } else {
+                    library.follow(result.relocations)
+                    for browser in library.browsers.allObjects {
+                        browser.refresh(
+                            targets: browser === self ? result.selection : nil, following: result.relocations)
+                    }
+                }
+                flash(action == nil ? (redo ? "Redo complete" : "Undo complete") : "Done")
+            } catch is CancellationError {
+                self.flash("Transfer cancelled")
+                self.refresh()
+            } catch {
+                self.error = error.localizedDescription
+                self.refresh()
+            }
+            transferID = nil
+            transfer = nil
+            canCancel = false
+            runningTransfer = nil
+            undoTitle = await operations.undoTitle
+            redoTitle = await operations.redoTitle
+            activity = nil
+            if origin === pane, window?.firstResponder as? NSTextView == nil, !terminalFocused { pane.focus() }
+        }
+        if canCancel { runningTransfer = job }
+    }
+    private func updateClosedTabs(_ moves: FileRelocations) {
+        var saved = closed
+        var changed = false
+        for i in saved.indices {
+            if saved[i].left.follow(moves) { changed = true }
+            if saved[i].right?.follow(moves) == true { changed = true }
+        }
+        if changed { closed = saved }
+    }
+
+    /// The originating window receives the operation's selection. Other
+    /// windows update only tabs that follow a moved file or directory.
+    func refresh(targets: [URL]? = [], following moves: FileRelocations? = nil) {
+        if let moves { updateClosedTabs(moves) }
+        let byFolder = Dictionary(grouping: targets ?? []) { $0.deletingLastPathComponent().path }
+        for p in tabs.flatMap(\.panes) {
+            let keep = moves.flatMap { p.follow($0) }
+            guard targets != nil || keep != nil else { continue }
+            var local = byFolder[p.root.path] ?? []
+            if !p.searching && !p.expanded.isEmpty {
+                for (folder, items) in byFolder where p.expanded.contains(folder) {
+                    local.append(contentsOf: items)
+                }
+            }
+            p.refresh(select: local.isEmpty ? keep : local)
+        }
+        volumeRevision &+= 1
+    }
+}
+
+/// A cut remains a normal file pasteboard outside Rove. Only our windows
+/// recognize the matching pasteboard generation as a move request.
+struct ClipboardVersion: Equatable {
+    private let name: NSPasteboard.Name
+    private let generation: Int
+
+    init(_ board: NSPasteboard) {
+        name = board.name
+        generation = board.changeCount
+    }
+}
+
+func fileURLs(_ board: NSPasteboard) -> [URL]? {
+    board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+}
+
+@MainActor
+final class Preview: NSObject, @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
+    private var urls = [URL]()
+    private weak var browser: Pane?
+
+    func showSelection(in pane: Pane) {
+        let files = pane.selection.isEmpty ? [pane.root] : pane.selected.map(\.url)
+        show(files, browsing: pane.selection.count == 1 ? pane : nil)
+    }
+
+    func show(_ files: [URL], browsing pane: Pane? = nil) {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if panel.isVisible && panel.dataSource === self && files == urls {
+            panel.orderOut(nil)
+            return
+        }
+        guard !files.isEmpty else { return }
+        browser = pane
+        urls = files
+        panel.dataSource = self
+        panel.delegate = self
+        panel.currentPreviewItemIndex = 0
+        panel.reloadData()
+        panel.makeKeyAndOrderFront(nil)
+    }
+    /// Only single-item previews follow a browser. Shelves and multi-item
+    /// previews own an explicit list which Quick Look can navigate itself.
+    static func step(_ delta: Int, in pane: Pane, from item: URL) -> URL? {
+        guard pane.owner?.pane === pane, pane.selection.count == 1, pane.firstSelected?.id == item.path else {
+            return nil
+        }
+        pane.moveResult(delta)
+        return pane.firstSelected?.url
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event, event.type == .keyDown, event.keyCode == 125 || event.keyCode == 126,
+            event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty,
+            let pane = browser, urls.count == 1, let current = urls.first,
+            let next = Self.step(event.keyCode == 125 ? 1 : -1, in: pane, from: current)
+        else { return false }
+        if next != current {
+            urls = [next]
+            panel.reloadData()
+        }
+        return true
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { urls.count }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        urls.indices.contains(index) ? urls[index] as NSURL : nil
+    }
+}

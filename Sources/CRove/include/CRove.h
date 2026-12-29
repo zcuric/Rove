@@ -1,0 +1,61 @@
+#ifndef CROVE_H
+#define CROVE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/param.h>
+#include "Sizes.h"
+
+// An owner serializes access to one cursor. Row numbers never change.
+typedef struct RoveIndex RoveIndex;
+typedef struct RoveQuery RoveQuery;
+typedef struct {
+    double modified;
+    int64_t size;
+    double created, accessed, added;
+    uint32_t owner;
+    uint16_t permissions;
+    bool directory;
+    bool link;
+    bool package, dataless;
+    const char *name; // Valid until the next index step.
+} RoveMetadata;
+
+typedef struct {
+    uint32_t index, name;
+    bool directory;
+} RoveNameRow;
+void rove_name_order(RoveNameRow *rows, size_t count, const uint8_t *names, bool ascending, bool foldersFirst);
+
+RoveIndex *rove_create(const char *root, bool hidden, bool recursive);
+void rove_destroy(RoveIndex *index);
+int rove_step(RoveIndex *index); // 1 more, 0 done, or negative errno
+uint32_t rove_count(const RoveIndex *index);
+uint32_t rove_skipped(const RoveIndex *index);
+typedef bool (*RoveCopyProgress)(void *context, uint64_t files, int64_t bytes);
+int rove_copy(const char *src, const char *dst, bool directory, RoveCopyProgress progress, void *context);
+typedef struct { uint64_t count; int64_t bytes; } RovePreview;
+void rove_limit_preview(RoveIndex *index, uint32_t rows);
+RovePreview rove_preview(const RoveIndex *index);
+RoveMetadata rove_read(const RoveIndex *index, uint32_t row, char path[MAXPATHLEN]);
+
+typedef enum {
+    RoveFuzzy, RoveLiteral, RoveExtension, RoveExclude, RoveExcludeExtension, RoveGlob, RoveExcludeGlob
+} RoveTerm;
+typedef enum { RoveCreated, RoveAccessed, RoveAdded } RoveDateField;
+typedef bool (*RovePredicate)(uint32_t row, void *context);
+typedef struct { uint32_t row; int32_t score; } RoveHit;
+
+RoveQuery *rove_query_create(uint32_t limit, bool files, bool directories, int64_t minimum, int64_t maximum,
+                             double modifiedAfter, double modifiedBefore);
+void rove_query_destroy(RoveQuery *query);
+bool rove_query_add(RoveQuery *query, RoveTerm type, const char *text);
+void rove_query_date(RoveQuery *query, RoveDateField field, double after, double before);
+void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end,
+                            RovePredicate predicate, void *context);
+void rove_evaluate(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end);
+uint32_t rove_match_count(const RoveQuery *query);
+// The output buffer must have room for min(limit, match_count) hits.
+void rove_ranked(const RoveQuery *query, RoveHit *out);
+
+#endif

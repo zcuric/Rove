@@ -1,0 +1,99 @@
+import SwiftUI
+
+/// A non-delayed native field. Hand the original key event to the field editor
+/// so keyboard layouts, composed characters and input methods work normally.
+final class SearchInput: NSTextField {
+    var onFocus: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?(true) }
+        return accepted
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onFocus?(false)
+    }
+
+    func begin(_ event: NSEvent? = nil) {
+        guard let window, window.makeFirstResponder(self), let editor = currentEditor() as? NSTextView else { return }
+        editor.selectAll(nil)
+        if let event { editor.keyDown(with: event) }
+    }
+}
+
+struct SearchField: NSViewRepresentable {
+    let w: Workspace
+    @Binding var focused: Bool
+    func makeCoordinator() -> Coordinator { Coordinator(w, $focused) }
+    func makeNSView(context: Context) -> SearchInput {
+        let field = SearchInput()
+        field.delegate = context.coordinator
+        field.onFocus = { [weak coordinator = context.coordinator] active in
+            // AppKit can transfer the field editor during a SwiftUI pane swap.
+            DispatchQueue.main.async { [weak coordinator] in
+                if coordinator?.focused != active { coordinator?.focused = active }
+            }
+        }
+        field.isBordered = false
+        field.isBezeled = false
+        field.focusRingType = .none
+        field.drawsBackground = false
+        field.font = .systemFont(ofSize: 13)
+        field.textColor = .ink
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingHead
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setAccessibilityLabel("Search current folder")
+        w.searchField = field
+        return field
+    }
+    func updateNSView(_ field: SearchInput, context: Context) {
+        let p = w.pane
+        if field.stringValue != p.query { field.stringValue = p.query }
+        let title = "Search " + p.root.displayName
+        if field.placeholderString != title {
+            field.placeholderAttributedString = NSAttributedString(
+                string: title, attributes: [.foregroundColor: NSColor.muted, .font: NSFont.systemFont(ofSize: 13)])
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        let w: Workspace
+        @Binding var focused: Bool
+        init(_ w: Workspace, _ binding: Binding<Bool>) {
+            self.w = w
+            _focused = binding
+        }
+        func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSTextField else { return }
+            w.pane.query = field.stringValue
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            let p = w.pane
+            switch command {
+            case #selector(NSResponder.moveDown(_:)): p.moveResult(1)
+            case #selector(NSResponder.moveUp(_:)): p.moveResult(-1)
+            case #selector(NSResponder.insertNewline(_:)):
+                p.whenSearchReady { [weak w, weak p, weak textView] in
+                    guard let w, let p, let textView, w.pane === p, w.window?.firstResponder === textView,
+                        w.searchField?.currentEditor() === textView, !w.palette.visible
+                    else { return }
+                    if !p.selection.isEmpty {
+                        w.openSelection()
+                    } else if !p.searching {
+                        p.focus()
+                    } else {
+                        NSSound.beep()
+                    }
+                }
+            case #selector(NSResponder.cancelOperation(_:)): p.clearSearch()
+            case #selector(NSResponder.insertTab(_:)): p.focus()
+            default: return false
+            }
+            return true
+        }
+    }
+}

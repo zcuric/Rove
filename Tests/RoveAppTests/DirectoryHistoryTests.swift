@@ -1,0 +1,184 @@
+import AppKit
+import RoveCore
+import XCTest
+
+@testable import Rove
+
+final class DirectoryHistoryTests: XCTestCase {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    var child: URL { root.appendingPathComponent("Album", isDirectory: true) }
+    var file: URL { child.appendingPathComponent("material.txt", isDirectory: false) }
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        try Data(count: 31).write(to: file)
+        try Data(count: 11).write(to: child.appendingPathComponent(".secret"))
+    }
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+    @MainActor private func ready() async throws -> Workspace {
+        let w = Workspace(root: root)
+        let p = w.pane
+        if p.hidden { p.hidden = false }
+        p.start()
+        // The creation events from the fixture can still be in the first
+        // FSEvents batch. A pending refresh must not be cached.
+        try await eventually { p.canKeepListing && p.rows.count == 1 }
+        p.selection = IndexSet(integer: 0)
+        return w
+    }
+    @MainActor func testReturnReusesIndexAndRestoresParentSelection() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let parentIndex = p.index
+        p.go(child)
+        try await eventually { !p.loading && p.rows.count == 1 }
+        let childIndex = p.index
+        XCTAssertFalse(parentIndex === childIndex)
+        XCTAssertEqual(p.rows.first?.name, "material.txt")
+        p.up()
+        XCTAssertTrue(p.index === parentIndex)
+        XCTAssertEqual(p.firstSelected?.id, child.path)
+        XCTAssertFalse(p.loading)
+        p.go(child)
+        XCTAssertTrue(p.index === childIndex)
+        XCTAssertEqual(p.rows.first?.size, 31)
+        XCTAssertTrue(p.selection.isEmpty)
+        p.query = "mtrl"
+        try await eventually { !p.loading && p.firstSelected?.id == self.file.path }
+        XCTAssertEqual(p.firstSelected?.size, 31)
+    }
+    @MainActor func testDirectoryReplacementAndHiddenStateNeverReuseOldRows() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        p.go(child)
+        try await eventually { !p.loading }
+        let oldIndex = p.index
+        p.up()
+        try FileManager.default.moveItem(at: child, to: root.appendingPathComponent("Previous"))
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+        try Data(count: 74).write(to: file)
+        try Data(count: 51).write(to: child.appendingPathComponent(".more"))
+        p.go(child)
+        try await eventually { !p.loading }
+        XCTAssertFalse(p.index === oldIndex)
+        XCTAssertEqual(p.rows.count, 1)
+        XCTAssertEqual(p.rows.first?.size, 74)
+        p.up()
+        p.hidden = true
+        try await eventually { !p.loading }
+        p.go(child)
+        try await eventually { !p.loading }
+        XCTAssertEqual(Set(p.rows.map(\.name)), ["material.txt", ".more"])
+    }
+    @MainActor func testEditsWhileAwayInvalidateCachedMetadataAndSearch() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        p.go(child)
+        try await eventually { !p.loading }
+        let prior = p.index
+        p.up()
+        try await eventually { !p.loading }
+        let writer = try FileHandle(forWritingTo: file)
+        try writer.write(contentsOf: Data(count: 103))
+        try writer.close()
+        try await eventually(5) { w.library.history.count == 0 }
+        p.go(child)
+        try await eventually { !p.loading }
+        XCTAssertFalse(p.index === prior)
+        XCTAssertEqual(p.rows.first?.size, 103)
+        p.query = "size:>80b"
+        try await eventually { !p.loading }
+        XCTAssertEqual(p.rows.first?.id, file.path)
+    }
+    @MainActor func testInspectorScanOpensWithUsableSearchIndex() async throws {
+        let w = try await ready()
+        let p = w.pane
+        let prefs = Preferences.shared
+        let saved = prefs.preloadFolders
+        prefs.preloadFolders = true
+        defer {
+            p.leave()
+            prefs.preloadFolders = saved
+        }
+        let entry = try XCTUnwrap(p.firstSelected)
+        let preview = await w.library.history.preview(entry, pane: p)
+        XCTAssertEqual(preview?.count, 1)
+        XCTAssertEqual(preview?.directBytes, 31)
+        XCTAssertEqual(preview?.sample.first?.name, "material.txt")
+        XCTAssertEqual(w.library.history.count, 1)
+        p.go(child)
+        XCTAssertFalse(p.loading)
+        XCTAssertEqual(p.rows.first?.id, file.path)
+        p.query = "mtrl"
+        try await eventually { !p.loading && p.firstSelected?.id == self.file.path }
+    }
+    @MainActor func testEditingASelectedChildRefreshesItsInspector() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let entry = try XCTUnwrap(p.firstSelected)
+        let before = await w.library.history.preview(entry, pane: p)
+        XCTAssertEqual(before?.directBytes, 31)
+        let previous = p.childPreviewVersion
+        let revision = p.revision
+        try Data(count: 85).write(to: file)
+        try await eventually(5) { p.childPreviewVersion != previous || p.revision != revision }
+        let current = await w.library.history.preview(entry, pane: p)
+        XCTAssertEqual(current?.directBytes, 85)
+        XCTAssertEqual(current?.sample.first?.size, 85)
+    }
+
+    @MainActor func testInspectorOptOutAndLimitsStillShowChildren() async throws {
+        let w = try await ready()
+        let p = w.pane
+        let prefs = Preferences.shared
+        let saved = prefs.preloadFolders
+        defer {
+            p.leave()
+            prefs.preloadFolders = saved
+        }
+        let entry = try XCTUnwrap(p.firstSelected)
+        prefs.preloadFolders = false
+        let preview = await w.library.history.preview(entry, pane: p)
+        XCTAssertEqual(preview?.sample.first?.id, file.path)
+        XCTAssertEqual(w.library.history.count, 0)
+        prefs.preloadFolders = true
+        p.hidden = true
+        try await eventually { p.canKeepListing && p.firstSelected != nil }
+        let cache = DirectoryHistory(itemLimit: 2, rowLimit: 1)
+        let truncated = await cache.preview(entry, pane: p)
+        XCTAssertEqual(truncated?.count, 2)
+        XCTAssertEqual(truncated?.directBytes, 42)
+        XCTAssertEqual(cache.count, 0)
+        XCTAssertFalse(DirectoryMonitor.canCache("/Volumes/Slow/Share"))
+        XCTAssertFalse(DirectoryMonitor.canCache("/Users/example/Library/CloudStorage/Work"))
+    }
+    @MainActor func testHistoryLimitsAndUnusedListingsAreEvicted() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let cache = DirectoryHistory(itemLimit: 2, rowLimit: 2)
+        func snapshot(_ path: URL) -> DirectoryHistory.Snapshot {
+            let monitor = DirectoryMonitor(path)
+            monitor.beginScan()
+            return .init(
+                key: .init(p, destination: path), rows: p.rows, index: FileIndex(), inventory: p.inventory,
+                monitor: monitor, selection: [])
+        }
+        let third = root.appendingPathComponent("New", isDirectory: true)
+        try FileManager.default.createDirectory(at: third, withIntermediateDirectories: false)
+        XCTAssertTrue(cache.store(snapshot(root)))
+        XCTAssertTrue(cache.store(snapshot(child)))
+        XCTAssertTrue(cache.store(snapshot(third)))
+        XCTAssertEqual(cache.count, 2)
+        XCTAssertNil(cache.take(.init(p)))
+        XCTAssertNotNil(cache.take(.init(p, destination: child)))
+        XCTAssertNil(cache.take(.init(p, destination: child)))
+        cache.purge()
+        XCTAssertEqual(cache.count, 0)
+    }
+}

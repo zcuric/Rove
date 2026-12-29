@@ -1,0 +1,403 @@
+import AppKit
+import SwiftUI
+
+/// Route the frequent palette shortcut straight to the resident view, including
+/// when the shared text editor or a terminal is first responder.
+final class RoveWindow: NSWindow, NSServicesMenuRequestor {
+    weak var workspace: Workspace?
+
+    override func validRequestor(
+        forSendType sendType: NSPasteboard.PasteboardType?,
+        returnType: NSPasteboard.PasteboardType?
+    ) -> Any? {
+        if sendType == .fileURL, returnType == nil, let w = workspace, !w.pane.selection.isEmpty,
+            firstResponder === w.pane.listView, attachedSheet == nil
+        {
+            return self
+        }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+    func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.fileURL), let w = workspace, !w.pane.selection.isEmpty else { return false }
+        board.clearContents()
+        return board.writeObjects(w.pane.selected.map { $0.url as NSURL })
+    }
+
+    func handlePaletteKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown,
+            event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
+            event.charactersIgnoringModifiers?.lowercased() == "k",
+            let w = workspace, attachedSheet == nil, w.dialog == nil, w.gallery == nil, w.assistant == nil
+        else { return false }
+        if !event.isARepeat { w.palette.toggleFromKeyboard(event) }
+        return true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        handlePaletteKey(event) || super.performKeyEquivalent(with: event)
+    }
+}
+
+@main @MainActor
+final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
+    private lazy var w = Workspace(opening: ServiceRequest.folders(pending))
+    private var browsers = [NSWindow: Workspace]()
+    private var window: NSWindow? { w.window }
+    private var launched = false
+    private var pending = [URL]()
+    private var monitor: Any?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = RoveApp()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false
+        NSApp.servicesProvider = self
+        NSApp.appearance = w.preferences.appearance.appearance
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(makeMenu), name: .roveKeymapChanged, object: nil)
+        w.catalog.refreshTerminals()
+        w.catalog.refresh()
+        makeMenu()
+        showBrowser(w)
+        launched = true
+        NSApp.activate(ignoringOtherApps: true)
+        pending.removeAll()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let browser = event.window as? RoveWindow else { return event }
+            if browser.handlePaletteKey(event) { return nil }
+            guard let w = browser.workspace, browser.attachedSheet == nil,
+                !(browser.firstResponder is NSTextView)
+            else { return event }
+            if w.terminalFocused || w.assistant != nil { return event }
+            if let gallery = w.gallery { return gallery.key(event) ? nil : event }
+            let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if event.keyCode == 48, keys == .control || keys == [.control, .shift] {
+                w.cycle(keys.contains(.shift) ? -1 : 1)
+                return nil
+            }
+            if keys == .command {
+                if event.keyCode == 125 {
+                    w.openSelection()
+                    return nil
+                }
+                if event.keyCode == 51, w.enabled(.trash) {
+                    w.present(.trash)
+                    return nil
+                }
+            }
+            return event
+        }
+    }
+
+    func showBrowser(_ w: Workspace) {
+        let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1360, height: 840)
+        let size = NSSize(width: min(1290, visible.width - 65), height: min(820, visible.height - 62))
+        let window = RoveWindow(
+            contentRect: .init(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        browsers[window] = w
+        self.w = w
+        window.workspace = w
+        w.window = window
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        window.isMovableByWindowBackground = true
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = .canvas
+        window.title = "Rove"
+        window.minSize = NSSize(width: 880, height: 540)
+        let toolbar = NSToolbar(identifier: "RoveToolbar")
+        toolbar.showsBaselineSeparator = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .unifiedCompact
+        window.contentView = w.makeContent(size)
+        DispatchQueue.main.async { [weak w] in w?.palette.prepare() }
+        window.center()
+        if browsers.count == 1 {
+            window.setFrameAutosaveName("RoveMainWindow")
+        } else if let other = NSApp.mainWindow {
+            _ = window.cascadeTopLeft(from: NSPoint(x: other.frame.minX + 23, y: other.frame.maxY - 23))
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+    func windowDidBecomeMain(_ notification: Notification) {
+        if let key = notification.object as? NSWindow, let active = browsers[key] { w = active }
+    }
+    func windowWillClose(_ notification: Notification) {
+        guard let key = notification.object as? NSWindow, let retiring = browsers.removeValue(forKey: key) else {
+            return
+        }
+        if browsers.isEmpty { retiring.save() }
+        if w === retiring, let next = browsers.values.first { w = next }
+        retiring.window = nil
+        key.contentView = nil
+        key.delegate = nil
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if !launched { pending.append(contentsOf: urls) } else { openFolders(urls) }
+    }
+    private func openFolders(_ urls: [URL]) {
+        let folders = ServiceRequest.folders(urls)
+        guard let first = folders.first else { return }
+        if browsers.isEmpty { showBrowser(w) }
+        func available(_ browser: Workspace) -> Bool {
+            browser.dialog == nil && browser.gallery == nil && browser.assistant == nil
+                && browser.window?.attachedSheet == nil
+        }
+        let existing = NSApp.orderedWindows.compactMap { browsers[$0] }.filter(available)
+        if let match = existing.first(where: { $0.existingFolder(first) != nil }) {
+            w = match
+        } else if !available(w) {
+            if let other = existing.first { w = other } else { w.newWindow(first) }
+        }
+        if w.palette.visible { w.palette.dismiss() }
+        for folder in folders { w.showFolder(folder) }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+    @objc(roveFiles:userData:error:)
+    func roveFiles(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = ServiceRequest.urls(from: board)
+        guard !urls.isEmpty, userData == "shelf" || userData == "reveal" else {
+            error.pointee = "Select files or folders in Finder."
+            return
+        }
+        if browsers.isEmpty { showBrowser(w) }
+        if userData == "shelf" {
+            w.collect(urls)
+        } else {
+            if w.dialog != nil || w.gallery != nil || w.assistant != nil || w.window?.attachedSheet != nil {
+                w.newWindow()
+            }
+            if w.palette.visible { w.palette.dismiss() }
+            w.revealInBrowser(urls)
+        }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if browsers.isEmpty { showBrowser(w) } else { window?.makeKeyAndOrderFront(nil) }
+        return true
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let busy = browsers.values.first(where: { $0.activity != nil }) {
+            busy.window?.makeKeyAndOrderFront(nil)
+            busy.flash("Wait for the file operation to finish")
+            NSSound.beep()
+            return .terminateCancel
+        }
+        let sessions = browsers.values.flatMap(\.tabs).flatMap(\.sessions)
+        guard w.confirmEnd(sessions) else { return .terminateCancel }
+        for session in sessions { session.terminate() }
+        return .terminateNow
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let owner = browsers[sender] else { return true }
+        guard owner.activity == nil else {
+            owner.flash("Wait for the file operation to finish")
+            return false
+        }
+        let sessions = owner.tabs.flatMap(\.sessions)
+        guard owner.confirmEnd(sessions) else { return false }
+        for session in sessions { session.terminate() }
+        for tab in owner.tabs { tab.sessions.removeAll() }
+        return true
+    }
+    func applicationWillTerminate(_ notification: Notification) { w.save() }
+
+    @objc private func folderSetup() { w.showSettings(.general) }
+
+    @objc private func makeMenu() {
+        let main = NSMenu()
+        func submenu(_ title: String, _ sections: [[Action]] = []) -> NSMenu {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            item.submenu = menu
+            main.addItem(item)
+            for section in sections {
+                if !menu.items.isEmpty { menu.addItem(.separator()) }
+                for action in section {
+                    let shortcut = action.shortcut
+                    let row = NSMenuItem(
+                        title: action.rawValue, action: #selector(invoke(_:)), keyEquivalent: shortcut.0)
+                    row.keyEquivalentModifierMask = shortcut.1
+                    row.target = self
+                    row.representedObject = action.rawValue
+                    menu.addItem(row)
+                }
+            }
+            return menu
+        }
+        let app = submenu("Rove")
+        app.addItem(
+            withTitle: "About Rove", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: "")
+        app.addItem(.separator())
+        let settings = app.addItem(withTitle: "Settings…", action: #selector(invoke(_:)), keyEquivalent: ",")
+        settings.representedObject = Action.settings.rawValue
+        settings.target = self
+        app.addItem(withTitle: "Set Up Folder Opening…", action: #selector(folderSetup), keyEquivalent: "").target =
+            self
+        app.addItem(.separator())
+        let services = app.addItem(withTitle: "Services", action: nil, keyEquivalent: "")
+        let servicesMenu = NSMenu(title: "Services")
+        services.submenu = servicesMenu
+        NSApp.servicesMenu = servicesMenu
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Rove", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(
+            withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h"
+        ).keyEquivalentModifierMask = [.option, .command]
+        app.addItem(
+            withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit Rove", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        _ = submenu(
+            "File",
+            [
+                [.newWindow, .tab, .file, .folder, .group, .smart],
+                [.open, .openTab, .openWindow, .openSide, .package],
+                [.info, .tags, .share, .preview, .systemPreview], [.alias, .original, .compress, .reveal, .eject],
+                [.rename, .duplicate, .moveTo, .copyTo, .trash], [.copyAcross, .moveAcross],
+                [.collect, .copyShelf, .moveShelf, .shelfAlias, .shelfPaths, .shelfPreview, .clearShelf],
+                [.close, .closeOtherTabs],
+            ])
+        _ = submenu("Terminal", [[.console, .newConsole, .ai], [.terminal]])
+        _ = submenu(
+            "Edit",
+            [
+                [.undo, .redo],
+                [
+                    .cut, .copy, .copyPath, .copyRelativePaths, .copyQuotedPaths, .paste, .moveHere, .select,
+                    .selectInverse,
+                ], [.search, .save],
+            ])
+        _ = submenu(
+            "View",
+            [
+                [.grid, .list, .columnsView, .galleryView], [.flat, .hidden, .collapseFolders], [.photos, .slideshow],
+                [.foldersFirst, .calculate, .resetColumns, .viewOptions],
+                [.sidebar, .inspector, .verticalTabs, .shelf], [.tabBar, .toolBar, .pathbar, .status, .customize],
+                [.split, .stack, .switchPane, .swap, .compare], [.reload],
+            ])
+        let go = submenu(
+            "Go",
+            [
+                [.palette, .jump, .pin], [.back, .forward, .up, .parentWindow],
+                [.computer, .homeFolder, .desktop, .documents, .downloads, .apps, .utilities, .libraryFolder],
+                [.recentFiles, .icloudDrive, .network, .airdrop, .connect],
+            ])
+        let history = go.addItem(withTitle: "Recent Folders", action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: history.title)
+        menu.delegate = self
+        history.submenu = menu
+        let wm = submenu("Window", [[.previous, .next], [.duplicateTab, .reopen]])
+        wm.addItem(.separator())
+        wm.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        wm.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.helpMenu = submenu("Help", [[.shortcuts]])
+        NSApp.windowsMenu = wm
+        NSApp.mainMenu = main
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if w.recent.isEmpty {
+            menu.addItem(withTitle: "No Recent Folders", action: nil, keyEquivalent: "")
+        } else {
+            for path in w.recent {
+                let url = URL.folder(path)
+                menu.addItem(BlockItem(url.compactPath, symbol: "folder") { [weak self] in self?.w.pane.go(url) })
+            }
+            menu.addItem(.separator())
+            menu.addItem(BlockItem("Clear Recent Folders") { [weak self] in self?.w.recent = [] })
+        }
+    }
+    private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+    private func editing(_ action: Action) -> Selector? {
+        switch action {
+        case .cut: return #selector(NSText.cut(_:))
+        case .copy: return #selector(NSText.copy(_:))
+        case .paste: return #selector(NSText.paste(_:))
+        case .select: return #selector(NSResponder.selectAll(_:))
+        case .undo: return Selector(("undo:"))
+        case .redo: return Selector(("redo:"))
+        default: return nil
+        }
+    }
+    @objc func invoke(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return }
+        if action == .close, let key = NSApp.keyWindow, browsers[key] == nil {
+            key.performClose(nil)
+        } else if editor != nil || w.terminalFocused, let selector = editing(action) {
+            NSApp.sendAction(selector, to: nil, from: item)
+        } else if w.enabled(action) {
+            w.perform(action)
+        }
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return true }
+        if w.gallery != nil { return false }
+        if editor != nil && editing(action) != nil {
+            item.title = action.rawValue
+            return true
+        }
+        if let key = NSApp.keyWindow, browsers[key] == nil {
+            return [.close, .newWindow, .settings, .shortcuts, .customize].contains(action) && key.sheetParent == nil
+        }
+        if w.assistant != nil { return false }
+        if w.terminalFocused {
+            if [.copy, .paste, .select].contains(action) { return true }
+            if ![
+                .palette, .console, .newConsole, .terminal, .ai, .close, .tab, .next, .previous, .switchPane,
+                .newWindow, .settings, .shortcuts,
+            ].contains(action) {
+                return false
+            }
+        }
+        if w.palette.visible { return action == .palette || action == .jump }
+        item.title = w.label(action)
+        if window?.attachedSheet != nil || w.dialog != nil { return false }
+        switch action {
+        case .compare: item.state = w.page.comparing ? .on : .off
+        case .list: item.state = w.pane.mode == .list ? .on : .off
+        case .columnsView: item.state = w.pane.mode == .columns ? .on : .off
+        case .galleryView: item.state = w.pane.mode == .gallery ? .on : .off
+        case .grid: item.state = w.pane.grid ? .on : .off
+        case .hidden: item.state = w.pane.hidden ? .on : .off
+        case .flat: item.state = w.pane.spot.flat ? .on : .off
+        case .trash, .rename, .duplicate, .group, .moveTo, .copyTo:
+            if editor != nil { return false }
+        default: break
+        }
+        return w.enabled(action)
+    }
+}
+
+extension Workspace {
+    func newWindow(_ url: URL? = nil) {
+        (NSApp.delegate as? RoveApp)?.showBrowser(Workspace(root: url ?? pane.root, sharing: library))
+    }
+    func makeContent(_ size: NSSize) -> NSView {
+        let w = self
+        let view = NSHostingView(rootView: Shell(w: w))
+        view.sizingOptions = []
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        w.palette.frame = container.bounds
+        container.addSubview(w.palette)
+        return container
+    }
+}
