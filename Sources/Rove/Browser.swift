@@ -14,8 +14,10 @@ let defaults: UserDefaults = {
 extension URL {
     var displayName: String { path == "/" ? driveName : lastPathComponent }
     var compactPath: String {
-        if path == home.path { return "~" }
-        return path.hasPrefix(home.path + "/") ? "~" + path.dropFirst(home.path.count) : path
+        let full = path
+        let base = home.path
+        if full == base { return "~" }
+        return full.hasPrefix(base + "/") ? "~" + full.dropFirst(base.count) : full
     }
     var directory: Bool {
         var flag: ObjCBool = false
@@ -148,7 +150,12 @@ final class Pane: Identifiable {
     var searchAscending = true
     var sort: Order { searching ? searchOrder : order }
     var asc: Bool { searching ? searchAscending : ascending }
-    var rows = [Entry]()
+    // Let the browser observe just the empty-state transition. The list and
+    // inspector subscribe to the changing contents independently.
+    private(set) var hasNoRows = true
+    var rows = [Entry]() {
+        didSet { if rows.isEmpty != oldValue.isEmpty { hasNoRows = rows.isEmpty } }
+    }
     private var selectedRows = IndexSet()
     var selection: IndexSet {
         get {
@@ -183,7 +190,9 @@ final class Pane: Identifiable {
         }
     }
     var inventoryVersion = 0
-    var childPreviewVersion = 0
+    // Tags and folder contents can change without changing an Entry. Search
+    // refinements, on the other hand, can replace rows without changing either.
+    private(set) var itemPreviewVersion = 0
     @ObservationIgnored var inventory = FolderInventory(paths: [])
     @ObservationIgnored var viewport = [String]()
     @ObservationIgnored var displayed = false
@@ -416,7 +425,7 @@ final class Pane: Identifiable {
                         return !event.dropFirst(start.count).contains("/")
                     }) {
                         self.owner?.library.history.invalidate(selected.id)
-                        self.childPreviewVersion &+= 1
+                        self.itemPreviewVersion &+= 1
                     }
                 }
             }
@@ -590,17 +599,9 @@ final class Pane: Identifiable {
     /// SwiftUI update then sees the matching revision and can skip the reload.
     private func presentList() {
         guard displayed, displayMode == .list, let table = listView as? FileTable,
-            table.pane === self, let show = table.presentRows, let scroll = table.enclosingScrollView,
-            let window = table.window, window.isVisible, !window.inLiveResize
+            table.pane === self, let show = table.presentRows
         else { return }
-        NSAnimationContext.beginGrouping()
-        NSAnimationContext.current.duration = 0
-        NSAnimationContext.current.allowsImplicitAnimation = false
-        show()
-        scroll.layoutSubtreeIfNeeded()
-        scroll.displayIfNeeded()
-        NSAnimationContext.endGrouping()
-        CATransaction.flush()
+        table.present(show)
     }
 
     func back(_ steps: Int = 1) {
@@ -705,6 +706,7 @@ final class Pane: Identifiable {
         let cachedOutline = cachedRoots != nil ? outline : nil
         if disclosure { unfiltered = nil }
         if invalidate {
+            itemPreviewVersion &+= 1
             owner?.library.history.invalidate(location.root.path)
             index.invalidate()
             unfiltered = nil
@@ -750,6 +752,9 @@ final class Pane: Identifiable {
             skipped = 0
         }
         if !incremental { loading = true }
+        let prior = incremental && ranked != nil && excerpts.isEmpty ? rows : nil
+        let priorRevision = revision
+        let priorInventory = inventory
         let update: @Sendable (SearchSnapshot, Bool, FolderOutline?) -> Void = { [weak self] snapshot, done, tree in
             guard !Task.isCancelled else { return }
             let sorted: [Entry]
@@ -760,17 +765,36 @@ final class Pane: Identifiable {
             } else {
                 sorted = snapshot.entries
             }
-            let inventory = FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
+            // Many prefixes produce exactly the same ordered results. Compare
+            // on the worker, including metadata, before touching the live table.
+            let same = done && snapshot.excerpts.isEmpty && prior == sorted
+            let inventory =
+                same
+                ? priorInventory
+                : FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
             guard !Task.isCancelled else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.requestID == token, self.loading else { return }
                 let keep = Set(select?.map(\.path) ?? self.selected.map(\.id))
+                let nextSelection: IndexSet
+                if keep.isEmpty {
+                    nextSelection = reset && !location.query.isEmpty && !sorted.isEmpty ? IndexSet(integer: 0) : []
+                } else {
+                    nextSelection = IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
+                }
+                // Refine a current-folder search in the existing table before the
+                // inspector and status bar observe a new selection. The first
+                // edit, excerpts and queued arrow keys need the normal layout.
+                let reuse = same && self.revision == priorRevision && self.calculatingMatches
+                let presented =
+                    !reuse && done && self.calculatingMatches && self.pendingArrows == 0
+                    && self.excerpts.isEmpty && snapshot.excerpts.isEmpty && self.displayed
+                    && self.displayMode == .list
+                    && (self.listView as? FileTable)?.transition?(sorted, nextSelection) == true
                 if self.calculatingMatches {
                     self.loading = !done
                     self.scrollReset &+= 1
                 }
-                self.rows = sorted
-                self.excerpts = snapshot.excerpts
                 self.ranked = location.searching ? snapshot.entries : nil
                 if !location.searching {
                     self.unfiltered = sorted
@@ -781,17 +805,16 @@ final class Pane: Identifiable {
                         if let failure = tree.failure { self.owner?.flash(failure) }
                     }
                 }
-                self.prepareSizing(inventory)
-                if keep.isEmpty && reset && !location.query.isEmpty && !sorted.isEmpty {
-                    self.selection = IndexSet(integer: 0)
-                } else {
-                    self.selection =
-                        keep.isEmpty ? [] : IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
+                if !reuse {
+                    self.rows = sorted
+                    self.excerpts = snapshot.excerpts
+                    self.prepareSizing(inventory)
+                    self.revision &+= 1
                 }
+                self.selection = nextSelection
                 self.matched = snapshot.matched
                 self.scanned = snapshot.scanned
                 self.skipped = snapshot.skipped
-                self.revision &+= 1
                 if self.beforeFirstMatch && (!sorted.isEmpty || done) {
                     self.beforeFirstMatch = false
                     if self.pendingArrows > 0 { self.moveResult(self.pendingArrows) }
@@ -800,7 +823,7 @@ final class Pane: Identifiable {
                 if done {
                     self.loading = false
                     if select != nil { self.reveal &+= 1 }
-                    if reset && !disclosure { self.presentList() }
+                    if reset && !disclosure && !presented { self.presentList() }
                     let opening = self.submit
                     self.submit = nil
                     opening?()

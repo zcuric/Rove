@@ -69,6 +69,30 @@ final class FileTable: NSTableView, NSSpringLoadingDestination {
     var presentRows: (() -> Void)?
     var transition: (([Entry], IndexSet) -> Bool)?
     let spring = FolderSpring()
+
+    // The pinned header occupies the first part of the clip view. Scrolling
+    // to (0, 0) hides the top row underneath it in a scrollable table.
+    func scrollToStart() {
+        let start = NSPoint(x: 0, y: -(headerView?.frame.height ?? 0))
+        if visibleRect.origin != start { scroll(start) }
+    }
+
+    /// Commit the live rows without waiting for the rest of the window to lay out.
+    @discardableResult
+    func present(_ update: () -> Void) -> Bool {
+        guard let scroll = enclosingScrollView, let window, window.isVisible, !window.inLiveResize, !inLiveResize
+        else { return false }
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        update()
+        scroll.layoutSubtreeIfNeeded()
+        scroll.displayIfNeeded()
+        NSAnimationContext.endGrouping()
+        CATransaction.flush()
+        return true
+    }
+
     private func hovered(_ info: NSDraggingInfo) -> Int? {
         row(at: convert(info.draggingLocation, from: nil))
     }
@@ -170,6 +194,7 @@ struct FileList: NSViewRepresentable {
     }
 
     private func synchronize(_ table: FileTable, _ c: Coordinator) {
+        guard !c.syncing else { return }
         c.syncing = true
         defer { c.syncing = false }
         let columns = namesOnly ? [Order.name] : pane.columns
@@ -205,7 +230,7 @@ struct FileList: NSViewRepresentable {
         }
         if c.reset != pane.scrollReset {
             c.reset = pane.scrollReset
-            table.scroll(.zero)
+            table.scrollToStart()
         }
         if c.reveal != pane.reveal {
             c.reveal = pane.reveal
@@ -230,38 +255,32 @@ struct FileList: NSViewRepresentable {
         var order = Order.name, ascending = true
         var inventoryVersion = -1
         private var fitting = false
-        private var changingDirectory = false
+        private var presentingRows = false
         private var visibleRows = [String: Int]()
 
         /// Install the actual data source and the visible rows before the
         /// surrounding inspector and navigation controls have to be laid out.
         func transition(to entries: [Entry], selection: IndexSet) -> Bool {
-            guard !syncing, !searching, !fitting, revision == pane.revision,
-                let table, let scroll = table.enclosingScrollView, let window = table.window,
-                window.isVisible, !window.inLiveResize, !table.inLiveResize
+            guard !syncing, !fitting, searching == pane.searching, revision == pane.revision, let table
             else { return false }
-            changingDirectory = true
+            presentingRows = true
             syncing = true
             defer {
-                changingDirectory = false
+                presentingRows = false
                 syncing = false
             }
-            NSAnimationContext.beginGrouping()
-            NSAnimationContext.current.duration = 0
-            NSAnimationContext.current.allowsImplicitAnimation = false
-            rows = entries
-            revision = pane.revision &+ 1
-            table.spring.revision = revision
-            reset = pane.scrollReset &+ 1
-            table.reloadData()
-            table.scroll(.zero)
-            table.selectRowIndexes(selection, byExtendingSelection: false)
-            if let row = selection.first { table.scrollRowToVisible(row) }
-            scroll.layoutSubtreeIfNeeded()
-            scroll.displayIfNeeded()
-            NSAnimationContext.endGrouping()
-            CATransaction.flush()
-            return true
+            return table.present {
+                revision = pane.revision &+ 1
+                table.spring.revision = revision
+                reset = pane.scrollReset &+ 1
+                rows = entries
+                table.reloadData()
+                table.scrollToStart()
+                if table.selectedRowIndexes != selection {
+                    table.selectRowIndexes(selection, byExtendingSelection: false)
+                }
+                if let row = selection.first, row > 0 { table.scrollRowToVisible(row) }
+            }
         }
 
         func attach(_ table: FileTable, _ scroll: NSScrollView) {
@@ -283,7 +302,7 @@ struct FileList: NSViewRepresentable {
             viewportChanged()
         }
         @objc func viewportChanged() {
-            guard !changingDirectory, let table else { return }
+            guard !presentingRows, let table else { return }
             let range = table.rows(in: table.visibleRect)
             guard range.location != NSNotFound else { return }
             visibleRows.removeAll(keepingCapacity: true)
@@ -301,7 +320,7 @@ struct FileList: NSViewRepresentable {
             }
             for (index, column) in table.tableColumns.enumerated() where column.field.usesTotals {
                 let cell = table.view(atColumn: index, row: row, makeIfNecessary: false) as? DetailCell
-                cell?.display(rows[row], field: column.field, pane: pane)
+                cell?.display(rows[row], pane: pane)
             }
         }
 
@@ -390,9 +409,10 @@ struct FileList: NSViewRepresentable {
                     outline: list ? pane : nil, depth: depth, excerpt: pane.excerpts[rows[row].id])
                 return cell
             }
-            let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? DetailCell ?? DetailCell()
+            let cell =
+                tableView.makeView(withIdentifier: identifier, owner: nil) as? DetailCell ?? DetailCell(field: field)
             cell.identifier = identifier
-            cell.display(rows[row], field: field, pane: pane)
+            cell.display(rows[row], pane: pane)
             return cell
         }
         func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {

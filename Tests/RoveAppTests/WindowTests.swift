@@ -8,6 +8,55 @@ import XCTest
 /// Opt-in local visual checks use a scratch folder and an isolated, offscreen
 /// window. No requests for screen recording or accessibility access.
 final class WindowTests: XCTestCase {
+    @MainActor func testFirstMatchStaysBelowTheHeader() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_UI_FIXTURE"] != nil)
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        for i in 0..<72 { try Data().write(to: root.appendingPathComponent("Example-\(i).md")) }
+        let w = Workspace(root: root)
+        let pane = w.pane
+        pane.mode = .list
+        let size = NSSize(width: 1050, height: 630)
+        let window = RoveWindow(
+            contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.workspace = w
+        window.contentView = w.makeContent(size)
+        w.window = window
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            pane.leave()
+        }
+        try await eventually(5) { pane.listView is FileTable && pane.rows.count == 72 && !pane.loading }
+        let table = try XCTUnwrap(pane.listView as? FileTable)
+        let header = try XCTUnwrap(table.headerView)
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        func checkTop() {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let first = table.convert(table.rect(ofRow: 0), to: scroll)
+            let title = header.convert(header.bounds, to: scroll)
+            XCTAssertEqual(first.minY, title.maxY, accuracy: 1)
+            XCTAssertEqual(table.selectedRowIndexes, pane.selection)
+        }
+        table.scrollRowToVisible(71)
+        XCTAssertGreaterThan(table.visibleRect.minY, 0)
+        for (query, count) in [("Example", 72), ("Example-", 72), ("Example-61", 1), ("Example", 72), ("", 72)] {
+            pane.query = query
+            try await eventually {
+                !pane.loading && pane.rows.count == count && table.numberOfRows == count
+                    && table.selectedRowIndexes == pane.selection
+            }
+            checkTop()
+            if !query.isEmpty { XCTAssertEqual(pane.selection, [0]) }
+        }
+    }
+
     @MainActor func testNativeWindow() async throws {
         guard let path = ProcessInfo.processInfo.environment["ROVE_UI_FIXTURE"] else {
             throw XCTSkip("Set ROVE_UI_FIXTURE to a local test directory for visual checks")
@@ -78,12 +127,49 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(p.rows.count, 2)
         XCTAssertFalse(p.recursive)
         XCTAssertEqual(search.stringValue, "Report")
+        // Exercise the real field editor and AppKit views. A correct data source
+        // can still leave a recycled cell showing the previous match.
+        func checkResults(_ query: String, _ names: Set<String>) async throws {
+            editor.insertText(query, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            try await eventually {
+                p.query == query && !p.loading && table.numberOfRows == names.count
+                    && table.selectedRowIndexes == p.selection
+            }
+            XCTAssertEqual(Set(p.rows.map(\.name)), names)
+            XCTAssertEqual(p.hasNoRows, names.isEmpty)
+            XCTAssertEqual(p.selection, names.isEmpty ? [] : IndexSet(integer: 0))
+            XCTAssertTrue(window.firstResponder === editor)
+            let column = try XCTUnwrap(table.tableColumns.firstIndex { $0.field == .name })
+            let size = try XCTUnwrap(table.tableColumns.firstIndex { $0.field == .size })
+            for (row, item) in p.rows.enumerated() {
+                let cell = try XCTUnwrap(table.view(atColumn: column, row: row, makeIfNecessary: true) as? NameCell)
+                XCTAssertEqual(cell.name.stringValue, item.label(hideExtensions: w.preferences.hideExtensions))
+                XCTAssertEqual(cell.accessibilityLabel(), item.name)
+                let value = try XCTUnwrap(cell.accessibilityValue() as? String)
+                XCTAssertTrue(value.hasPrefix(item.name))
+                if let excerpt = p.excerpts[item.id] { XCTAssertTrue(value.contains(excerpt)) }
+                let detail = try XCTUnwrap(table.view(atColumn: size, row: row, makeIfNecessary: true) as? DetailCell)
+                XCTAssertEqual(detail.accessibilityLabel(), Order.size.rawValue)
+                XCTAssertEqual(detail.accessibilityValue() as? String, fileSize(item.size))
+                XCTAssertEqual(detail.toolTip, "\(item.size.formatted()) bytes")
+            }
+        }
+        try await checkResults("Report-", ["Report-A.md", "Report-B.md"])
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        try await eventually { table.selectedRow == 1 }
+        XCTAssertNil(search.previewAfter)
+        try await checkResults("Report-B", ["Report-B.md"])
+        try await checkResults("Report-A", ["Report-A.md"])
+        try await checkResults("text:Weekly", ["Report-A.md"])
+        try await checkResults("Report-XYZ", [])
+        try await checkResults("Report", ["Report-A.md", "Report-B.md"])
         editor.setSelectedRange(NSRange(location: 1, length: 3))
         w.palette.show(.command)
         w.palette.dismiss()
         XCTAssertTrue(window.firstResponder === search.currentEditor())
         XCTAssertEqual(search.currentEditor()?.selectedRange, NSRange(location: 1, length: 3))
         window.makeFirstResponder(table)
+        XCTAssertNil(search.previewAfter)
         try await shot("15-search-blur")
         XCTAssertEqual(idleFrame, focusedFrame)
         XCTAssertEqual(idleFrame, typingFrame)

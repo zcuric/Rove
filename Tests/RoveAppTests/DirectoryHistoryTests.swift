@@ -116,6 +116,24 @@ final class DirectoryHistoryTests: XCTestCase {
         p.query = "mtrl"
         try await eventually { !p.loading && p.firstSelected?.id == self.file.path }
     }
+    @MainActor func testRefiningSameResultKeepsItsPreviewUntilRefresh() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let version = p.itemPreviewVersion
+        let initialRows = p.revision
+        for query in ["Al", "Alb", "Album"] {
+            p.query = query
+            try await eventually { !p.loading && p.firstSelected?.id == self.child.path }
+            XCTAssertEqual(p.itemPreviewVersion, version)
+            XCTAssertEqual(p.revision, initialRows + 1)
+        }
+        p.refresh()
+        try await eventually { !p.loading }
+        XCTAssertNotEqual(p.itemPreviewVersion, version)
+        XCTAssertEqual(p.firstSelected?.id, child.path)
+    }
+
     @MainActor func testEditingASelectedChildRefreshesItsInspector() async throws {
         let w = try await ready()
         let p = w.pane
@@ -123,10 +141,10 @@ final class DirectoryHistoryTests: XCTestCase {
         let entry = try XCTUnwrap(p.firstSelected)
         let before = await w.library.history.preview(entry, pane: p)
         XCTAssertEqual(before?.directBytes, 31)
-        let previous = p.childPreviewVersion
+        let previous = p.itemPreviewVersion
         let revision = p.revision
         try Data(count: 85).write(to: file)
-        try await eventually(5) { p.childPreviewVersion != previous || p.revision != revision }
+        try await eventually(5) { p.itemPreviewVersion != previous || p.revision != revision }
         let current = await w.library.history.preview(entry, pane: p)
         XCTAssertEqual(current?.directBytes, 85)
         XCTAssertEqual(current?.sample.first?.size, 85)

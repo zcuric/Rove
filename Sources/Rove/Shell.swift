@@ -137,7 +137,7 @@ struct Browser: View {
                 case .columns: ColumnBrowser(pane: p)
                 case .gallery: GalleryBrowser(pane: p)
                 }
-                if p.rows.isEmpty && !p.loading {
+                if p.hasNoRows && !p.loading {
                     VStack(spacing: 10) {
                         Image(
                             systemName: p.error != nil
@@ -159,7 +159,7 @@ struct Browser: View {
                         }
                     }.frame(maxWidth: 270).padding()
                 }
-                if p.loading && p.rows.isEmpty {
+                if p.hasNoRows && p.loading {
                     ProgressView().controlSize(.small)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()

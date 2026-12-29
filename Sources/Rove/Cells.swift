@@ -96,7 +96,7 @@ final class HighlightRow: NSTableRowView {
 
 /// Table labels are non-editable. Draw them in their native reuse cell so
 /// AppKit does not need a text view and backing layer for every metadata value.
-@MainActor private func labelCell(_ size: CGFloat, _ color: NSColor) -> NSTextFieldCell {
+@MainActor func labelCell(_ size: CGFloat, _ color: NSColor) -> NSTextFieldCell {
     let field = NSTextFieldCell(textCell: "")
     field.isBezeled = false
     field.isBordered = false
@@ -187,7 +187,8 @@ final class NameCell: NSTableCellView {
         request?.cancel()
         let preview = previews && Icons.isImage(item) && !item.dataless
         let image = preview ? Icons.cachedThumbnail(item, size: 60) : nil
-        icon = image ?? Icons.icon(item.url, folder: item.isDirectory)
+        let url = item.url
+        icon = image ?? Icons.icon(url, folder: item.isDirectory)
         if preview && image == nil {
             request = Task { [weak self] in
                 guard !Task.isCancelled, let picture = await Icons.thumbnail(item, size: 60),
@@ -198,12 +199,12 @@ final class NameCell: NSTableCellView {
         }
         alphaValue = item.name.hasPrefix(".") ? 0.62 : 1
         name.stringValue = item.label(hideExtensions: Preferences.shared.hideExtensions)
-        path.stringValue = search ? excerpt ?? item.url.deletingLastPathComponent().compactPath : ""
+        path.stringValue = search ? excerpt ?? url.deletingLastPathComponent().compactPath : ""
         hasPath = search
-        toolTip = item.url.compactPath
+        toolTip = url.compactPath
         setAccessibilityLabel(item.name)
         setAccessibilityValue(search ? item.name + " " + path.stringValue : item.name)
-        needsLayout = true
+        if expandButton != nil || disclosure != nil { needsLayout = true }
         needsDisplay = true
     }
     override func layout() {
@@ -239,10 +240,17 @@ final class NameCell: NSTableCellView {
 
 final class DetailCell: NSTableCellView {
     private let value = labelCell(12.5, .muted)
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    private let field: Order
+
+    init(field: Order) {
+        self.field = field
+        super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.cell)
+        setAccessibilityLabel(field.rawValue)
+        value.alignment = field.number ? .right : .left
+        value.font = field.number ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12.5)
+        value.lineBreakMode = field == .parent ? .byTruncatingMiddle : .byTruncatingTail
         layerContentsRedrawPolicy = .duringViewResize
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -251,33 +259,30 @@ final class DetailCell: NSTableCellView {
             withFrame: NSRect(x: 6, y: bounds.midY.rounded() - 9, width: max(0, bounds.width - 19), height: 18),
             in: self)
     }
-    func display(_ item: Entry, field: Order, pane: Pane) {
-        value.alignment = field.number ? .right : .left
-        value.font = field.number ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12.5)
-        value.lineBreakMode = field == .parent ? .byTruncatingMiddle : .byTruncatingTail
+    func display(_ item: Entry, pane: Pane) {
         alphaValue = item.name.hasPrefix(".") ? 0.65 : 1
-        toolTip = nil
+        var hint: String?
         let text: String?
         switch field {
         case .size, .files:
             if !item.needsTotal {
                 text = field == .size ? fileSize(item.size) : nil
-                if field == .size { toolTip = "\(item.size.formatted()) bytes" }
+                if field == .size { hint = "\(item.size.formatted()) bytes" }
             } else if let cache = pane.owner?.sizes {
                 let final = cache.totals[item.id]
                 if let size = final ?? cache.progress(for: item.id) {
                     let prefix = final == nil || size.skipped > 0 ? "≥ " : ""
                     text = prefix + (field == .size ? fileSize(size.bytes) : size.files.formatted())
-                    toolTip =
+                    hint =
                         "\(size.bytes.formatted()) bytes in \(size.files.formatted()) files"
                         + (size.skipped > 0 ? " · \(size.skipped) skipped" : "")
                         + (final == nil ? " · Counting…" : "")
                 } else if let error = cache.error(for: item.id) {
                     text = "—"
-                    toolTip = error
+                    hint = error
                 } else if !SizePolicy.automatic(item.id) {
                     text = "—"
-                    toolTip = "Select this folder and click Calculate in the inspector"
+                    hint = "Select this folder and click Calculate in the inspector"
                 } else {
                     text = pane.autoSize || pane.sort.usesTotals ? "…" : "—"
                 }
@@ -295,10 +300,11 @@ final class DetailCell: NSTableCellView {
         case .parent: text = item.url.deletingLastPathComponent().compactPath
         case .name, .relevance: text = nil
         }
-        value.stringValue = text?.isEmpty == false ? text! : "—"
-        if toolTip == nil { toolTip = text }
-        setAccessibilityLabel(field.rawValue)
-        setAccessibilityValue(value.stringValue)
+        let label = text.flatMap { $0.isEmpty ? nil : $0 } ?? "—"
+        if value.stringValue != label { value.stringValue = label }
+        setAccessibilityValue(label)
+        let nextTip = hint ?? text
+        if toolTip != nextTip { toolTip = nextTip }
         needsDisplay = true
     }
 }

@@ -4,6 +4,16 @@ import SwiftUI
 /// so keyboard layouts, composed characters and input methods work normally.
 final class SearchInput: NSTextField {
     var onFocus: ((Bool) -> Void)?
+    private var lastEdit: ContinuousClock.Instant?
+    private(set) var previewAfter: ContinuousClock.Instant?
+
+    override func textDidChange(_ notification: Notification) {
+        let now = ContinuousClock.now
+        let typing = lastEdit.map { now - $0 < .milliseconds(150) } ?? false
+        previewAfter = typing ? now.advanced(by: .milliseconds(85)) : nil
+        lastEdit = now
+        super.textDidChange(notification)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -12,6 +22,8 @@ final class SearchInput: NSTextField {
     }
 
     override func textDidEndEditing(_ notification: Notification) {
+        lastEdit = nil
+        previewAfter = nil
         super.textDidEndEditing(notification)
         onFocus?(false)
     }
@@ -21,6 +33,8 @@ final class SearchInput: NSTextField {
         editor.selectAll(nil)
         if let event { editor.keyDown(with: event) }
     }
+
+    func navigateResults() { previewAfter = nil }
 }
 
 struct SearchField: NSViewRepresentable {
@@ -74,8 +88,9 @@ struct SearchField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             let p = w.pane
             switch command {
-            case #selector(NSResponder.moveDown(_:)): p.moveResult(1)
-            case #selector(NSResponder.moveUp(_:)): p.moveResult(-1)
+            case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+                w.searchField?.navigateResults()
+                p.moveResult(command == #selector(NSResponder.moveDown(_:)) ? 1 : -1)
             case #selector(NSResponder.insertNewline(_:)):
                 p.whenSearchReady { [weak w, weak p, weak textView] in
                     guard let w, let p, let textView, w.pane === p, w.window?.firstResponder === textView,

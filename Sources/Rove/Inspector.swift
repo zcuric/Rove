@@ -220,16 +220,16 @@ private struct Details: View {
             }
         }.padding(.horizontal, 19).padding(.bottom, 20)
             .task(
-                id: LoadKey(
-                    subject: subject, folderRevision: entry != nil ? w.pane.inventoryVersion : 0,
-                    childRevision: folder && entry != nil ? w.pane.childPreviewVersion : 0)
-            ) { await load() }
+                id: LoadKey(subject: subject, pane: w.pane.id, revision: entry == nil ? 0 : w.pane.itemPreviewVersion)
+            ) {
+                await load()
+            }
     }
 
     private struct LoadKey: Equatable {
         let subject: InspectorPreview.Subject
-        let folderRevision: Int
-        let childRevision: Int
+        let pane: UUID
+        let revision: Int
     }
     private var subtitle: String {
         if let n = itemCount, folder { return "Folder  ·  \(n) " + (n == 1 ? "item" : "items") }
@@ -253,6 +253,15 @@ private struct Details: View {
         let showChildren = folder && entry != nil
         let pane = w.pane
         let url = url
+        // A fast burst changes the automatic selection several times. Leave
+        // the name and metadata live, and avoid reading a succession of
+        // transient documents. Photos and explicit navigation stay immediate.
+        if entry != nil, !folder, !photo, !hasStage, pane.searching,
+            let deadline = w.searchField?.previewAfter, deadline > .now
+        {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+        }
         if let entry, photo && !hasStage {
             let image = await Icons.thumbnail(entry, size: 256)
             guard !Task.isCancelled else { return }

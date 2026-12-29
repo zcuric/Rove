@@ -629,21 +629,17 @@ private final class PaletteCard: NSView {
 
 private final class PaletteRow: NSTableCellView {
     private let glyph = NSImageView()
-    private let title = NSTextField(labelWithString: "")
-    private let hint = NSTextField(labelWithString: "")
+    private let title = labelCell(14, .ink)
+    private let hint = labelCell(12, .muted)
     override init(frame: NSRect) {
         super.init(frame: frame)
         glyph.imageScaling = .scaleProportionallyUpOrDown
-        title.font = .systemFont(ofSize: 14)
-        title.textColor = .ink
-        title.lineBreakMode = .byTruncatingMiddle
-        title.cell?.usesSingleLineMode = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.cell)
+        layerContentsRedrawPolicy = .duringViewResize
         hint.alignment = .right
         hint.font = .systemFont(ofSize: 12, weight: .medium)
-        hint.textColor = .muted
         addSubview(glyph)
-        addSubview(title)
-        addSubview(hint)
     }
     required init?(coder: NSCoder) { fatalError() }
     func configure(_ option: PaletteOption) {
@@ -657,12 +653,17 @@ private final class PaletteRow: NSTableCellView {
         title.stringValue = option.title
         hint.stringValue = option.hint
         setAccessibilityLabel(option.title + " " + option.hint)
+        needsDisplay = true
     }
     override func layout() {
         super.layout()
         let y = bounds.midY.rounded()
         glyph.frame = NSRect(x: 18, y: y - 8, width: 17, height: 17)
-        title.frame = NSRect(x: 45, y: y - 9, width: max(1, bounds.width - 154), height: 18)
-        hint.frame = NSRect(x: bounds.width - 105, y: y - 8, width: 85, height: 16)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        let y = bounds.midY.rounded()
+        title.draw(
+            withFrame: NSRect(x: 45, y: y - 9, width: max(1, bounds.width - 154), height: 18), in: self)
+        hint.draw(withFrame: NSRect(x: bounds.width - 105, y: y - 8, width: 85, height: 16), in: self)
     }
 }
