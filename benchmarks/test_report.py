@@ -102,7 +102,7 @@ class MeasurementTests(unittest.TestCase):
     def test_import_never_combines_new_recordings_with_old_optional_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("palette.csv", "recheck.csv"):
+            for name in ("palette.csv", "recheck.csv", *report.PICKER_FILES):
                 stale = root / name
                 stale.write_text("stale")
                 with self.assertRaisesRegex(ValueError, "fresh CSV directory"):
@@ -228,6 +228,52 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(list(series), [report.APPS[app] for app in values])
             for app, times in values.items():
                 self.assertEqual(series[report.APPS[app]], [f"{v:.2f}" for v in times])
+
+    def test_quick_open_agrees_with_both_recordings_and_keeps_each_session_separate(self):
+        source = ROOT / "results"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "comparison.html"
+            tables = render("--html", str(path))
+            script = path.read_text(encoding="utf-8").split("const data = ", 1)[1]
+            chart, _ = json.JSONDecoder().raw_decode(script)
+        picker = chart["picker"]
+        with (source / "quick-open-visible.csv").open(newline="") as stream:
+            raw = list(csv.DictReader(stream))
+        order = [(1, "Rove"), (1, "fzf"), (2, "fzf"), (2, "Rove")]
+        self.assertEqual([(i, a) for i, a, *_ in picker["visible"]], order)
+        for i, name, *times in picker["visible"]:
+            group = [r for r in raw if r["session"] == str(i) and r["app"] == name.lower()]
+            self.assertEqual(times, [f"{v:.2f}" for v in report.metric(group, "selected_ms")])
+            self.assertIn(f"| {i} | {name} | " + " | ".join(times) + " |", tables)
+        with (source / "quick-open-matcher.csv").open(newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(picker["matcher"], [[r["query"], f"{int(r['matches']):,}", r["rove_mean_ms"],
+                                              r["fzf_mean_ms"]] for r in rows])
+
+    def test_quick_open_rejects_mismatched_names_partial_runs_and_invalid_timings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertIsNone(report.quick_open(root))
+            visible, matcher = [root / name for name in report.PICKER_FILES]
+            for dest in (visible, matcher):
+                dest.write_bytes((ROOT / "results" / dest.name).read_bytes())
+            for file, field, value in [(visible, 4, "ldgr00000"), (visible, 6, "19"), (visible, 5, "nan"),
+                                       (matcher, 1, "0"), (matcher, 2, "0"), (matcher, 5, "inf")]:
+                with self.subTest(field=field, value=value):
+                    with file.open(newline="") as stream:
+                        rows = list(csv.reader(stream))
+                    rows[1][field] = value
+                    with file.open("w", newline="") as stream:
+                        csv.writer(stream).writerows(rows)
+                    with self.assertRaises(ValueError):
+                        report.quick_open(root)
+                    file.write_bytes((ROOT / "results" / file.name).read_bytes())
+            visible.write_text("\n".join(visible.read_text().splitlines()[:-1]))
+            with self.assertRaises(ValueError):
+                report.quick_open(root)
+            visible.unlink()
+            with self.assertRaises(ValueError):
+                report.quick_open(root)
 
     def test_invalid_transitions_and_partial_runs_are_rejected(self):
         for field, value in [("min_band_pixels", "35"), ("frames", "0"), ("up_ms", "nan"),

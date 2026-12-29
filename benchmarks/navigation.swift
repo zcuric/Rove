@@ -622,7 +622,11 @@ _ = NSApplication.shared
 NSApp.setActivationPolicy(.prohibited)
 Task { @MainActor in
     do {
+        #if QUICK_OPEN
+        try await quickOpenRun()
+        #else
         try await run()
+        #endif
         exit(0)
     } catch {
         print("Navigation benchmark failed:", error)

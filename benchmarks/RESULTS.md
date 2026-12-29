@@ -1,4 +1,4 @@
-# Rove 4.0.1 measurements
+# Rove 0.1.0 beta measurements
 
 See the [test method and raw samples](README.md) for what each operation includes.
 A ratio above 1 means Rove took less time. Values below 1 favor the other app.
@@ -10,17 +10,17 @@ The initial run, median and p95 are counted separately. Any extra lookup session
 
 | Action | Files | Initial | Repeat median | Repeat p95 |
 | :--- | ---: | ---: | ---: | ---: |
-| Open folder | 1,000 | 5.42× | 7.55× | 5.36× |
-| Open folder | 10,000 | 5.68× | 8.24× | 5.02× |
-| Open folder | 50,000 | 11.61× | 7.13× | 6.59× |
-| Go to parent | 1,000 | 4.64× | 4.87× | 4.42× |
-| Go to parent | 10,000 | 2.15× | 4.20× | 2.23× |
-| Go to parent | 50,000 | 2.26× | 2.23× | 2.00× |
-| Find by name | 1,000 | 1.03× | 1.38× | 1.38× |
-| Find by name | 10,000 | 2.25× | 2.34× | 1.77× |
-| Find by name | 50,000 | 30.75× | 34.67× | 28.86× |
+| Open folder | 1,000 | 6.90× | 13.37× | 7.39× |
+| Open folder | 10,000 | 6.23× | 15.29× | 8.42× |
+| Open folder | 50,000 | 6.57× | 20.75× | 15.99× |
+| Go to parent | 1,000 | 9.78× | 6.28× | 5.15× |
+| Go to parent | 10,000 | 9.42× | 6.79× | 5.61× |
+| Go to parent | 50,000 | 5.27× | 5.98× | 4.66× |
+| Find by name | 1,000 | 1.34× | 1.45× | 1.54× |
+| Find by name | 10,000 | 2.34× | 2.17× | 1.94× |
+| Find by name | 50,000 | 23.28× | 45.31× | 36.66× |
 
-Rove was faster in **27 of 27** comparisons and reached 3× in **16 of 27**.
+Rove was faster in **27 of 27** comparisons and reached 3× in **21 of 27**.
 Counts use the recorded values before rounding.
 
 ### Open the selected folder
@@ -29,18 +29,18 @@ Times in milliseconds. One initial sample and 20 repeats per app and size.
 
 | Files | App | Initial | Repeat median | Repeat p95 | App median ÷ Rove median |
 | ---: | :--- | ---: | ---: | ---: | ---: |
-| 1,000 | Rove | 24.22 | 18.45 | 27.95 | — |
-| 1,000 | Finder | 131.30 | 139.32 | 149.85 | 7.55× |
-| 1,000 | ForkLift | 291.66 | 153.07 | 184.38 | 8.30× |
-| 1,000 | Marta | 241.85 | 219.34 | 236.55 | 11.89× |
-| 10,000 | Rove | 29.07 | 21.00 | 35.62 | — |
-| 10,000 | Finder | 165.10 | 173.07 | 178.88 | 8.24× |
-| 10,000 | ForkLift | 712.69 | 431.71 | 458.88 | 20.56× |
-| 10,000 | Marta | 1,915.84 | 1,852.00 | 1,916.73 | 88.19× |
-| 50,000 | Rove | 23.97 | 38.41 | 46.06 | — |
-| 50,000 | Finder | 278.27 | 273.67 | 303.61 | 7.13× |
-| 50,000 | ForkLift | 4,267.13 | 2,203.24 | 2,303.08 | 57.37× |
-| 50,000 | Marta | 10,786.49 | 10,782.29 | 10,878.71 | 280.74× |
+| 1,000 | Rove | 19.98 | 10.65 | 20.34 | — |
+| 1,000 | Finder | 137.85 | 142.39 | 150.29 | 13.37× |
+| 1,000 | ForkLift | 291.66 | 153.07 | 184.38 | 14.37× |
+| 1,000 | Marta | 241.85 | 219.34 | 236.55 | 20.59× |
+| 10,000 | Rove | 25.56 | 10.78 | 20.37 | — |
+| 10,000 | Finder | 159.14 | 164.82 | 171.63 | 15.29× |
+| 10,000 | ForkLift | 712.69 | 431.71 | 458.88 | 40.05× |
+| 10,000 | Marta | 1,915.84 | 1,852.00 | 1,916.73 | 171.83× |
+| 50,000 | Rove | 42.09 | 12.71 | 20.07 | — |
+| 50,000 | Finder | 276.63 | 263.72 | 320.91 | 20.75× |
+| 50,000 | ForkLift | 4,267.13 | 2,203.24 | 2,303.08 | 173.38× |
+| 50,000 | Marta | 10,786.49 | 10,782.29 | 10,878.71 | 848.50× |
 
 ### Navigate back to the parent
 
@@ -48,18 +48,18 @@ Times in milliseconds. One initial sample and 20 repeats per app and size.
 
 | Files | App | Initial | Repeat median | Repeat p95 | App median ÷ Rove median |
 | ---: | :--- | ---: | ---: | ---: | ---: |
-| 1,000 | Rove | 16.13 | 17.78 | 21.90 | — |
-| 1,000 | Finder | 74.83 | 86.55 | 96.88 | 4.87× |
-| 1,000 | ForkLift | 85.97 | 89.67 | 112.21 | 5.04× |
-| 1,000 | Marta | 31.05 | 22.46 | 31.91 | 1.26× |
-| 10,000 | Rove | 42.12 | 18.74 | 41.82 | — |
-| 10,000 | Finder | 90.56 | 78.62 | 93.34 | 4.20× |
-| 10,000 | ForkLift | 283.68 | 263.73 | 282.44 | 14.07× |
-| 10,000 | Marta | 34.94 | 24.14 | 28.67 | 1.29× |
-| 50,000 | Rove | 36.20 | 38.23 | 45.73 | — |
-| 50,000 | Finder | 81.78 | 85.28 | 91.44 | 2.23× |
-| 50,000 | ForkLift | 1,505.29 | 1,430.68 | 1,517.56 | 37.42× |
-| 50,000 | Marta | 41.30 | 30.47 | 38.42 | 0.80× |
+| 1,000 | Rove | 8.43 | 13.77 | 19.61 | — |
+| 1,000 | Finder | 82.45 | 86.41 | 101.07 | 6.28× |
+| 1,000 | ForkLift | 85.97 | 89.67 | 112.21 | 6.51× |
+| 1,000 | Marta | 31.05 | 22.46 | 31.91 | 1.63× |
+| 10,000 | Rove | 10.66 | 12.37 | 16.55 | — |
+| 10,000 | Finder | 100.41 | 83.95 | 92.88 | 6.79× |
+| 10,000 | ForkLift | 283.68 | 263.73 | 282.44 | 21.33× |
+| 10,000 | Marta | 34.94 | 24.14 | 28.67 | 1.95× |
+| 50,000 | Rove | 16.59 | 14.83 | 23.40 | — |
+| 50,000 | Finder | 87.43 | 88.75 | 109.13 | 5.98× |
+| 50,000 | ForkLift | 1,505.29 | 1,430.68 | 1,517.56 | 96.46× |
+| 50,000 | Marta | 41.30 | 30.47 | 38.42 | 2.05× |
 
 ### Type a unique filename prefix
 
@@ -67,12 +67,12 @@ Times in milliseconds. One initial sample and 20 repeats per app and size.
 
 | Files | App | Initial | Repeat median | Repeat p95 | App median ÷ Rove median |
 | ---: | :--- | ---: | ---: | ---: | ---: |
-| 1,000 | Rove | 17.73 | 18.07 | 22.41 | — |
-| 1,000 | Finder | 18.34 | 25.02 | 30.94 | 1.38× |
-| 10,000 | Rove | 20.30 | 18.11 | 26.68 | — |
-| 10,000 | Finder | 45.72 | 42.32 | 47.20 | 2.34× |
-| 50,000 | Rove | 20.54 | 18.95 | 23.89 | — |
-| 50,000 | Finder | 631.75 | 656.81 | 689.43 | 34.67× |
+| 1,000 | Rove | 16.09 | 17.99 | 19.83 | — |
+| 1,000 | Finder | 21.62 | 26.09 | 30.48 | 1.45× |
+| 10,000 | Rove | 16.62 | 19.98 | 28.17 | — |
+| 10,000 | Finder | 38.95 | 43.45 | 54.54 | 2.17× |
+| 50,000 | Rove | 32.12 | 22.01 | 33.17 | — |
+| 50,000 | Finder | 747.92 | 997.07 | 1,216.08 | 45.31× |
 
 ### Control with inspector preloading disabled
 
@@ -81,9 +81,9 @@ The next two opens can use the normal history cache. Disk caches are left intact
 
 | Files | First open (ms) | Repeat 1 (ms) | Repeat 2 (ms) |
 | ---: | ---: | ---: | ---: |
-| 1,000 | 79.18 | 17.81 | 41.91 |
-| 10,000 | 57.15 | 34.80 | 19.55 |
-| 50,000 | 129.13 | 22.27 | 23.64 |
+| 1,000 | 63.63 | 20.73 | 11.00 |
+| 10,000 | 55.51 | 10.90 | 5.21 |
+| 50,000 | 162.88 | 6.54 | 14.73 |
 
 ### Repeat the 1,000-file lookup in both orders
 
@@ -92,10 +92,10 @@ Rows follow test order. These samples are separate from the main tables.
 
 | Session | App | Initial | Repeat median | Repeat p95 |
 | ---: | :--- | ---: | ---: | ---: |
-| 1 | Rove | 20.22 | 19.77 | 27.86 |
-| 1 | Finder | 24.69 | 27.18 | 37.65 |
-| 2 | Finder | 20.40 | 27.19 | 37.24 |
-| 2 | Rove | 13.11 | 18.26 | 22.62 |
+| 1 | Rove | 24.16 | 21.38 | 29.46 |
+| 1 | Finder | 30.04 | 26.68 | 31.43 |
+| 2 | Finder | 25.36 | 28.14 | 37.14 |
+| 2 | Rove | 16.66 | 20.32 | 32.79 |
 
 ### Show the command palette
 
@@ -103,4 +103,28 @@ Elapsed time from ⌘K to the first visible frame. Each launch starts a new Rove
 
 | First press by launch (ms) | Further presses | Median (ms) | p95 (ms) |
 | --- | ---: | ---: | ---: |
-| 74.59, 51.95, 66.11 | 33 | 17.34 | 26.05 |
+| 49.98, 54.66, 53.63 | 33 | 18.65 | 32.98 |
+
+### Quick Open and fzf on 50,000 names
+
+Both pickers were open. Times run from the final key to a stable, verified selection in ms.
+Each session has 20 repeats per app. [Method, limits and raw samples](QUICK_OPEN.md)
+
+| Session | App | Initial | Repeat median | Repeat p95 |
+| ---: | :--- | ---: | ---: | ---: |
+| 1 | Rove | 28.21 | 18.98 | 24.95 |
+| 1 | fzf | 20.43 | 19.50 | 26.02 |
+| 2 | fzf | 25.48 | 19.03 | 22.52 |
+| 2 | Rove | 13.52 | 19.96 | 29.75 |
+
+Mean in-memory query times in ms. Rove counts all matches and returns the best 200.
+fzf uses its own ranking and benchmark mode. These timings exclude the UI.
+
+| Query | Matches | Rove | fzf |
+| :--- | ---: | ---: | ---: |
+| `ledger-40137` | 1 | 0.03671 | 0.63 |
+| `ldgr40137` | 1 | 0.03632 | 0.45 |
+| `ldgr` | 50,000 | 1.50947 | 2.25 |
+| `ldg nr` | 6,252 | 1.50529 | 2.37 |
+| `^ledger-4 !inbox` | 8,749 | 0.78138 | 1.27 |
+| `nrt .txt$` | 2,084 | 0.33635 | 0.88 |

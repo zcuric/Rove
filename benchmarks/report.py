@@ -15,6 +15,9 @@ SIZES = (1000, 10000, 50000)
 NAV = ["app", "items", "iteration", "open_ms", "up_ms", "changed_pixels", "min_band_pixels", "frames"]
 LOOKUP = ["app", "items", "iteration", "target", "selected_ms", "changed_pixels"]
 RECHECK = [("rove", "finder"), ("finder", "rove")]
+PICKER_FILES = ("quick-open-visible.csv", "quick-open-matcher.csv")
+PICKER_QUERIES = [("ledger-40137", 1), ("ldgr40137", 1), ("ldgr", 50000), ("ldg nr", 6252),
+                  ("^ledger-4 !inbox", 8749), ("nrt .txt$", 2084)]
 OPERATIONS = (("open", "open_ms"), ("open", "up_ms"), ("lookup", "selected_ms"))
 SCENARIOS = {"open": ("navigation.csv", NAV, tuple(APPS)),
              "lookup": ("selection.csv", LOOKUP, ("rove", "finder")),
@@ -47,7 +50,7 @@ def recording(path, test, app, n):
 
 def export(logs, output, scenarios):
     """Extract only the known numeric row formats. Discard local diagnostic output."""
-    for optional in ("palette.csv", "recheck.csv"):
+    for optional in ("palette.csv", "recheck.csv", *PICKER_FILES):
         if optional == "recheck.csv" and (logs / "Confirm").is_dir():
             continue
         require(not (output / optional).exists(),
@@ -234,7 +237,63 @@ def palette(path):
     print(f"| {first} | {len(repeats)} | {median(repeats):.2f} | {p95:.2f} |")
 
 
-def write_chart(path, data, published, rechecks=()):
+def quick_open(results):
+    """Keep the pickers separate from the Finder score and verify both sides of each lookup."""
+    visible, matcher = (results / filename for filename in PICKER_FILES)
+    if not visible.exists() and not matcher.exists():
+        return None
+    require(visible.is_file() and matcher.is_file(), "Missing Quick Open comparison")
+    with visible.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        require(reader.fieldnames == ["session", *LOOKUP], "Bad picker header")
+        rows = list(reader)
+    require(len(rows) == 84, "Expected 21 queries per picker per session")
+    sessions = []
+    for trial, order in enumerate((("rove", "fzf"), ("fzf", "rove")), 1):
+        for app in order:
+            samples = [r for r in rows if r["session"] == str(trial) and r["app"] == app]
+            require(len(samples) == 21, "Missing picker trial")
+            for i, row in enumerate(samples):
+                target = ((40130 + i * 7910) % 50000) + 8
+                require(len(row) == len(reader.fieldnames) and all(row.values()), "Partial picker sample")
+                require(row["iteration"] == str(i) and row["items"] == "50000"
+                        and row["target"] == f"ldgr{target:05d}", "Unexpected picker target")
+                require(int(row["changed_pixels"]) >= 20 and 0 < float(row["selected_ms"]) < 650,
+                        "Unverified picker transition")
+            label = "Rove" if app == "rove" else "fzf"
+            sessions.append([trial, label, *(f"{v:.2f}" for v in metric(samples, "selected_ms"))])
+    with matcher.open(newline="") as stream:
+        table = list(csv.reader(stream))
+    require(len(table) == len(PICKER_QUERIES) + 1 and table[0] == [
+        "query", "matches", "rove_iterations", "rove_mean_ms", "fzf_iterations", "fzf_mean_ms"
+    ], "Unexpected matcher rows")
+    timings = []
+    for row, (query, count) in zip(table[1:], PICKER_QUERIES):
+        require(len(row) == 6 and row[:2] == [query, str(count)], "Wrong query or count")
+        for index in (2, 4):
+            elapsed = float(row[index + 1])
+            require(int(row[index]) > 0 and math.isfinite(elapsed) and elapsed > 0, "Invalid matcher timing")
+        timings.append([query, f"{count:,}", f"{float(row[3]):.5f}", f"{float(row[5]):.2f}"])
+    return {"visible": sessions, "matcher": timings}
+
+
+def picker_table(picker):
+    print("\n### Quick Open and fzf on 50,000 names\n")
+    print("Both pickers were open. Times run from the final key to a stable, verified selection in ms.")
+    print("Each session has 20 repeats per app. [Method, limits and raw samples](QUICK_OPEN.md)\n")
+    print("| Session | App | Initial | Repeat median | Repeat p95 |")
+    print("| ---: | :--- | ---: | ---: | ---: |")
+    for row in picker["visible"]:
+        print("| " + " | ".join(map(str, row)) + " |")
+    print("\nMean in-memory query times in ms. Rove counts all matches and returns the best 200.")
+    print("fzf uses its own ranking and benchmark mode. These timings exclude the UI.\n")
+    print("| Query | Matches | Rove | fzf |")
+    print("| :--- | ---: | ---: | ---: |")
+    for query, count, rove, fzf in picker["matcher"]:
+        print(f"| `{query}` | {count} | {rove} | {fzf} |")
+
+
+def write_chart(path, data, published, rechecks=(), picker=None):
     """Make a local, offline view from the same validated numbers as the tables."""
     series = {}
     for operation, column in OPERATIONS:
@@ -253,6 +312,7 @@ def write_chart(path, data, published, rechecks=()):
                     }
             series[column][size] = chart
     series["score"] = finder_score(data)
+    series["picker"] = picker
     series["control"] = {
         size: [f"{float(row['open_ms']):.2f}" for row in data["plain"][size, "rove"]]
         for size in SIZES
@@ -263,7 +323,7 @@ def write_chart(path, data, published, rechecks=()):
     ]
     template = Path(__file__).with_name("comparison.html.in").read_text(encoding="utf-8")
     if published:
-        template = template.replace("<!--SYSTEM-->", "4.0.1 · M3 Pro · 36 GiB · macOS 27.2.1")
+        template = template.replace("<!--SYSTEM-->", "0.1.0 beta · M3 Pro · 36 GiB · macOS 27.2.1")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(template.replace("/*TIMINGS*/{}", json.dumps(series)), encoding="utf-8")
 
@@ -295,7 +355,7 @@ def main():
             if args.finder_only and test == "open":
                 rows = (r for r in reader if r["app"] not in ("fork", "marta"))
             data[test] = groups(test, rows, apps)
-    print("# Rove 4.0.1 measurements")
+    print("# Rove 0.1.0 beta measurements")
     print("\nSee the [test method and raw samples](README.md) for what each operation includes.")
     print("A ratio above 1 means Rove took less time. Values below 1 favor the other app.")
     finder_table(data)
@@ -315,8 +375,12 @@ def main():
         rechecks = recheck_table(args.results / "recheck.csv")
     if (args.results / "palette.csv").is_file():
         palette(args.results / "palette.csv")
+    picker = quick_open(args.results)
+    if picker:
+        picker_table(picker)
     if args.html:
-        write_chart(args.html, data, args.results.resolve() == Path(__file__).resolve().parent / "results", rechecks)
+        published = args.results.resolve() == Path(__file__).resolve().parent / "results"
+        write_chart(args.html, data, published, rechecks, picker)
     if args.check_finder:
         check_finder(data, rechecks)
 

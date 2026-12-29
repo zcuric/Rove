@@ -1,0 +1,265 @@
+// Compile alongside navigation.swift as main.swift, with -D QUICK_OPEN.
+// Isolated app instances, generated names and the same frame test as navigation.
+import AppKit
+import CoreMedia
+import ScreenCaptureKit
+
+private func matchingFiles(_ node: AXUIElement, depth: Int = 0) -> AXUIElement? {
+    guard depth < 16 else { return nil }
+    let role = read(node, kAXRoleAttribute) as? String
+    if role == "AXTable" {
+        return read(node, kAXDescriptionAttribute) as? String == "Matching files" ? node : nil
+    }
+    guard role != "AXOutline", role != "AXRow" else { return nil }
+    for child in ((read(node, kAXChildrenAttribute) as? [AXUIElement]) ?? []).reversed() {
+        if let found = matchingFiles(child, depth: depth + 1) { return found }
+    }
+    return nil
+}
+
+private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
+    guard let rows = read(table, kAXSelectedRowsAttribute) as? [AXUIElement],
+        rows.count == 1, let name = ledgerName(rows[0])
+    else { throw Failure.invalidTransition }
+    return (name.trimmingCharacters(in: .whitespaces), try rowFrame(rows[0]))
+}
+
+// fzf exposes its current item to actions. Record it only after collecting
+// all frames for a query. No terminal output is needed from another shell.
+@MainActor private func currentFZF(_ app: NSRunningApplication, file: URL) async throws -> String {
+    guard !app.isTerminated else { throw Failure.launch }
+    try Data().write(to: file)
+    _ = post(app.processIdentifier, key: 16, flags: .maskControl)
+    for _ in 0..<80 {
+        try await pause(20)
+        if let s = try? String(contentsOf: file, encoding: .utf8), s.hasSuffix("\n") {
+            return String(s.dropLast())
+        }
+    }
+    throw Failure.invalidTransition
+}
+
+// Calibrate in the actual frame stream. Moving the highlight down one
+// row changes two consecutive bands. Verify the selected name at each
+// step. Keep the top band only, excluding the input and the results below.
+@MainActor private func fzfRow(
+    _ terminal: NSRunningApplication, file: URL, names: [String], observer: Sampler, width: Int, height: Int
+) async throws -> CGRect {
+    guard let before = try observer.take().last, before.luma.count == width * height else { throw Failure.noFrames }
+    _ = post(terminal.processIdentifier, key: 45, flags: .maskControl)
+    try await pause(250)
+    guard try await currentFZF(terminal, file: file) == names[1],
+        let after = try observer.take().last, after.luma.count == before.luma.count
+    else { throw Failure.invalidTransition }
+    _ = post(terminal.processIdentifier, key: 35, flags: .maskControl)
+    try await pause(250)
+    guard try await currentFZF(terminal, file: file) == names[0] else { throw Failure.invalidTransition }
+    var changed = [Int]()
+    for row in 0..<height {
+        var count = 0
+        for x in 20..<width {
+            let i = row * width + x
+            if abs(Int(before.luma[i]) - Int(after.luma[i])) >= 5 { count += 1 }
+        }
+        if count > 110 { changed.append(row) }
+    }
+    if arguments.contains("--trace") { print("Diagnostic highlight", changed.prefix(100)) }
+    guard let first = changed.first, let last = changed.last, first > 0,
+        (24...72).contains(changed.count), last - first + 1 == changed.count, changed.count % 2 == 0
+    else { throw Failure.wrongWindow }
+    return CGRect(x: 0, y: first, width: width, height: changed.count / 2)
+}
+
+@MainActor private func startFZF(_ scratch: URL, names: [String], binary: String) async throws -> NSRunningApplication {
+    let bundle = "com.mitchellh.ghostty"
+    guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle), binary.hasPrefix("/"),
+        URL(fileURLWithPath: binary).lastPathComponent == "fzf", fm.isExecutableFile(atPath: binary)
+    else { throw Failure.launch }
+    try (names.joined(separator: "\n") + "\n").write(
+        to: scratch.appendingPathComponent("names"), atomically: true, encoding: .utf8)
+    let existing = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundle).map(\.processIdentifier))
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    config.createsNewApplicationInstance = true
+    config.arguments = [
+        "--config-default-files=false", "--abnormal-command-exit-runtime=0",
+        "--quit-after-last-window-closed=true", "--confirm-close-surface=false",
+        "--initial-window=true", "--working-directory=" + scratch.path, "-e", "/usr/bin/env",
+        "-C", scratch.path, "FZF_DEFAULT_OPTS=", "FZF_DEFAULT_OPTS_FILE=/dev/null", "SHELL=/bin/sh",
+        "/bin/sh", "-c",
+        #"exec "$1" --sync -i --scheme=path --layout=reverse --info=inline --no-separator --bind 'ctrl-y:execute-silent(/bin/echo {} > selected)' < names"#,
+        "quick-open-benchmark", binary,
+    ]
+    let instance = try await NSWorkspace.shared.openApplication(at: app, configuration: config)
+    guard !existing.contains(instance.processIdentifier), instance.bundleIdentifier == bundle else {
+        throw Failure.launch
+    }
+    return instance
+}
+
+@MainActor func quickOpenRun() async throws {
+    setbuf(stdout, nil)
+    guard arguments.count >= 3, ["rove", "fzf"].contains(arguments[0]),
+        let size = Int(arguments[1]), [1000, 10000, 50000].contains(size),
+        let runs = Int(arguments[2]), (1...51).contains(runs)
+    else { throw Failure.usage }
+    let rove = arguments[0] == "rove"
+    guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
+        throw Failure.permissions
+    }
+    let folder = root.appendingPathComponent("BenchmarkScratch/RoveFixture\(size)/Records\(size)", isDirectory: true)
+    let names = try fm.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }.sorted()
+    guard folder.resolvingSymlinksInPath().path == folder.path, names.count == size,
+        names.enumerated().allSatisfy({ $1.hasPrefix(String(format: "Ledger-%05d-", $0)) && !$1.contains("\n") })
+    else { throw Failure.badFixture }
+    let scratch = fm.temporaryDirectory.appendingPathComponent("QuickOpen-" + UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+    let file = scratch.appendingPathComponent("selected")
+    var test: Process?
+    var terminal: NSRunningApplication?
+    defer {
+        if let test, test.isRunning {
+            test.terminate()
+            test.waitUntilExit()
+        }
+        if let terminal, !terminal.isTerminated { terminal.terminate() }
+        if rove {
+            UserDefaults.standard.removePersistentDomain(forName: benchmarkID)
+            UserDefaults.standard.synchronize()
+        }
+        try? fm.removeItem(at: scratch)
+    }
+    let pid: pid_t
+    if rove {
+        let launched = try prepareRove(scratch, folder: folder)
+        test = launched
+        pid = launched.processIdentifier
+    } else {
+        guard arguments.count >= 4 else { throw Failure.usage }
+        let launched = try await startFZF(scratch, names: names, binary: arguments[3])
+        terminal = launched
+        pid = launched.processIdentifier
+    }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 1)
+    try await pause(1800)
+    guard let element = read(app, kAXFocusedWindowAttribute) else { throw Failure.wrongWindow }
+    let focus = element as! AXUIElement
+    func check() throws {
+        guard (test?.isRunning ?? false) || terminal?.isTerminated == false,
+            let current = read(app, kAXFocusedWindowAttribute), CFEqual(current, focus)
+        else {
+            throw Failure.wrongWindow
+        }
+        if rove && !matches(read(focus, kAXTitleAttribute) as? String ?? "", folder.lastPathComponent) {
+            throw Failure.wrongWindow
+        }
+    }
+    try check()
+    var origin = CGPoint(x: 80, y: 58)
+    var target = CGSize(width: 1200, height: 720)
+    _ = AXUIElementSetAttributeValue(focus, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
+    _ = AXUIElementSetAttributeValue(focus, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &target)!)
+    try await pause(400)
+    try check()
+    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    let windows = content.windows.filter {
+        $0.owningApplication?.processID == pid && $0.windowLayer == 0 && $0.frame.width > 480 && $0.frame.height > 260
+    }
+    guard windows.count == 1, let window = windows.first else { throw Failure.wrongWindow }
+    print("Geometry", arguments[0], window.frame.size)
+    guard abs(window.frame.width - target.width) < 1, abs(window.frame.height - target.height) < 1 else {
+        throw Failure.wrongWindow
+    }
+    let table: AXUIElement?
+    var rect = CGRect.zero
+    if let terminal {
+        let name = try await currentFZF(terminal, file: file)
+        guard name == names[0] else { throw Failure.invalidTransition }
+        table = nil
+    } else {
+        _ = post(pid, key: 35, flags: .maskControl)
+        try await pause(400)
+        guard let files = matchingFiles(focus) else { throw Failure.wrongWindow }
+        let (name, row) = try selectedFile(files)
+        guard name == names[0] else { throw Failure.invalidTransition }
+        table = files
+        rect = row.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+    }
+    let config = SCStreamConfiguration()
+    config.width = Int(window.frame.width)
+    config.height = Int(window.frame.height)
+    config.showsCursor = false
+    config.capturesAudio = false
+    config.minimumFrameInterval = CMTime(value: 1, timescale: 120)
+    config.queueDepth = 6
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    let stream = SCStream(
+        filter: SCContentFilter(desktopIndependentWindow: window), configuration: config, delegate: nil)
+    let area = Region(x: rect.minX / window.frame.width, y: 0, width: 340 / window.frame.width, height: 1)
+    let width = Int(Double(config.width) * (area.x + area.width)) - Int(Double(config.width) * area.x)
+    let observer = Sampler(area)
+    try stream.addStreamOutput(observer, type: .screen, sampleHandlerQueue: observer.queue)
+    try await stream.startCapture()
+    let code: [Character: CGKeyCode] = [
+        "l": 37, "d": 2, "g": 5, "r": 15, "0": 29, "1": 18, "2": 19,
+        "3": 20, "4": 21, "5": 23, "6": 22, "7": 26, "8": 28, "9": 25,
+    ]
+    do {
+        try await pause(550)
+        if let terminal {
+            rect = try await fzfRow(
+                terminal, file: file, names: names, observer: observer, width: width, height: config.height)
+        }
+        print("Verified first row", rect)
+        print("app,items,iteration,target,selected_ms,changed_pixels")
+        for iteration in 0...runs {
+            try check()
+            _ = try observer.take()
+            // Each of the 21 queries must replace the first row in both
+            // pickers. Ending in 8 avoids measuring an unchanged selection.
+            let number = ((size * 4 / 5 + 130 + iteration * 7910) % size) + 8
+            let query = String(format: "ldgr%05d", number)
+            var submitted = 0.0
+            for char in query {
+                guard let key = code[char] else { throw Failure.usage }
+                if submitted > 0 { try await pause(55) }
+                submitted = post(pid, key: key, text: String(char))
+            }
+            try await pause(650)
+            let frames = try observer.take()
+            try check()
+            if let table {
+                guard let focused = read(app, kAXFocusedUIElementAttribute),
+                    read(focused as! AXUIElement, kAXValueAttribute) as? String == query
+                else { throw Failure.invalidTransition }
+                let (name, row) = try selectedFile(table)
+                if arguments.contains("--trace") { print("Selected result", name, row.minY - window.frame.minY) }
+                guard name == names[number], row.minY - window.frame.minY == rect.minY else {
+                    throw Failure.invalidTransition
+                }
+            } else if let terminal {
+                guard try await currentFZF(terminal, file: file) == names[number] else {
+                    throw Failure.invalidTransition
+                }
+            }
+            let (elapsed, changed) = try selectionTime(
+                frames, start: submitted, rect: rect, width: width, height: config.height)
+            print("\(arguments[0]),\(size),\(iteration),\(query),\(String(format:"%.3f",elapsed)),\(changed)")
+            fflush(stdout)
+            if rove {
+                _ = post(pid, key: 0, flags: .maskCommand)
+                try await pause(55)
+                _ = post(pid, key: 51)
+            } else {
+                _ = post(pid, key: 32, flags: .maskControl)
+            }
+            try await pause(350)
+        }
+    } catch {
+        try? await stream.stopCapture()
+        throw error
+    }
+    try await stream.stopCapture()
+    if terminal?.isTerminated == false { _ = post(pid, key: 53) }
+}

@@ -1,0 +1,7 @@
+query,matches,rove_iterations,rove_mean_ms,fzf_iterations,fzf_mean_ms
+ledger-40137,1,56638,0.03559,3331,0.60
+ldgr40137,1,56638,0.03531,4410,0.45
+ldgr,50000,1314,1.52285,904,2.21
+ldg nr,6252,1314,2.45393,856,2.34
+^ledger-4 !inbox,8749,4594,0.84934,1672,1.20
+nrt .txt$,2084,4594,0.43536,2163,0.92

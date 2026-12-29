@@ -2,7 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 4.0.1 for Mac](https://github.com/zcuric/Rove/releases/download/v4.0.1/Rove-4.0.1-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v4.0.1/Rove-4.0.1-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v4.0.1/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+
+**0.1.0 beta · Build 20** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing a landscape photo, a second folder pane with file sizes and the inspector](docs/images/split.png)
 
@@ -10,14 +12,14 @@ A native macOS file manager for people who work from the keyboard. Type to searc
 
 The universal app targets Apple silicon and Intel Macs running macOS 14 or later. Classic works throughout that range. Liquid Glass requires macOS 26 or later. The full suite ran on Apple silicon. The Intel executable also passed the folder-opening check under Rosetta. Physical Intel hardware was untested.
 
-1. Open the DMG and drag **Rove** to **Applications**. If updating, finish any active transfers and terminal sessions before quitting the old copy.
+1. Open the DMG and drag **Rove** to **Applications**. If updating, finish active transfers and terminal sessions, quit Rove and replace your existing copy in the same Applications folder. When moving from 4.x, the version number will look lower.
 2. Launch Rove from Applications. It can remember tabs and split layouts. Shell processes, temporary searches, file selections and Undo history end with the session.
 3. For Finder shortcuts or default folder handling, choose **Rove → Set Up Folder Opening…**. [How to switch back](#finder-integration).
 
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v4.0.1 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -27,18 +29,27 @@ cd Rove
 
 ![Rove disk image with drag-to-Applications instructions](docs/images/install.png)
 
-Download the two archives and SHA256SUMS into one folder, then run `shasum -a 256 -c SHA256SUMS` there. For a single archive, run `shasum -a 256 Rove-4.0.1-macOS.dmg` and compare it with its line in SHA256SUMS. A checksum verifies the bytes against the release manifest. Apple’s Developer ID and notarization checks are separate.
+Download the two archives and SHA256SUMS into one folder, then run `shasum -a 256 -c SHA256SUMS` there. For a single archive, run `shasum -a 256 Rove-0.1.0-beta-macOS.dmg` and compare it with its line in SHA256SUMS. A checksum verifies the bytes against the release manifest. Apple’s Developer ID and notarization checks are separate.
 
 </details>
 
 ## Get started
 
 1. Open a folder and type a few letters. Use ↑ and ↓ to choose a hit, Return to open it, Tab to focus the results, and Escape to clear the search.
-2. Press **⌘K**. Look up commands, tabs, active terminal sessions, pinned searches, recent folders, and files here. Type `@` for files only, `>` for commands only, or a path beginning with `/`, `~`, `./`, or `../`. Tab completes folder names.
-3. Press **⌘B** on a selection to collect it. Visit another folder, collect more items, then press **⌥⌘B** at the destination to copy the shelf.
-4. Open **⌘,** for settings. **Shortcuts** contains a searchable guide and a Finder preset.
+2. Press **⌃P** for [Quick Open](#quick-open). Type initials or a path fragment and press ⌘Return to reveal the file.
+3. Press **⌘K**. Look up commands, tabs, active terminal sessions, pinned searches, recent folders, and files here. Type `@` for files only, `>` for commands only, or a path beginning with `/`, `~`, `./`, or `../`. Tab completes folder names.
+4. Press **⌘B** on a selection to collect it. Visit another folder, collect more items, then press **⌥⌘B** at the destination to copy the shelf.
+5. Open **⌘,** for settings. **Shortcuts** contains a searchable guide and a Finder preset.
 
 ![The command palette in Rove](docs/images/palette.png)
+
+### App and audio icons
+
+Rove shows each app’s own macOS icon. This applies in Applications, other folders, search results and the command palette. Visible rows load app icons in the background. Rove reuses the result until the app changes.
+
+With the icon theme enabled, a red note marks music files such as MP3, FLAC and MIDI. A violet waveform marks formats such as WAV, AIFF and CAF. The **Kind** column and a `kind:audio` search recognize the same formats. For system file icons, turn off **Use VS Code icons** in **Settings → Appearance**.
+
+![The note and waveform file icons in light and dark mode, shown at 18, 24, 30 and 96 points](docs/images/audio-icons.png)
 
 ### Customize your workspace
 
@@ -56,6 +67,35 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 Drag the sidebar edge, inspector edge, pane divider or terminal top edge to resize. Reorder tabs by dragging or using their context menus. Right-click a sidebar heading to change tab placement. Recent folders with the same name show their parent paths for context. Drag folders into **Pinned**. Click a heading to collapse that section.
 
 **Remember each folder’s view** stores the last 128 customized folder paths with their view modes, sort order, icon sizes and column choices. Turning it off clears that store. Column widths are shared. **Remember recent folders** retains up to 30 paths. History, saved searches, per-folder views, tab restoration and the shelf are separate settings.
+
+## Quick Open
+
+Press **Control-P** in the file list, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick Open starts with the active folder’s existing index. It runs inside Rove and needs no shell, editor or external search tool.
+
+![Rove Quick Open matching a filename and its parent folders](docs/images/quick-open.png)
+
+| Try | What happens |
+| --- | --- |
+| `cv` | Finds letters in order. Exact names, contiguous matches and word initials such as **C**ard**V**iew rank highly. |
+| `src/ cv` | The slash brings in subfolders. Match both the path fragment and initials, as in `Sources/Controls/CardView.tsx`. |
+| `^sources/ .swift$ !test` | Match a relative path prefix and file suffix, excluding paths containing “test”. |
+| `'report` or `"meeting notes"` | Require consecutive letters or a literal phrase. |
+| `^readme.md$` | Match the whole name in the current folder. With Subfolders on, the anchors apply to the relative path. |
+| `cv !'tst` | Find `cv` while excluding fuzzy matches for `tst`, such as `Tests`. |
+
+- **Tab** switches between Here and Subfolders. Removing the slash restores your chosen scope. **⇧⌘.** toggles hidden files in both the picker and browser.
+- **↑ / ↓**, **⌃P / ⌃N** and **⌃K / ⌃J** move through results. **Return** opens the selection. **⌘Return** reveals it in Rove. **Escape** goes back to your existing view, selection and filter.
+- **⌃P** leaves shell history and text editing shortcuts alone while those controls have focus. **⌘P** still opens Photos. Add Quick Open to the tab bar in **Settings → Toolbar**.
+
+Quick Open searches names and relative paths. It counts every hit, shows up to 200 and highlights the matches in visible rows. A new search cancels the last one. You can type words in either order. For example, `cv src/` and `src/ cv` give you the same ranking. Rove can score a shared folder once for each group of siblings. If a word rules out a file, Rove tries it earlier on the next file.
+
+Fresh subfolder scans can show partial results while the rest of the tree is indexed. Pressing Return before the first result waits for the full ranking. Use the [main search field](#search) for tags, dates and file contents.
+
+For repeated project searches, Rove can keep one local subfolder index per visible pane for up to 30 seconds. On reopening, it checks each directory’s identity and timestamps in the background. A change or a failed check triggers a fresh scan. This reuse is limited to complete indexes up to 16 MiB and 4,096 directories. File metadata and content searches use a fresh scan after the picker closes.
+
+In a folder with **50,000 filenames**, the median time from the final key to a stable selected row was **19.19 ms in Rove** and **19.25 ms in fzf** running in Ghostty. Both pickers were open. Rove led the first session and fzf led the second. The medians were effectively tied. At the 95th percentile, fzf was quicker (23.5 ms versus 28.1 ms). Rove’s matcher was faster on all six in-memory queries.
+
+[Compare Quick Open with fzf in Ghostty](benchmarks/QUICK_OPEN.md) · [fzf syntax reference](https://github.com/junegunn/fzf#search-syntax)
 
 ## Search
 
@@ -83,14 +123,17 @@ Terms combine with AND. Kinds include `folder`, `file`, `image`, `audio`, `video
 
 Rove builds an in-memory name and metadata index as it reads each directory. It uses a separate, cancellable index for recursive searches. Search shows up to 10,000 ranked hits and the total match count. Normal browsing has no result cap. Recursive search skips package interiors, symbolic link traversal and some broad system, mount and user Library subtrees. Open one of those directories directly to search it.
 
+As you type a longer name, Rove can score just the previous matches again. It does this only when it has every match and the list is small. A change to the directory, a broader query or a new filter sends the search back to the full index. Matching and sorting run in the background. The window can show a completed result as soon as it finishes handling the keypress.
+
 Only an explicit `text:` filter reads file contents for search. It matches case-insensitive phrases in local UTF-8 files up to 8 MiB. It skips binary files, links, packages, cloud placeholders and inaccessible files. Rove retains hit flags and a bounded set of short excerpts in memory to refine searches. This filter does not extract text from PDFs or office document formats. Name, metadata and tag filters run first. Double the quotes inside a quoted phrase to search for literal quotes, as in `tag:"Review ""A"""`.
 
 ## Shortcuts
 
-The following keys use the default Rove preset. **⌘K** and the terminal keys stay available in both presets.
+The following keys use the default Rove preset. **⌘K**, **⌃P** and the terminal keys stay available in both presets.
 
 | Keys | Action |
 | --- | --- |
+| ⌃P | Open the file picker while browsing |
 | ⌘F / ⌘K / ⇧⌘G | Focus search, open the command palette, go to a folder |
 | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Icons, List, Columns, Gallery |
 | ⌥→ / ⌥← | Expand or collapse the selected folder in List view |
@@ -151,11 +194,13 @@ Undo and Redo keep up to 30 changes in memory per window. They check identities,
 
 List rows, size sorting, the inspector and multi-selection share one in-memory cache across windows. The inspector prioritizes the selected folder and shows a running lower bound (≥) or an estimate (≈) while workers count. Visible rows take priority over background rows. Unknown totals sort last until available. Selecting both a folder and one of its contents counts the contents once. The parent waits for child totals, including pending retries after filesystem changes, and reuses them. Sorting by Size or Files inside requests totals even when background calculation is off.
 
-Sizes represent logical file bytes. Hidden files and package contents count. Each hard-linked path counts separately, symbolic links are skipped, and mount boundaries or permission limits can make totals partial. Whole volumes, Home and certain system locations require **Calculate**. Rove listens for filesystem changes to invalidate affected results. It refreshes a visible folder after an isolated save and groups rapid writes to avoid starting a new scan for every event. Use **Refresh** to reread the current listing.
+Sizes represent logical file bytes. Hidden files and package contents count. Each hard-linked path counts separately, symbolic links are skipped, and mount boundaries or permission limits can make totals partial. Whole volumes, Home and certain system locations require **Calculate**. Rove listens for filesystem changes to invalidate affected results. When a cached child total expires, Rove also clears any parent total that used it, even when another pane is watching the parent. Other branches stay cached. It refreshes a visible folder after an isolated save and groups rapid writes to avoid starting a new scan for every event. Use **Refresh** to reread the current listing.
 
 ### Opening a folder again
 
 Rove keeps up to six recently used listings with a combined limit of 96,000 rows. The list, sort order and in-memory name index travel together. File events, directory identity checks, file operations and memory pressure invalidate cached work. Different hidden-file or sort settings cannot reuse an incompatible listing.
+
+In List view each pane can keep the previous table ready to display. Rove checks the saved folder and column layout before using it again, refreshes the visible size cells and moves keyboard and accessibility focus to the current list. Removing a listing from history also releases its rows from the inactive table.
 
 With the inspector open, selecting an eligible local folder can prepare up to 60,000 entries in the background. Opening that folder then reuses the result. Recursive search results are never carried between folders. Turn off **Settings → Advanced → Prepare selected folders in the inspector** to reduce background work.
 
@@ -226,19 +271,21 @@ ROVE_BENCHMARK=1 ROVE_UI_FIXTURE="$PWD/.build/RoveUI/QA" ROVE_GHOSTTY_PROBE=1 \
 
 Window tests write only their own window renders to **.build/RoveUI/Screens**. The optional external probe needs Ghostty installed and briefly opens a separate instance with a test command. Local PTY and argument tests do not invoke AI providers. Without the environment flags, the opt-in checks skip.
 
+**Check the search index.** Run `ROVE_BENCHMARK=1 ./script/swift_macos.sh test -c release --filter RefinementTests` to compare 15,300 edits with full scans of 4,096 generated filenames. The [test](Tests/RoveCoreTests/RefinementTests.swift) checks match counts and the order of every result as you type, backspace, change filters and vary the result limit. It needs no screen access or existing files.
+
 ## Performance
 
 ### Reopening a folder
 
-On one Apple M3 Pro with 36 GiB of memory running macOS 27.2.1, Rove reopened a selected folder **7.13–8.24× faster than Finder**. These are medians of 20 repeat visits in each app from pressing the open key until the new filenames were visible. Each app had a 1,200 × 720 point window, local synthetic files and a warm disk cache.
+On one Apple M3 Pro with 36 GiB of memory running macOS 27.2.1, Rove reopened a selected folder **13.37–20.75× faster than Finder**. These are medians of 20 repeat visits in each app from pressing the open key until the new filenames were visible. Each app had a 1,200 × 720 point window, local synthetic files and a warm disk cache.
 
 | Files | Rove | Finder | ForkLift | Marta | Finder time ÷ Rove time |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 18.45 ms | 139.32 ms | 153.07 ms | 219.34 ms | 7.55× |
-| 10,000 | 21.00 ms | 173.07 ms | 431.71 ms | 1,852.00 ms | 8.24× |
-| 50,000 | 38.41 ms | 273.67 ms | 2,203.24 ms | 10,782.29 ms | 7.13× |
+| 1,000 | 10.65 ms | 142.39 ms | 153.07 ms | 219.34 ms | 13.37× |
+| 10,000 | 10.78 ms | 164.82 ms | 431.71 ms | 1,852.00 ms | 15.29× |
+| 50,000 | 12.71 ms | 263.72 ms | 2,203.24 ms | 10,782.29 ms | 20.75× |
 
-Rove can prepare a selected folder in the inspector and reuse a previous visit. With preparation off, the first 50,000-file open took **129.13 ms** in a separate run. Going back to the parent was 2.23–4.87× faster than Finder. The [full results](benchmarks/RESULTS.md) also include individual return times for ForkLift and Marta.
+Rove can prepare a selected folder in the inspector and reuse a previous visit. With preparation off, the first 50,000-file open took **162.88 ms** in a separate run. Going back to the parent was 5.98–6.79× faster than Finder. The [full results](benchmarks/RESULTS.md) also include individual return times for ForkLift and Marta.
 
 ### Finding a file by name
 
@@ -246,38 +293,44 @@ Rove filters and ranks the current folder. Finder uses type-to-select. We timed 
 
 | Files | Rove median | Finder median | Finder time ÷ Rove time |
 | ---: | ---: | ---: | ---: |
-| 1,000 | **18.07 ms** | 25.02 ms | 1.38× |
-| 10,000 | **18.11 ms** | 42.32 ms | 2.34× |
-| 50,000 | **18.95 ms** | 656.81 ms | 34.67× |
+| 1,000 | **17.99 ms** | 26.09 ms | 1.45× |
+| 10,000 | **19.98 ms** | 43.45 ms | 2.17× |
+| 50,000 | **22.01 ms** | 997.07 ms | 45.31× |
 
-On this Mac, Rove finished ahead of Finder in **27 of 27 comparisons** across these three actions, three sizes and three statistics (initial, repeat median and repeat p95). It reached **3× in 16 of 27**. The first 1,000-file lookup was close at 17.730 ms for Rove and 18.345 ms for Finder. Rove also led on all six measures in the two extra 1,000-file sessions, with each app tested first once.
+On this Mac, Rove led Finder in **27 of 27 comparisons** across three actions, three sizes and three statistics (initial, repeat median and repeat p95). It was at least **3× faster in 21 of 27**. The six under 3× were filename lookups in the two smaller folders. The closest was the first lookup at 1,000 files, with a 5.52 ms difference. Rove led all six extra comparisons across two sessions with opposite app orders. The smallest gap was 1.97 ms.
 
-Compared with [Rove 4.0.0](https://github.com/zcuric/Rove/blob/v4.0.0/benchmarks/RESULTS.md), all three lookup medians fell. In the 50,000-file folder, reopening rose from 36.94 to 38.41 ms and returning to the parent rose from 24.67 to 38.23 ms. Marta returned to that parent in 30.47 ms. The ForkLift and Marta recordings are from the earlier sessions on the same fixtures.
+Compared with [Rove 4.0.1](https://github.com/zcuric/Rove/blob/v4.0.1/benchmarks/RESULTS.md), all six navigation medians fell. In the 50,000-file folder, reopening went from 38.41 to 12.71 ms and returning from 38.23 to 14.83 ms. Filename lookup stayed within 0.1 ms of the previous median at 1,000 files and took 1.87 ms and 3.06 ms longer at the two larger sizes.
 
-Download the [interactive chart](https://github.com/zcuric/Rove/releases/download/v4.0.1/Rove-4.0.1-Benchmarks.html) and open it locally to explore all 21 trials per app and size. Expand **All 27 comparisons with Finder** and choose a ratio to see that test. Select **Find by name** and **1,000 files** to see two additional sessions with the app order reversed. See the [method and raw samples](benchmarks/README.md) or run `python3 -B benchmarks/compare.py` after building Rove to test your Mac.
+Rove led all 18 navigation comparisons with each of ForkLift and Marta. Those apps’ measurements come from earlier sessions on the same fixtures. In the fresh Finder run, a window title check interrupted one 10,000-file session. The [four partial observations](benchmarks/archive/build-20/lookup-finder-10000-incomplete-1.csv) are separate from the complete retry.
+
+Download the [interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta/Rove-0.1.0-beta-Benchmarks.html) and open it locally to explore all 21 trials per app and size. Expand **All 27 comparisons with Finder** and choose a ratio to see that test. Select **Find by name** and **1,000 files** to see two additional sessions with the app order reversed. See the [method and raw samples](benchmarks/README.md) or run `python3 -B benchmarks/compare.py` after building Rove to test your Mac.
 
 ### Inside Rove
 
-The release test suite passed **127 tests**. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
+The release test suite passed **175 tests**. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
 
 | Local test workload | Elapsed time |
 | --- | ---: |
-| Read and index 50,000 empty files in one directory, before sorting | 45.62 ms |
-| Current folder, 21 indexed searches with one match each | 0.071 ms median |
-| One letter matching 50,000 files, return the top 10,000 | 0.745 ms, one sample |
-| Recursive, first scan and query across 50,000 files in 100 directories | 43.49 ms |
-| Same recursive index, 21 more queries | 0.069 ms median |
-| Sort 50,000 shuffled entries by name / modified / calculated size | 7.20 / 7.05 / 9.24 ms median |
-| Calculate the size of 20,000 files across 100 subfolders, five passes | 17.07 ms median |
-| Schedule 1,000 one-file folders, first 24 visible totals / all totals | 1.50 / 27.83 ms |
-| Inspector reuses the 24 cached totals | 0.20 ms total |
-| Refresh a visible folder after a single save, five samples | 12.83 ms median |
-| ⌘K command handling, field focus and AppKit draw, 24 runs | 0.89 ms median, 1.02 ms p95 |
-| 12 different 3840 × 2160 JPEGs, first preview decode / immediate reuse | 31.29 / 0.005 ms median |
+| Read and index 50,000 empty files in one directory, before sorting | 45.77 ms |
+| Current folder, 21 indexed searches with one match each | 0.060 ms median |
+| Full index / last letter after a narrow prefix, same 21 names | 0.058 / 0.0050 ms median |
+| One letter matching 50,000 files, return the top 10,000 | 0.779 ms, one sample |
+| Recursive, first scan and query across 50,000 files in 100 directories | 44.84 ms |
+| Same recursive index, 21 more queries | 0.057 ms median |
+| Quick Open, first path search in the same 50,000-file tree / reopen and check 101 folders | 43.71 ms first / 1.05 ms median |
+| Sort 50,000 shuffled entries by name / modified / calculated size | 6.92 / 6.86 / 9.32 ms median |
+| Calculate the size of 20,000 files across 100 subfolders, five passes | 15.81 ms median |
+| Schedule 1,000 one-file folders, first 24 visible totals / all totals | 1.19 / 35.45 ms |
+| Inspector reuses the 24 cached totals | 0.22 ms total |
+| Refresh a visible folder after a single save, five samples | 13.22 ms median |
+| ⌘K command handling, field focus and AppKit draw, 24 runs | 1.08 ms median, 1.38 ms p95 |
+| 12 different 3840 × 2160 JPEGs, first preview decode / immediate reuse | 32.52 / 0.007 ms median |
 
-The folder queue figure is a single run. The refresh test times five isolated saves 500 ms apart, including the write, macOS file notification and a new total in the shared cache. It checks the inspector and parent subtotal each time. The photo test requests a 1,280-point preview with a fresh cache key per picture, leaving the macOS disk cache intact. All 12 immediate repeats reused their original images.
+The Quick Open test starts with a new index on a tree the regular search test just read. It searches for `album24/ pht12345`, closes the picker index, then checks the root and all 100 subfolders on each of 21 more lookups with different numbers.
 
-For a separate ⌘K test through the first visible frame, run `swift script/measure_palette.swift` after packaging. This check needs Screen Recording and event-posting permissions. It launches an isolated copy with a throwaway folder, targets that window and records timings without storing images. Across [three new launches](benchmarks/results/palette.csv), the first visible frame took 51.95–74.59 ms for the first press and a median of 17.34 ms for 33 more presses (p95 of 26.05 ms). The palette has no opening animation.
+For the refinement check, the test looks up each full filename stem, removes the final digit, then adds it again. It checks that both searches return the same file and total match count. The folder queue figure is a single run. The refresh test times five isolated saves 500 ms apart, including the write, macOS file notification and a new total in the shared cache. It checks the inspector and parent subtotal each time. The photo test requests a 1,280-point preview with a fresh cache key per picture, leaving the macOS disk cache intact. All 12 immediate repeats reused their original images.
+
+For a separate ⌘K test through the first visible frame, run `swift script/measure_palette.swift` after packaging. This check needs Screen Recording and event-posting permissions. It launches an isolated copy with a throwaway folder, targets that window and records timings without storing images. Across [three new launches](benchmarks/results/palette.csv), the first visible frame took 49.98–54.66 ms for the first press and a median of 18.65 ms for 33 more presses (p95 of 32.98 ms). The palette has no opening animation.
 
 ### Credits
 
