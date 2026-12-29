@@ -18,7 +18,15 @@ if [[ -n "${ROVE_NOTARY_PROFILE:-}" && -z "${ROVE_SIGN_IDENTITY:-}" ]]; then
 fi
 case "${1:-}" in
   "") ROVE_UNIVERSAL=1 ./script/build_and_run.sh --build-only ;;
-  --skip-build) ;;
+  --skip-build)
+    if [[ -n "${ROVE_SIGN_IDENTITY:-}" ]]; then
+      signature="$(codesign -dv "$APP" 2>&1)"
+      if [[ "$signature" == *"Signature=adhoc"* ]]; then
+        echo "The existing app is ad hoc signed. Run ./script/package.sh to rebuild with the requested identity." >&2
+        exit 2
+      fi
+    fi
+    ;;
   *) echo "usage: $0 [--skip-build]" >&2; exit 2 ;;
 esac
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")"

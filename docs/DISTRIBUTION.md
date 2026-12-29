@@ -22,6 +22,8 @@ The installer verifies the application signature, stages a copy on the target vo
 
 The script builds both CPU architectures, strips debug symbols, signs the bundle, verifies the app extracted from the ZIP and checks the compressed, read-only disk image. It compares the packaged executables with the original and verifies the Applications shortcut. It needs space to create a temporary writable image, and a free volume name at /Volumes/Rove. Eject any Rove installer disk before running it.
 
+Use **--skip-build** to package an existing universal build. If you set a signing identity while the existing app is ad hoc signed, the packager stops before creating a signed disk image. Run the full build to sign the application too.
+
 The custom installer artwork is drawn by [a Swift program](../script/installer_background.swift). Two hash-pinned tools, [ds-store](https://ds-store.readthedocs.io/en/latest/) and [mac-alias](https://pypi.org/project/mac-alias/), write Finder window metadata into the staging volume. The tools are installed into a temporary build directory and are never bundled in Rove. The layout requires Python 3 and pip. A plain image also works.
 
 ~~~sh
