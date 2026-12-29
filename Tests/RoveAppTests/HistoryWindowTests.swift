@@ -71,6 +71,29 @@ final class HistoryWindowTests: XCTestCase {
         try await exercise(w, child, window)
     }
 
+    @MainActor func testClickDuringRefreshIsAcceptedOnlyForTheSameFile() async throws {
+        try await withLists { w, child, _ in
+            let p = w.pane
+            let table = try XCTUnwrap(p.listView as? FileTable)
+            table.deselectAll(nil)
+            p.revision &+= 1
+            table.selectRowIndexes([0], byExtendingSelection: false)
+            XCTAssertEqual(p.firstSelected?.id, child.path)
+            p.selection = []
+            table.deselectAll(nil)
+            let original = p.rows
+            p.rows = [
+                Entry(
+                    url: child.appendingPathComponent("Unrelated"), isDirectory: false,
+                    isLink: false, size: 0, modified: .now)
+            ]
+            p.revision &+= 1
+            table.selectRowIndexes([0], byExtendingSelection: false)
+            XCTAssertTrue(p.selection.isEmpty)
+            p.rows = original
+        }
+    }
+
     @MainActor func testReturnRestoresLiveRowsFocusAndUpdatedSizes() async throws {
         try await withLists { w, child, window in
             let p = w.pane

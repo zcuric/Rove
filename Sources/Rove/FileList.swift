@@ -584,10 +584,19 @@ struct FileList: NSViewRepresentable {
             rows.indices.contains(row) ? rows[row].name : nil
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !syncing, revision == pane.revision, let table = notification.object as? NSTableView,
+            guard !syncing, let table = notification.object as? NSTableView,
                 pane.listView === table
             else { return }
-            pane.selection = table.selectedRowIndexes
+            let selected = table.selectedRowIndexes
+            if revision != pane.revision {
+                // A background refresh can publish between a mouse click and
+                // SwiftUI updating this table. Keep the click only if every
+                // selected position still refers to the same file.
+                guard !selected.isEmpty, selected.allSatisfy({
+                    rows.indices.contains($0) && pane.rows.indices.contains($0) && rows[$0].id == pane.rows[$0].id
+                }) else { return }
+            }
+            pane.selection = selected
         }
         @objc func openRow(_ sender: NSTableView) {
             if rows.indices.contains(sender.clickedRow) {

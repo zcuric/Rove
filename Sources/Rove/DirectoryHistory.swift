@@ -49,7 +49,7 @@ import RoveCore
         stamp = Self.canCache(path) ? Stamp(path) : nil
     }
     var reusable: Bool {
-        guard descriptor != nil, events != nil, let stamp else { return false }
+        guard descriptor != nil, events?.isValid == true, let stamp else { return false }
         return Stamp(path) == stamp
     }
 }

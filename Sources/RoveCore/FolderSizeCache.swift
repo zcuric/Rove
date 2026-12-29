@@ -213,7 +213,7 @@ public struct FolderInventory: Sendable {
         let scope = scopes[key] ?? Scope()
         scope.touched = stamp
         scopes[key] = scope
-        guard scope.watch == nil else { return }
+        guard scope.watch?.isValid != true else { return }
         // Don't reuse an unmonitored answer across visits.
         if !scope.keys.isEmpty { for path in scope.keys { invalidate(path) } }
         let url = URL(fileURLWithPath: key, isDirectory: true)
