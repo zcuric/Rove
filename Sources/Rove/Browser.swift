@@ -85,7 +85,13 @@ final class Pane: Identifiable {
     // with the first matching rows or the slow-search progress indicator.
     @ObservationIgnored private var pendingQuery: String?
     var searching: Bool { showingSearch || pendingQuery != nil }
-    private var includesChildren = false
+    private var includesChildren = false {
+        didSet {
+            // A new Subfolders session must see edits even when macOS has
+            // yet to deliver them. Keep the current folder's index hot.
+            if oldValue && !includesChildren { index.invalidateSubfolders() }
+        }
+    }
     private(set) var flat = false
     private(set) var spot: Location {
         get { Location(root: root, query: query, recursive: includesChildren, flat: flat) }
@@ -373,6 +379,11 @@ final class Pane: Identifiable {
     func refresh(select: [URL]? = nil) {
         debounce?.cancel()
         debounce = nil
+        // A parent refresh can arrive before the child monitor reports a
+        // write. The child's directory timestamp may not change at all.
+        if let item = firstSelected, item.isDirectory {
+            owner?.library.history.invalidate(item.id)
+        }
         guard displayed else {
             needsRefresh = true
             if let select { pendingSelection = select }

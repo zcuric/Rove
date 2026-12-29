@@ -472,6 +472,29 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(p.selected.map(\.id), [next.path])
     }
 
+    @MainActor func testNewRecursiveSearchSeesEditsBeforeWatchDelivery() async throws {
+        let w = Workspace(root: root)
+        let p = w.pane
+        // Build both indexes without starting a monitor, as if macOS were
+        // still holding the change batch when the user searched again.
+        p.reload()
+        defer { p.leave() }
+        try await eventually { !p.loading && p.rows.count == 4 }
+        let index = p.index
+        p.query = "fresh"
+        p.recursive = true
+        try await eventually { !p.loading && p.rows.isEmpty }
+        p.clearSearch()
+        try Data(count: 35).write(to: folders[0].appendingPathComponent("Fresh.txt"))
+        p.query = "fresh"
+        try await eventually { !p.loading }
+        XCTAssertTrue(p.rows.isEmpty)
+        XCTAssertTrue(p.index === index)
+        p.recursive = true
+        try await eventually { !p.loading }
+        XCTAssertEqual(p.rows.map(\.name), ["Fresh.txt"])
+    }
+
     @MainActor func testNestedEditAfterLeavingRecursiveSearch() async throws {
         let nested = folders[0].appendingPathComponent("nested", isDirectory: true)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)

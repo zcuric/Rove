@@ -134,6 +134,27 @@ final class DirectoryHistoryTests: XCTestCase {
         XCTAssertEqual(p.firstSelected?.id, child.path)
     }
 
+    @MainActor func testParentRefreshDropsChildPreviewBeforeWatchDelivery() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let entry = try XCTUnwrap(p.firstSelected)
+        let history = w.library.history
+        let before = await history.preview(entry, pane: p)
+        XCTAssertEqual(before?.directBytes, 31)
+        XCTAssertEqual(history.count, 1)
+        // No suspension between the write and refresh. The directory's
+        // timestamps alone cannot tell us the file's contents changed.
+        try Data(count: 85).write(to: file)
+        p.refresh()
+        XCTAssertEqual(history.count, 0)
+        let current = await history.preview(entry, pane: p)
+        XCTAssertEqual(current?.directBytes, 85)
+        XCTAssertEqual(current?.sample.first?.size, 85)
+        try await eventually { !p.loading }
+        XCTAssertEqual(p.firstSelected?.id, entry.id)
+    }
+
     @MainActor func testEditingASelectedChildRefreshesItsInspector() async throws {
         let w = try await ready()
         let p = w.pane
