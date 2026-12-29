@@ -86,7 +86,9 @@ Press **⌃W**, release it and press a second key. The guide shows the commands 
 | X / = | Swap panes or make them equal in size |
 | O | Keep the active pane and close the split |
 
-Each tab holds up to two panes. **⇧⌘.** shows or hides hidden files in both, even after swapping their positions. **F5** copies the selection into the other pane and **F6** moves it.
+Each tab holds up to two panes. **F5** copies the selection into the other pane and **F6** moves it.
+
+**⇧⌘.** shows or hides hidden files in both panes, even after swapping their positions. Rove dims dotfiles and files marked hidden by macOS. In List, Icons and Gallery, a single selected item stays in view as hidden files appear above it. If you scrolled away from the selection, Rove leaves you there.
 
 ## Quick Open
 
@@ -229,6 +231,8 @@ Undo and Redo keep up to 30 changes in memory per window. They check identities,
 
 List rows, size sorting, the inspector and multi-selection share one in-memory cache across windows. The inspector prioritizes the selected folder and shows a running lower bound (≥) or an estimate (≈) while workers count. Visible rows take priority over background rows. Unknown totals sort last until available. Selecting both a folder and one of its contents counts the contents once. The parent waits for child totals, including pending retries after filesystem changes, and reuses them. Sorting by Size or Files inside requests totals even when background calculation is off.
 
+When you move, copy, rename, create or trash files in Rove, it immediately invalidates the affected totals and schedules updated counts. Undo and Redo follow the same path. Changes from other apps use macOS file events.
+
 Sizes represent logical file bytes. Hidden files and package contents count. Each hard-linked path counts separately, symbolic links are skipped, and mount boundaries or permission limits can make totals partial. Whole volumes, Home and certain system locations require **Calculate**. Rove listens for filesystem changes to invalidate affected results. When a cached child total expires, Rove also clears any parent total that used it, even when another pane is watching the parent. Other branches stay cached. It refreshes a visible folder after an isolated save and groups rapid writes to avoid starting a new scan for every event. Use **Refresh** to reread the current listing.
 
 ### Opening a folder again
@@ -291,6 +295,8 @@ open dist/Rove.app
 **Install from source.** Run `./script/install.sh` for a new build in `~/Applications`. Use `--replace` to update a closed Rove copy, `--to /Applications` for a different install directory, or `--skip-build` to copy an existing verified build. The installer refuses to overwrite an unrelated app or a symbolic link. It leaves folder associations alone.
 
 **Test folder opening.** After building, `swift script/verify_folder_opening.swift` sends five folder requests through macOS to an isolated copy of the app. It checks startup, switching folders, repeated requests, and that your default folder app stayed the same. You can pass the path of a Rove app to check another local build. Put **--intel** before the path to check the Intel executable on an Intel Mac or a Mac with Rosetta installed. The test runner needs existing Accessibility access to read its test window’s title. This permission is optional for everyday browsing.
+
+**Test hidden rows.** Run `swift script/verify_folder_opening.swift --hidden` to restore temporary Documents and Desktop folders in a stacked split. The check toggles hidden files, selects a hidden row and verifies all four columns on screen, then swaps panes and repeats. It uses existing Accessibility and Screen Recording access. It captures only the isolated test window and keeps the image in memory.
 
 **Build a release.** Run `./script/package.sh` to build a universal app, verify both slices, create a DMG and a ZIP, reopen both, check their contents and produce `dist/SHA256SUMS`. Eject any Rove disk image first. The installer layout uses Python 3, pip and two hash-pinned release-only libraries. Set `ROVE_PLAIN_DMG=1` to omit the custom layout and Python dependencies. See [distribution and signing](docs/DISTRIBUTION.md) for a Developer ID build.
 
