@@ -308,6 +308,43 @@ final class WindowTests: XCTestCase {
         w.palette.show(.command, query: "new")
         try await shot("03-palette")
         w.palette.dismiss()
+        func pickerKey(_ name: String, _ keyCode: UInt16) throws -> NSEvent {
+            try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [.control],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, characters: name, charactersIgnoringModifiers: name, isARepeat: false,
+                    keyCode: keyCode))
+        }
+        let openPicker = try pickerKey("p", 35)
+        w.perform(.search)
+        XCTAssertTrue(window.firstResponder is NSTextView)
+        XCTAssertFalse(window.handlePaletteKey(openPicker))
+        window.makeFirstResponder(table)
+        XCTAssertTrue(window.handlePaletteKey(openPicker))
+        XCTAssertTrue(w.palette.visible)
+        let pickerEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(pickerEditor.string, "")
+        pickerEditor.insertText("ph/ .jpg$", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await eventually { w.palette.picker?.ready == true && w.palette.results.count == 12 }
+        XCTAssertTrue(w.palette.results.allSatisfy { $0.hint == "Photos" })
+        XCTAssertTrue(window.handlePaletteKey(try pickerKey("n", 45)))
+        XCTAssertEqual(w.palette.selectedRow, 1)
+        XCTAssertTrue(window.handlePaletteKey(openPicker))
+        XCTAssertEqual(w.palette.selectedRow, 0)
+        XCTAssertTrue(window.handlePaletteKey(try pickerKey("j", 38)))
+        XCTAssertEqual(w.palette.selectedRow, 1)
+        XCTAssertTrue(window.handlePaletteKey(try pickerKey("k", 40)))
+        XCTAssertEqual(w.palette.selectedRow, 0)
+        try await shot("03-quick-open")
+        pickerEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        try await eventually { w.palette.picker?.ready == true && w.palette.picker?.recursive == false }
+        XCTAssertTrue(w.palette.results.isEmpty)
+        pickerEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        try await eventually { w.palette.picker?.ready == true && w.palette.results.count == 12 }
+        XCTAssertTrue(window.firstResponder === pickerEditor)
+        w.palette.dismiss()
+        XCTAssertTrue(window.firstResponder === table)
         w.split(root.appendingPathComponent("Photos", isDirectory: true))
         try await shot("04-split")
         w.collect([root.appendingPathComponent("Report-A.md"), root.appendingPathComponent("Report-B.md")])
@@ -351,6 +388,8 @@ final class WindowTests: XCTestCase {
         XCTAssertTrue(first.view.isHidden)
         XCTAssertEqual(live.location.path, secondFolder.path)
         XCTAssertTrue(w.terminalFocused)
+        XCTAssertFalse(window.handlePaletteKey(openPicker))
+        XCTAssertFalse(w.palette.visible)
         XCTAssertEqual(w.page.sessions.count, 2)
         w.palette.show(.command, query: "Test session")
         XCTAssertTrue(w.palette.results.contains { $0.hint == "Terminal" })

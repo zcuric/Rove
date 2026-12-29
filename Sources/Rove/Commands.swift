@@ -101,6 +101,7 @@ enum Action: String, CaseIterable {
     case shelfAlias = "Make Shelf Aliases Here"
     case reload = "Refresh"
     case palette = "Command Palette"
+    case quickOpen = "Quick Open"
     case jump = "Go to Folder…"
     case pin = "Pin Folder"
     case up = "Enclosing Folder"
@@ -238,6 +239,7 @@ enum Action: String, CaseIterable {
         case .shelfAlias: return ("", [])
         case .reload: return ("r", [.command, .option])
         case .palette: return ("k", [.command])
+        case .quickOpen: return ("p", [.control])
         case .jump: return ("g", [.command, .shift])
         case .pin: return ("d", [.command, .shift])
         case .up: return ("\u{f700}", [.command])
@@ -364,6 +366,7 @@ enum Action: String, CaseIterable {
         case .shelfAlias: "arrowshape.turn.up.right"
         case .reload: "arrow.clockwise"
         case .palette: "command"
+        case .quickOpen: "doc.text.magnifyingglass"
         case .jump: "folder"
         case .pin: "pin"
         case .up: "arrow.up"
@@ -562,6 +565,7 @@ enum Action: String, CaseIterable {
             p.reload(invalidate: true)
             volumeRevision &+= 1
         case .palette: present(.command)
+        case .quickOpen: palette.show(.quickOpen)
         case .jump: present(.jump)
         case .pin: togglePin(pinURL)
         case .up: p.up()

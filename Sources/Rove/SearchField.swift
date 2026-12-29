@@ -71,6 +71,14 @@ struct SearchField: NSViewRepresentable {
     // the field so SwiftUI can reuse the toolbar layout while typing.
     final class Host: NSView {
         let field = SearchInput()
+        weak var workspace: Workspace?
+
+        // Toolbar and appearance changes can construct temporary SwiftUI
+        // measuring views. Only the field on screen should receive ⌘F.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { workspace?.searchField = field }
+        }
         override init(frame: NSRect) {
             super.init(frame: frame)
             field.frame = bounds
@@ -100,11 +108,12 @@ struct SearchField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingHead
         field.setAccessibilityLabel("Search current folder")
-        w.searchField = field
+        host.workspace = w
         return host
     }
     func updateNSView(_ host: Host, context: Context) {
         let field = host.field
+        if host.window != nil && w.searchField !== field { w.searchField = field }
         let p = w.pane
         if field.stringValue != p.query { field.stringValue = p.query }
         let title = "Search " + p.root.displayName

@@ -32,13 +32,24 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
     }
 
     func handlePaletteKey(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown,
-            event.modifierFlags.intersection([.command, .option, .shift, .control]) == .command,
-            event.charactersIgnoringModifiers?.lowercased() == "k",
-            let w = workspace, attachedSheet == nil, w.dialog == nil, w.gallery == nil, w.assistant == nil
+        guard event.type == .keyDown, let w = workspace, attachedSheet == nil, w.dialog == nil,
+            w.gallery == nil, w.assistant == nil
         else { return false }
-        if !event.isARepeat { w.palette.toggleFromKeyboard(event) }
-        return true
+        let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
+            if !event.isARepeat { w.palette.toggleFromKeyboard(event) }
+            return true
+        }
+        if w.palette.visible { return w.palette.handleKey(event, flags: flags) }
+        // Control-P belongs to history in the shell and to the field editor
+        // in text inputs. It opens the file picker only while browsing.
+        if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "p",
+            !(firstResponder is NSTextView), !w.terminalFocused
+        {
+            if !event.isARepeat { w.palette.show(.quickOpen) }
+            return true
+        }
+        return false
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -317,7 +328,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         let go = submenu(
             "Go",
             [
-                [.palette, .jump, .pin], [.back, .forward, .up, .parentWindow],
+                [.palette, .quickOpen, .jump, .pin], [.back, .forward, .up, .parentWindow],
                 [.computer, .homeFolder, .desktop, .documents, .downloads, .apps, .utilities, .libraryFolder],
                 [.recentFiles, .icloudDrive, .network, .airdrop, .connect],
             ])
@@ -371,6 +382,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return true }
         if w.gallery != nil { return false }
+        if action == .quickOpen && editor != nil { return false }
         if editor != nil && editing(action) != nil {
             item.title = action.rawValue
             return true
@@ -388,7 +400,9 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 return false
             }
         }
-        if w.palette.visible { return action == .palette || action == .jump }
+        if w.palette.visible && !(w.palette.picker != nil && action == .hidden) {
+            return action == .palette || action == .jump
+        }
         item.title = w.label(action)
         if window?.attachedSheet != nil || w.dialog != nil { return false }
         switch action {

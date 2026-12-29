@@ -44,9 +44,10 @@ public enum AudioFormat: Sendable {
     private static let extensions: [String: Self] = {
         let tracks = "aac alac ape flac m4a m4p mid midi mp2 mp3 mpc oga ogg opus tta wma"
         let recordings = "aif aifc aiff amr au bwf caf dss gsm m4b m4r mka mogg pcm ra snd vox wav wave"
-        return Dictionary(uniqueKeysWithValues:
-            tracks.split(separator: " ").map { (String($0), Self.music) }
-            + recordings.split(separator: " ").map { (String($0), Self.recording) })
+        return Dictionary(
+            uniqueKeysWithValues:
+                tracks.split(separator: " ").map { (String($0), Self.music) }
+                + recordings.split(separator: " ").map { (String($0), Self.recording) })
     }()
     static let filter = extensions.keys.sorted().joined(separator: ",")
 
@@ -69,6 +70,27 @@ final class SearchQuery {
             "pdf,md,markdown,txt,rtf,rtfd,doc,docx,ppt,pptx,xls,xlsx,csv,tsv,odt,odp,ods,pages,key,numbers,epub",
         "archive": "zip,tar,rar,7z,gz,tgz,bz2,xz,zst,dmg,iso,lz,lzma,tbz2",
     ]
+
+    init(_ picker: QuickOpenQuery, limit: Int, recursive: Bool) throws {
+        guard let query = rove_query_create(UInt32(limit), true, true, 0, .max, -.infinity, .infinity) else {
+            throw POSIXError(.ENOMEM)
+        }
+        for term in picker.terms {
+            // A plain term in the active directory can take the same short
+            // path as the search bar, with no parent path construction.
+            let added: Bool
+            if !recursive, picker.terms.count == 1, term.kind == RoveFuzzy, !term.inverted {
+                added = rove_query_add(query, RoveFuzzy, term.value)
+            } else {
+                added = rove_picker_add(query, term.kind, term.value, term.inverted)
+            }
+            if !added {
+                rove_query_destroy(query)
+                throw POSIXError(.ENOMEM)
+            }
+        }
+        handle = query
+    }
 
     init(_ raw: String, limit: Int) throws {
         var files = true

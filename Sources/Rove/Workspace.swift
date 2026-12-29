@@ -329,7 +329,7 @@ final class Workspace {
 
     func present(_ next: Dialog, target url: URL? = nil) {
         if next == .jump || next == .command {
-            palette.show(next)
+            palette.show(next == .jump ? .jump : .command)
             return
         }
         dialogSelection = pane.selected

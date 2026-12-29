@@ -234,7 +234,7 @@ enum Density: String, CaseIterable {
     static let initialTools: [Action] = [.console, .split, .shelf, .inspector]
     static let tools: [Action] = [
         .console, .split, .shelf, .inspector, .ai, .terminal, .collect, .hidden,
-        .folder, .file, .palette, .jump, .photos, .slideshow, .pin, .copyPath, .compare, .flat,
+        .folder, .file, .palette, .quickOpen, .jump, .photos, .slideshow, .pin, .copyPath, .compare, .flat,
         .grid, .list, .columnsView, .galleryView, .verticalTabs, .stack, .reload, .settings, .info, .share, .tags,
         .compress, .alias, .newWindow, .viewOptions,
     ]

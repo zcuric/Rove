@@ -1,0 +1,199 @@
+import AppKit
+import RoveCore
+import XCTest
+
+@testable import Rove
+
+final class QuickOpenSessionTests: XCTestCase {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    var source: URL { root.appendingPathComponent("Sources", isDirectory: true) }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        for file in ["First.md", "Field.md", ".config", "Sources/First.md", "Sources/QuickOpen.swift"] {
+            try Data().write(to: root.appendingPathComponent(file))
+        }
+    }
+
+    override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
+
+    @MainActor private func start() async throws -> Workspace {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        w.pane.hidden = false
+        w.pane.start()
+        try await eventually { !w.pane.loading && w.pane.rows.count == 3 }
+        return w
+    }
+
+    @MainActor func testOpensFromCurrentListingWithoutMutatingPaneOrQuery() async throws {
+        let w = try await start()
+        let p = w.pane
+        defer { p.leave() }
+        p.selection = IndexSet(integer: 1)
+        let selected = p.firstSelected
+        w.perform(.quickOpen)
+        let palette = w.palette
+        XCTAssertTrue(palette.visible)
+        XCTAssertEqual(palette.results.map(\.title), p.rows.map(\.name))
+        XCTAssertEqual(palette.picker?.recursive, false)
+        XCTAssertEqual(palette.selectedRow, 0)
+        palette.filter("fst")
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertEqual(palette.results.map(\.title), ["First.md"])
+        palette.filter("src/qo")
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertEqual(palette.results.map(\.title), ["QuickOpen.swift"])
+        XCTAssertEqual(palette.results.first?.hint, "Sources")
+        palette.dismiss()
+        XCTAssertNil(p.indexChanged)
+        XCTAssertEqual(p.firstSelected, selected)
+        XCTAssertEqual(p.query, "")
+        XCTAssertEqual(p.root, root)
+
+        p.query = "Field"
+        try await eventually { !p.loading && p.firstSelected?.name == "Field.md" }
+        w.perform(.quickOpen)
+        XCTAssertEqual(palette.picker?.recursive, false)
+        XCTAssertEqual(palette.results.count, 3)
+        palette.dismiss()
+        XCTAssertEqual(p.query, "Field")
+        XCTAssertEqual(p.firstSelected?.name, "Field.md")
+    }
+
+    @MainActor func testTabChangesScopeAndPendingReturnRevealsLatestHit() async throws {
+        let w = try await start()
+        let p = w.pane
+        defer { p.leave() }
+        let palette = w.palette
+        palette.show(.quickOpen, query: "first")
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertEqual(palette.results.count, 1)
+        let field = NSTextField()
+        let editor = NSTextView()
+        XCTAssertTrue(palette.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:))))
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertEqual(palette.results.count, 2)
+        XCTAssertEqual(palette.results.map(\.hint), ["", "Sources"])
+        palette.filter("no match")
+        palette.filter("quick")
+        palette.choose(palette.selectedRow, action: .reveal)
+        try await eventually { !palette.visible && !p.loading }
+        XCTAssertEqual(p.root.path, source.path)
+        XCTAssertEqual(p.firstSelected?.name, "QuickOpen.swift")
+    }
+
+    @MainActor func testCancellingDiscardsQueuedNavigationAndRestoresScope() async throws {
+        let w = try await start()
+        let p = w.pane
+        defer { p.leave() }
+        let palette = w.palette
+        palette.show(.quickOpen, query: "src/qo")
+        palette.choose(-1, action: .reveal)
+        palette.dismiss()
+        palette.show(.quickOpen, query: ".md$")
+        let field = NSTextField()
+        let editor = NSTextView()
+        XCTAssertTrue(palette.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveDown(_:))))
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertEqual(palette.selectedRow, 1)
+        let chosen = palette.results[1].title
+        palette.choose(1, action: .reveal)
+        XCTAssertFalse(palette.visible)
+        XCTAssertEqual(p.root, root)
+        XCTAssertEqual(p.firstSelected?.name, chosen)
+    }
+
+    @MainActor func testHiddenPolicyAndRefreshWhilePicking() async throws {
+        let w = try await start()
+        let p = w.pane
+        defer { p.leave() }
+        let palette = w.palette
+        palette.show(.quickOpen, query: "config")
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertTrue(palette.results.isEmpty)
+        p.hidden = true
+        try await eventually { palette.results.first?.title == ".config" }
+        palette.filter("new file")
+        try await eventually { palette.picker?.ready == true }
+        XCTAssertTrue(palette.results.isEmpty)
+        try Data().write(to: root.appendingPathComponent("New file.wav"))
+        p.refresh()
+        try await eventually { palette.results.first?.title == "New file.wav" }
+        palette.show(.command)
+        XCTAssertNil(palette.picker)
+        XCTAssertTrue(palette.visible)
+        palette.filter(">fzf")
+        XCTAssertEqual(palette.results.first?.title, Action.quickOpen.rawValue)
+        palette.choose(0)
+        XCTAssertTrue(palette.picker?.ready == true)
+        palette.dismiss()
+    }
+
+    @MainActor func testDeletingPathRestoresChosenScope() async throws {
+        let w = try await start()
+        let p = w.pane
+        defer { p.leave() }
+        let palette = w.palette
+        palette.show(.quickOpen, query: "src/first")
+        let picker = try XCTUnwrap(palette.picker)
+        XCTAssertTrue(picker.recursive)
+        palette.filter("first")
+        try await eventually { picker.ready }
+        XCTAssertFalse(picker.recursive)
+        XCTAssertEqual(palette.results.count, 1)
+        picker.search("first", subfolders: true)
+        palette.filter("src/first")
+        palette.filter("first")
+        try await eventually { picker.ready }
+        XCTAssertTrue(picker.recursive)
+        XCTAssertEqual(palette.results.count, 2)
+        palette.dismiss()
+    }
+
+    @MainActor func testSwitchingScopeThenClosingDropsOldDescendants() async throws {
+        let w = try await start()
+        let p = w.pane
+        defer { p.leave() }
+        let palette = w.palette
+        palette.show(.quickOpen, query: "src/qo")
+        try await eventually { palette.picker?.loading == false }
+        XCTAssertEqual(palette.results.map(\.title), ["QuickOpen.swift"])
+        let picker = try XCTUnwrap(palette.picker)
+        picker.search("first", subfolders: false)
+        try await eventually { !picker.loading }
+        palette.dismiss()
+        try Data().write(to: source.appendingPathComponent("QuickOption.swift"))
+        palette.show(.quickOpen, query: "src/qo")
+        try await eventually { palette.picker?.loading == false }
+        XCTAssertEqual(Set(palette.results.map(\.title)), ["QuickOpen.swift", "QuickOption.swift"])
+        palette.dismiss()
+    }
+
+    @MainActor func testRefreshKeepsDeliberateSelectionAndUnicodeFolders() async throws {
+        let nested = root.appendingPathComponent("🎶 Café/東京")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        for file in ["Long title.wav", "Recording.wav"] {
+            try Data().write(to: nested.appendingPathComponent(file))
+        }
+        let w = Workspace(root: nested.deletingLastPathComponent())
+        let p = w.pane
+        p.start()
+        defer { p.leave() }
+        try await eventually { !p.loading && p.rows.count == 1 }
+        let palette = w.palette
+        palette.show(.quickOpen, query: "東京/ .wav$")
+        try await eventually { palette.picker?.loading == false }
+        XCTAssertEqual(palette.results.map(\.hint), ["東京", "東京"])
+        XCTAssertTrue(
+            palette.control(NSTextField(), textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:))))
+        let chosen = palette.results[palette.selectedRow].title
+        try Data().write(to: nested.appendingPathComponent("A.wav"))
+        p.index.invalidateSubfolders()
+        p.indexChanged?(true)
+        try await eventually { palette.picker?.loading == false }
+        XCTAssertEqual(palette.results.count, 3)
+        XCTAssertEqual(palette.results[palette.selectedRow].title, chosen)
+        palette.dismiss()
+    }
+}

@@ -228,6 +228,7 @@ final class Pane: Identifiable {
     @ObservationIgnored private var needsRefresh = false
     @ObservationIgnored private var pendingSelection: [URL]?
     @ObservationIgnored var refreshSize: ((String) -> Void)?
+    @ObservationIgnored var indexChanged: ((_ subfoldersOnly: Bool) -> Void)?
     @ObservationIgnored var reordering: Task<Void, Never>?
     @ObservationIgnored var sizeTimer: Task<Void, Never>?
     @ObservationIgnored var sortAgain = false
@@ -449,6 +450,7 @@ final class Pane: Identifiable {
                 self.changed()
             } else {
                 self.index.invalidateSubfolders()
+                self.indexChanged?(true)
                 // Updating a file inside the selected child need not reload
                 // the entire parent. Refresh just its immediate preview.
                 if self.displayed, let selected = self.firstSelected, selected.isDirectory, let paths {
@@ -858,6 +860,7 @@ final class Pane: Identifiable {
                 }
                 if done {
                     self.loading = false
+                    if invalidate { self.indexChanged?(false) }
                     if select != nil { self.reveal &+= 1 }
                     if reset && !disclosure && !presented && !reuse { self.presentList() }
                     let opening = self.submit
@@ -907,6 +910,7 @@ final class Pane: Identifiable {
                     self.error = error.localizedDescription
                     self.resetSearchIntent()
                     self.loading = false
+                    if invalidate { self.indexChanged?(false) }
                 }
             }
         }

@@ -73,6 +73,8 @@ final class PreferenceTests: XCTestCase {
                 XCTAssertNil(shortcuts.updateValue(a, forKey: a.hint), "Duplicate \(a.hint) for \(a.rawValue)")
             }
             XCTAssertEqual(shortcuts["⌘K"], .palette)
+            XCTAssertEqual(shortcuts["⌃P"], .quickOpen)
+            XCTAssertEqual(shortcuts["⌘P"], .photos)
             XCTAssertEqual(shortcuts["⌘,"], .settings)
             XCTAssertEqual(shortcuts["⌘N"], finder ? .newWindow : .file)
             XCTAssertEqual(shortcuts["⇧⌘D"], finder ? .desktop : .pin)

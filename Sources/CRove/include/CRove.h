@@ -41,7 +41,8 @@ RovePreview rove_preview(const RoveIndex *index);
 RoveMetadata rove_read(const RoveIndex *index, uint32_t row, char path[MAXPATHLEN]);
 
 typedef enum {
-    RoveFuzzy, RoveLiteral, RoveExtension, RoveExclude, RoveExcludeExtension, RoveGlob, RoveExcludeGlob
+    RoveFuzzy, RoveLiteral, RoveExtension, RoveExclude, RoveExcludeExtension, RoveGlob, RoveExcludeGlob,
+    RovePrefix, RoveSuffix, RoveExact
 } RoveTerm;
 typedef enum { RoveCreated, RoveAccessed, RoveAdded } RoveDateField;
 typedef bool (*RovePredicate)(uint32_t row, void *context);
@@ -51,6 +52,7 @@ RoveQuery *rove_query_create(uint32_t limit, bool files, bool directories, int64
                              double modifiedAfter, double modifiedBefore);
 void rove_query_destroy(RoveQuery *query);
 bool rove_query_add(RoveQuery *query, RoveTerm type, const char *text);
+bool rove_picker_add(RoveQuery *query, RoveTerm type, const char *text, bool inverted);
 void rove_query_date(RoveQuery *query, RoveDateField field, double after, double before);
 void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end,
                             RovePredicate predicate, void *context);

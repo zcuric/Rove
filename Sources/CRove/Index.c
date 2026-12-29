@@ -24,7 +24,9 @@ typedef struct {
     uint16_t permissions;
     uint16_t length; // total relative path length in bytes
     uint32_t parent, name, folded;
-    bool directory, link, package, dataless;
+    // Fit the initial-letter filter alongside the four flags, keeping each row at 72 bytes.
+    uint32_t directory:1, link:1, package:1, dataless:1;
+    uint32_t initialsMask:26, alignedCase:1;
 } Row;
 
 struct RoveIndex {
@@ -104,26 +106,68 @@ RoveMetadata rove_read(const RoveIndex *index, uint32_t row, char path[MAXPATHLE
                           index->names + item->name};
 }
 
+// Every byte of a positive name term must occur in the folded filename.
+// Keep ASCII letters apart from digits and punctuation. Collisions can only
+// admit extra candidates, which still go through the full matcher below.
+static uint64_t byteBit(unsigned char c) {
+    return UINT64_C(1) << ((c >= 'a' ? c - 'a' : c) & 63);
+}
+
+static uint64_t byteMask(const char *text) {
+    uint64_t seen = 0;
+    for (; *text; text++) seen |= byteBit(*text);
+    return seen;
+}
+
+// -1 signals invalid input or failed allocation. If the folded spelling
+// does not fit, callers can retain the original valid UTF-8 instead.
+static int foldUnicode(const char *text, char *out, size_t capacity, CFStringCompareFlags extra) {
+    CFStringRef source = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
+    if (!source) return -1;
+    CFMutableStringRef value = CFStringCreateMutableCopy(NULL, 0, source);
+    CFRelease(source);
+    if (!value) return -1;
+    CFStringFold(value, kCFCompareDiacriticInsensitive | kCFCompareWidthInsensitive | extra, NULL);
+    bool ok = CFStringGetCString(value, out, capacity, kCFStringEncodingUTF8);
+    CFRelease(value);
+    return ok;
+}
+
 // Fast ASCII path; the same Unicode fold is used for filenames and queries.
-static const char *fold(const char *text, char *out, size_t capacity) {
+// An ASCII initial must be at the start, after a separator, or uppercase.
+// Extra bits just fall through to the exact word-boundary check. For Unicode
+// folding offsets can change, so keep every possible initial eligible.
+static const char *fold(const char *text, char *out, size_t capacity, Row *item) {
+    uint64_t mask = 0;
+    uint32_t starts = 0;
+    bool boundary = true;
     bool changed = false;
     size_t i = 0;
     for (; text[i]; i++) {
         unsigned char c = text[i];
         if (c >= 128) {
-            CFStringRef source = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-            if (!source) return NULL;
-            CFMutableStringRef value = CFStringCreateMutableCopy(NULL, 0, source);
-            CFRelease(source);
-            if (!value) return NULL;
-            CFStringFold(value, kCFCompareCaseInsensitive | kCFCompareDiacriticInsensitive |
-                         kCFCompareWidthInsensitive, NULL);
-            bool ok = CFStringGetCString(value, out, capacity, kCFStringEncodingUTF8);
-            CFRelease(value);
-            return ok && out[0] ? out : text;
+            int ok = foldUnicode(text, out, capacity, kCFCompareCaseInsensitive);
+            if (ok < 0) return NULL;
+            const char *result = ok && out[0] ? out : text;
+            if (item) {
+                item->nameMask = byteMask(result);
+                item->initialsMask = (1U << 26) - 1;
+            }
+            return result;
         }
-        if (c >= 'A' && c <= 'Z') { c += 'a' - 'A'; changed = true; }
+        bool upper = c >= 'A' && c <= 'Z';
+        if (upper) { c += 'a' - 'A'; changed = true; }
+        if (item) {
+            mask |= byteBit(c);
+            bool letter = c >= 'a' && c <= 'z';
+            if (letter && (boundary || upper)) starts |= 1U << (c - 'a');
+            boundary = !letter;
+        }
         out[i] = c;
+    }
+    if (item) {
+        item->nameMask = mask;
+        item->initialsMask = starts;
     }
     out[i] = 0;
     return changed ? out : text;
@@ -157,16 +201,19 @@ typedef struct {
 } Attributes;
 #pragma pack(pop)
 
-// Every byte of a positive name term must occur in the folded filename.
-// Keep ASCII letters apart from digits and punctuation. Collisions can only
-// admit extra candidates, which still go through the full matcher below.
-static uint64_t byteMask(const char *text) {
-    uint64_t seen = 0;
-    for (; *text; text++) {
-        unsigned char c = *text;
-        seen |= UINT64_C(1) << ((c >= 'a' ? c - 'a' : c) & 63);
-    }
-    return seen;
+// Removing accents can move a capital relative to its original UTF-8 byte
+// position. Keep a case-preserving key only for mixed-case names that need
+// realignment. Ordinary ASCII names use the existing spelling at no cost.
+static bool alignCase(const char *text, char *out, size_t capacity) {
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p && *p < 128) p++;
+    while (*p && !(*p >= 'A' && *p <= 'Z')) p++;
+    return *p && foldUnicode(text, out, capacity, 0) > 0 && strlen(out) + 1 == capacity;
+}
+
+static const char *caseName(const RoveIndex *index, const Row *row) {
+    const char *name = index->names + row->name;
+    return row->alignedCase ? name + strlen(name) + 1 : name;
 }
 
 static int append(RoveIndex *index, const Attributes *a) {
@@ -216,10 +263,13 @@ static int append(RoveIndex *index, const Attributes *a) {
         index->rowCapacity = cap;
     }
     char lower[MAXPATHLEN * 3];
-    const char *folded = fold(name, lower, sizeof(lower));
+    Row *item = &index->rows[index->count];
+    const char *folded = fold(name, lower, sizeof(lower), item);
     if (!folded) { index->skipped++; return 0; }
     size_t extra = folded == name ? 0 : strlen(folded) + 1;
-    size_t required = index->nameCount + length + 1 + extra;
+    char aligned[sizeof(lower)];
+    item->alignedCase = extra && extra != length + 1 && alignCase(name, aligned, extra);
+    size_t required = index->nameCount + length + 1 + extra + (item->alignedCase ? extra : 0);
     if (required > UINT32_MAX) return -EOVERFLOW;
     if (required > index->nameCapacity) {
         size_t cap = required + required / 2 + 4096;
@@ -228,14 +278,17 @@ static int append(RoveIndex *index, const Attributes *a) {
         index->names = names;
         index->nameCapacity = cap;
     }
-    Row *item = &index->rows[index->count++];
-    item->nameMask = byteMask(folded);
+    index->count++;
     item->parent = index->parent;
     item->length = (uint16_t)pathLength;
     item->name = item->folded = (uint32_t)index->nameCount;
     memcpy(index->names + item->name, name, length + 1);
     if (extra) {
         item->folded += length + 1;
+        if (item->alignedCase) {
+            memcpy(index->names + item->folded, aligned, extra);
+            item->folded += extra;
+        }
         memcpy(index->names + item->folded, folded, extra);
     }
     index->nameCount = required;
@@ -326,6 +379,8 @@ int rove_step(RoveIndex *index) {
 typedef struct {
     char *text;
     RoveTerm type;
+    bool inverted;
+    uint32_t initialsMask;
     size_t length;
 } Term;
 
@@ -339,7 +394,7 @@ struct RoveQuery {
     unsigned dateMask;
     uint64_t requiredMask;
     uint32_t limit, matched;
-    bool unordered, heapified;
+    bool unordered, heapified, picker;
     RoveHit heap[];
 };
 
@@ -364,20 +419,39 @@ void rove_query_destroy(RoveQuery *query) {
     free(query);
 }
 
-bool rove_query_add(RoveQuery *query, RoveTerm type, const char *text) {
+static bool addTerm(RoveQuery *query, RoveTerm type, const char *text, bool inverted) {
     Term *terms = realloc(query->terms, (query->count + 1) * sizeof(*terms));
     if (!terms) return false;
     query->terms = terms;
     size_t capacity = strlen(text) * 3 + 1;
     char *scratch = malloc(capacity);
     if (!scratch) return false;
-    const char *normalized = fold(text, scratch, capacity);
+    const char *normalized = fold(text, scratch, capacity, NULL);
     char *value = normalized ? strdup(normalized) : NULL;
     free(scratch);
     if (!value) return false;
-    if (type == RoveFuzzy || type == RoveLiteral) query->requiredMask |= byteMask(value);
-    query->terms[query->count++] = (Term){value, type, strlen(value)};
+    if (!inverted && (query->picker || type == RoveFuzzy || type == RoveLiteral))
+        query->requiredMask |= byteMask(value);
+    // The initials bonus applies only to a query made entirely of ASCII letters.
+    uint32_t starts = 0;
+    for (const char *p = value; *p; p++) {
+        if (*p < 'a' || *p > 'z') {
+            starts = 0;
+            break;
+        }
+        starts |= 1U << (*p - 'a');
+    }
+    query->terms[query->count++] = (Term){value, type, inverted, starts, strlen(value)};
     return true;
+}
+
+bool rove_query_add(RoveQuery *query, RoveTerm type, const char *text) {
+    return addTerm(query, type, text, false);
+}
+
+bool rove_picker_add(RoveQuery *query, RoveTerm type, const char *text, bool inverted) {
+    query->picker = true;
+    return addTerm(query, type, text, inverted);
 }
 
 void rove_query_date(RoveQuery *query, RoveDateField field, double after, double before) {
@@ -442,7 +516,7 @@ static bool extensionMatches(const char *name, const char *extensions) {
 static bool wordStart(const char *name, const char *original, size_t position) {
     if (!position) return true;
     switch (name[position - 1]) {
-        case ' ': case '-': case '_': case '.': case '(': case '[': case '+':
+        case ' ': case '-': case '_': case '.': case '(': case '[': case '+': case '/':
             return true;
     }
     // A Unicode fold can change the byte length. Check the original offset
@@ -457,9 +531,8 @@ static bool wordStart(const char *name, const char *original, size_t position) {
 static bool initials(const char *name, const char *original, const char *query) {
     const char *p = name;
     for (const char *q = query; *q; q++) {
-        if (*q < 'a' || *q > 'z') return false;
-        while ((p = strchr(p, *q)) && !wordStart(name, original, p - name)) p++;
-        if (!p) return false;
+        while (*p && (*p != *q || !wordStart(name, original, p - name))) p++;
+        if (!*p) return false;
         p++;
     }
     return true;
@@ -467,28 +540,36 @@ static bool initials(const char *name, const char *original, const char *query) 
 
 // Prefer exact names, prefixes and contiguous words. Subsequence matching
 // advances a full UTF-8 scalar so bytes from separate characters can't combine.
-static int scoreName(const char *name, const char *original, const Term *term) {
+static int scoreName(const char *name, const char *original, const Term *term, uint32_t initialsMask) {
     if (!strncmp(name, term->text, term->length)) return name[term->length] ? 10000 : 12000;
-    const char *p = strstr(name + 1, term->text);
+    const char *p = strchr(name + 1, *term->text);
+    if (p && term->length > 1) p = strstr(p, term->text);
     if (p) {
         int position = (int)(p - name);
         return (wordStart(name, original, position) ? 8000 : 6000) - position;
     }
     if (term->type == RoveLiteral) return -1;
     p = name;
-    int gap = 0;
     for (const char *q = term->text; *q;) {
         unsigned char c = *q;
-        size_t width = c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
-        const char *match = strchr(p, c);
-        while (match && width > 1 && strncmp(match, q, width)) match = strchr(match + 1, c);
-        if (!match) return -1;
-        gap += (int)(match - p);
-        p = match + width;
-        q += width;
+        if (c < 128) {
+            while (*p && *p != *q) p++;
+            if (!*p) return -1;
+            p++;
+            q++;
+        } else {
+            size_t width = c < 224 ? 2 : c < 240 ? 3 : 4;
+            const char *match = strchr(p, c);
+            while (match && strncmp(match, q, width)) match = strchr(match + 1, c);
+            if (!match) return -1;
+            p = match + width;
+            q += width;
+        }
     }
+    int gap = (int)((size_t)(p - name) - term->length);
     int bonus = *name == *term->text ? 300 : 0;
-    if (initials(name, original, term->text)) bonus += 1000;
+    if (term->initialsMask && !(term->initialsMask & ~initialsMask) &&
+        initials(name, original, term->text)) bonus += 1000;
     return 4000 + bonus - gap;
 }
 
@@ -551,7 +632,7 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
             } else if (term->type == RoveGlob || term->type == RoveExcludeGlob) {
                 if (globMatches(name, term->text) != (term->type == RoveGlob)) break;
             } else {
-                int value = scoreName(name, index->names + row->name, term);
+                int value = scoreName(name, caseName(index, row), term, row->initialsMask);
                 if (value < 0) break;
                 score += value;
             }
@@ -563,12 +644,85 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
     }
 }
 
+// The breadth-first index stores siblings together. Write their shared
+// folded directory prefix once, backwards, without retaining full paths.
+static const char *pickerPrefix(const RoveIndex *index, uint32_t parent, char *storage, char *leaf) {
+    char *start = leaf;
+    *leaf = 0;
+    for (uint32_t i = parent; i != ROOT; i = index->rows[i].parent) {
+        const char *name = index->names + index->rows[i].folded;
+        size_t length = strlen(name);
+        if (length + 1 > (size_t)(start - storage)) return leaf;
+        *--start = '/';
+        start -= length;
+        memcpy(start, name, length);
+    }
+    return start;
+}
+
+static int pickerScore(const Term *term, const char *name, const char *original, uint32_t starts,
+                       const char *path, size_t length) {
+    switch (term->type) {
+        case RovePrefix: return !strncmp(path, term->text, term->length) ? 10000 : -1;
+        case RoveSuffix:
+            return length >= term->length && !memcmp(path + length - term->length, term->text, term->length)
+                ? 8000 : -1;
+        case RoveExact: return length == term->length && !memcmp(path, term->text, length) ? 12000 : -1;
+        default: break;
+    }
+    // A filename hit outranks a hit that only appears in a parent folder.
+    int direct = scoreName(name, original, term, starts);
+    if (direct >= 0 || path == name) return direct;
+    int relative = scoreName(path, path, term, UINT32_MAX);
+    return relative < 0 ? -1 : relative / 4;
+}
+
+static void evaluatePicker(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end) {
+    // Each folded component fits in the same 3 * MAXPATHLEN buffer as
+    // append(). Leave separate space for the prefix and current filename.
+    char storage[6 * MAXPATHLEN];
+    char *leaf = storage + 3 * MAXPATHLEN;
+    const char *prefix = leaf;
+    uint32_t parent = ROOT;
+    uint64_t parentMask = 0;
+    for (uint32_t i = begin; i < end; i++) {
+        const Row *row = &index->rows[i];
+        if (parent != row->parent) {
+            parent = row->parent;
+            prefix = pickerPrefix(index, parent, storage, leaf);
+            parentMask = byteMask(prefix);
+        }
+        if (query->requiredMask & ~(parentMask | row->nameMask)) continue;
+        const char *name = index->names + row->folded;
+        const char *path = name;
+        size_t length = strlen(name);
+        if (prefix != leaf) {
+            memcpy(leaf, name, length + 1);
+            path = prefix;
+            length += (size_t)(leaf - prefix);
+        }
+        int64_t score = 0;
+        size_t t = 0;
+        for (; t < query->count; t++) {
+            const Term *term = &query->terms[t];
+            int hit = pickerScore(term, name, caseName(index, row), row->initialsMask, path, length);
+            if ((hit >= 0) == term->inverted) break;
+            if (!term->inverted) score += hit;
+        }
+        if (t == query->count) {
+            if (score) score -= (int64_t)length;
+            retainHit(query, (RoveHit){i, score > INT32_MAX ? INT32_MAX : (int32_t)score});
+        }
+    }
+}
+
 void rove_evaluate(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end) {
-    rove_evaluate_filtered(query, index, begin, end, NULL, NULL);
+    if (query->picker) evaluatePicker(query, index, begin, end);
+    else rove_evaluate_filtered(query, index, begin, end, NULL, NULL);
 }
 
 const char *rove_plain_name(const RoveQuery *query) {
-    if (query->count != 1 || query->terms[0].type != RoveFuzzy ||
+    if (query->count != 1 || query->terms[0].type != RoveFuzzy || query->terms[0].inverted ||
         !query->files || !query->directories || query->dateMask ||
         query->minimum != 0 || query->maximum != INT64_MAX ||
         query->modifiedAfter != -INFINITY || query->modifiedBefore != INFINITY) return NULL;

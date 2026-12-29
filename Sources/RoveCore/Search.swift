@@ -140,6 +140,30 @@ public final class FileIndex: @unchecked Sendable {
         progress: @escaping @Sendable (SearchSnapshot) -> Void
     ) throws -> SearchSnapshot {
         try Task.checkCancellation()
+        let limit = min(Self.resultLimit, max(1, limit))
+        return try scan(
+            root, compiled: SearchQuery(query, limit: limit), hidden: hidden, recursive: recursive,
+            paths: false, limit: limit, progress: progress)
+    }
+
+    /// Share the pane's directory cursor, cancellation and top-k ranking.
+    /// Only a subfolder lookup can match the path above a filename.
+    public func quickOpen(
+        _ root: URL, query: QuickOpenQuery, hidden: Bool, recursive: Bool = false, limit: Int = 200,
+        progress: @escaping @Sendable (SearchSnapshot) -> Void = { _ in }
+    ) throws -> SearchSnapshot {
+        try Task.checkCancellation()
+        let limit = min(Self.resultLimit, max(1, limit))
+        return try scan(
+            root, compiled: SearchQuery(query, limit: limit, recursive: recursive), hidden: hidden,
+            recursive: recursive, paths: recursive, limit: limit, progress: progress)
+    }
+
+    private func scan(
+        _ root: URL, compiled: SearchQuery, hidden: Bool, recursive: Bool, paths: Bool, limit: Int,
+        progress: @escaping @Sendable (SearchSnapshot) -> Void
+    ) throws -> SearchSnapshot {
+        try Task.checkCancellation()
         let current = folder(root, hidden: hidden)
         let slot: Cache =
             recursive
@@ -149,8 +173,6 @@ public final class FileIndex: @unchecked Sendable {
                 current.tree = tree
                 return tree
             } : current.direct
-        let limit = min(Self.resultLimit, max(1, limit))
-        let compiled = try SearchQuery(query, limit: limit)
         return try slot.scanLock.withLock {
             try Task.checkCancellation()
             // Browser watches catch direct changes. Also bound staleness when a
@@ -166,7 +188,8 @@ public final class FileIndex: @unchecked Sendable {
             var evaluated: UInt32 = 0
             // A longer fuzzy term can only lose matches. Use the actual folded
             // bytes so a change in Unicode normalization falls back to a scan.
-            if let name, let prior = cursor.previousName, name.utf8.starts(with: prior.term.utf8) {
+            if let name, let prior = cursor.previousName, prior.paths == paths, name.utf8.starts(with: prior.term.utf8)
+            {
                 rove_evaluate_hits(compiled.handle, cursor.handle, prior.hits, UInt32(prior.hits.count))
                 evaluated = cursor.count
             }
@@ -195,7 +218,8 @@ public final class FileIndex: @unchecked Sendable {
                     slot.expires = .now.addingTimeInterval(30)
                 }
                 slot.finished = true
-                return try cursor.snapshot(compiled, scanned: evaluated, limit: limit, capacity: limit, remember: name)
+                return try cursor.snapshot(
+                    compiled, scanned: evaluated, limit: limit, capacity: limit, remember: name, paths: paths)
             } catch {
                 if error is CancellationError {
                     if recursive && !slot.finished { slot.expires = .now.addingTimeInterval(30) }
@@ -234,7 +258,7 @@ private final class Cursor {
     var listing: [Entry]?
     // Shared only under this cursor's scan lock. Replacing the cursor on
     // invalidation discards both the index and its candidate row numbers.
-    var previousName: (term: String, hits: [RoveHit])?
+    var previousName: (term: String, paths: Bool, hits: [RoveHit])?
     var untagged = IndexSet()
     var textIndex: TextSearch?
     var tagsByRow = [UInt32: [String]]()
@@ -278,7 +302,8 @@ private final class Cursor {
     }
 
     func snapshot(
-        _ query: SearchQuery, scanned: UInt32, limit: Int, capacity: Int, remember term: String? = nil
+        _ query: SearchQuery, scanned: UInt32, limit: Int, capacity: Int, remember term: String? = nil,
+        paths: Bool = false
     ) throws -> SearchSnapshot {
         try Task.checkCancellation()
         let matched = Int(rove_match_count(query.handle))
@@ -290,7 +315,7 @@ private final class Cursor {
         if let term, term.utf8.count <= MAXPATHLEN, matched == ranked.count,
             matched <= 2048, matched <= Int(scanned) / 8
         {
-            previousName = (term, ranked)
+            previousName = (term, paths, ranked)
         } else {
             previousName = nil
         }

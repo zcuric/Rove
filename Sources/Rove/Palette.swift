@@ -57,6 +57,7 @@ extension Action {
         case .flat: "recursive subfolders branch view"
         case .grid: "thumbnails icons photos"
         case .jump: "navigate path location"
+        case .quickOpen: "find files fuzzy picker fzf nvim search path"
         case .preview: "space photo preview"
         case .inspector: "details info metadata"
         case .group: "group organize"
@@ -71,6 +72,7 @@ extension Action {
 /// Lives above the hosting view. No sheet transition, window creation, application
 /// activation or deferred dispatch between Return and the selected command.
 @MainActor final class CommandPalette: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+    enum Mode { case command, jump, quickOpen }
     private unowned let w: Workspace
     private let card = PaletteCard()
     private let input = NSTextField()
@@ -81,12 +83,18 @@ extension Action {
     private let enter = NSTextField(labelWithString: "")
     private let empty = NSTextField(labelWithString: "")
     private let escape = NSButton(title: "esc", target: nil, action: nil)
+    private let scope = NSSegmentedControl(
+        labels: ["Here", "Subfolders"], trackingMode: .selectOne, target: nil, action: nil)
     private var options = [PaletteOption]()
     private var labels = [(String, String)]()
     private var index = PaletteIndex([])
     private(set) var results = [PaletteOption]()
     private var lookup: Task<Void, Never>?
-    private var jump = false
+    private var mode = Mode.command
+    private var jump: Bool { mode == .jump }
+    private(set) var picker: QuickOpenSession?
+    private var paintedQuery: QuickOpenQuery?
+    var selectedRow: Int { list.selectedRow }
     private var generation = 0
     private var pathIndex = FileIndex()
     private var lastParent: URL?
@@ -113,7 +121,7 @@ extension Action {
         card.wantsLayer = true
         card.layer?.cornerRadius = 16
         card.layer?.masksToBounds = true
-        for child in [glyph, input, scroll, status, enter, empty, escape] as [NSView] { card.addSubview(child) }
+        for child in [glyph, input, scroll, status, enter, empty, escape, scope] as [NSView] { card.addSubview(child) }
         glyph.contentTintColor = .accent
         glyph.imageScaling = .scaleProportionallyUpOrDown
         input.isBordered = false
@@ -131,6 +139,12 @@ extension Action {
         escape.font = .systemFont(ofSize: 12, weight: .medium)
         escape.contentTintColor = .muted
         escape.setAccessibilityLabel("Close palette")
+        scope.controlSize = .small
+        scope.isHidden = true
+        scope.target = self
+        scope.action = #selector(changeScope)
+        scope.toolTip = "Include or exclude subfolders   ⇥"
+        scope.setAccessibilityLabel("Search scope")
         for text in [status, enter, empty] {
             text.font = .systemFont(ofSize: 12)
             text.textColor = .muted
@@ -170,8 +184,9 @@ extension Action {
 
     override func layout() {
         super.layout()
-        let width = min(570, bounds.width - 44)
-        let height = min(423, bounds.height - 44)
+        let files = mode == .quickOpen
+        let width = min(files ? 670 : 570, bounds.width - 44)
+        let height = min(files ? 499 : 423, bounds.height - 44)
         let top = max(18, min(145, (bounds.height - height) * 0.34))
         let frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: top.rounded(), width: width, height: height)
         if card.frame != frame {
@@ -179,11 +194,13 @@ extension Action {
             needsDisplay = true
         }
         glyph.frame = NSRect(x: 19, y: 20, width: 21, height: 21)
-        input.frame = NSRect(x: 51, y: 18, width: width - 113, height: 26)
+        input.frame = NSRect(x: 51, y: 18, width: max(1, width - (files ? 252 : 113)), height: 26)
+        scope.frame = NSRect(x: width - 189, y: 18, width: 128, height: 24)
         escape.frame = NSRect(x: width - 51, y: 18, width: 35, height: 24)
         scroll.frame = NSRect(x: 5, y: 68, width: width - 10, height: height - 113)
-        status.frame = NSRect(x: 17, y: height - 26, width: width - 195, height: 17)
-        enter.frame = NSRect(x: width - 170, y: height - 26, width: 152, height: 17)
+        let hints: CGFloat = files ? min(284, width * 0.58) : 152
+        status.frame = NSRect(x: 17, y: height - 26, width: max(1, width - hints - 43), height: 17)
+        enter.frame = NSRect(x: width - hints - 18, y: height - 26, width: hints, height: 17)
         empty.frame = NSRect(x: 12, y: height / 2, width: width - 24, height: 25)
     }
 
@@ -242,8 +259,17 @@ extension Action {
     }
 
     private func configureField() {
-        glyph.image = NSImage(systemSymbolName: jump ? "folder" : "command", accessibilityDescription: nil)
-        let prompt = jump ? "Go to folder or enter a path" : "Search commands, tabs and files"
+        let files = mode == .quickOpen
+        scope.isHidden = !files
+        if files { enter.stringValue = "⇥  Scope     ↑↓  Move     ⌘↩  Reveal     ↩  Open" }
+        setAccessibilityLabel(files ? "Quick Open" : "Command palette")
+        list.setAccessibilityLabel(files ? "Matching files" : "Suggestions")
+        let symbol = files ? "magnifyingglass" : jump ? "folder" : "command"
+        glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        let prompt =
+            files
+            ? "Find a file or type a relative path"
+            : jump ? "Go to folder or enter a path" : "Search commands, tabs and files"
         input.placeholderAttributedString = NSAttributedString(
             string: prompt,
             attributes: [
@@ -270,9 +296,9 @@ extension Action {
         }
     }
 
-    func show(_ mode: Dialog, query: String = "") {
+    func show(_ mode: Mode, query: String = "") {
         finishPriming()
-        if visible && jump == (mode == .jump) && query.isEmpty {
+        if visible && self.mode == mode && query.isEmpty {
             dismiss()
             return
         }
@@ -289,12 +315,21 @@ extension Action {
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
         defer { NSAnimationContext.endGrouping() }
-        if glyph.image == nil || jump != (mode == .jump) {
-            jump = mode == .jump
+        picker?.close()
+        picker = nil
+        if glyph.image == nil || self.mode != mode {
+            self.mode = mode
+            needsLayout = true
             configureField()
         }
         input.stringValue = query
-        buildOptions()
+        if mode == .quickOpen {
+            picker = QuickOpenSession(w.pane) { [weak self] result, keep in
+                self?.showFiles(result, keep: keep)
+            }
+        } else {
+            buildOptions()
+        }
         isHidden = false
         layoutSubtreeIfNeeded()
         filter(query)
@@ -312,6 +347,8 @@ extension Action {
         generation &+= 1
         lookup?.cancel()
         lookup = nil
+        picker?.close()
+        picker = nil
         waitingForReturn = false
         lastParent = nil
         pathIndex.invalidate()
@@ -418,6 +455,10 @@ extension Action {
         waitingForReturn = false
         completingDirectory = false
         generation &+= 1
+        if let picker {
+            searchFiles(picker, text)
+            return
+        }
         let generation = generation
         let command = !jump && text.hasPrefix(">")
         let files = !jump && text.hasPrefix("@")
@@ -493,12 +534,135 @@ extension Action {
         }
     }
 
+    @objc private func changeScope() {
+        guard let picker else { return }
+        searchFiles(picker, picker.query.text, subfolders: scope.selectedSegment == 1)
+        if input.currentEditor() == nil { window?.makeFirstResponder(input) }
+    }
+
+    private func searchFiles(_ picker: QuickOpenSession, _ text: String, subfolders: Bool? = nil) {
+        let first = picker.query.isEmpty && !picker.loading && !picker.ready
+        let delivery = picker.search(text, subfolders: subfolders)
+        (window as? RoveWindow)?.pendingSearch = delivery
+        let segment = picker.recursive ? 1 : 0
+        if scope.selectedSegment != segment { scope.selectedSegment = segment }
+        guard picker.loading else { return }
+        if first {
+            update([])
+            empty.stringValue = ""
+            status.stringValue = picker.root.displayName
+        }
+        // Keep the footer stable while typing. Slow volumes get a progress
+        // message, without flashing "Searching" for every in-memory match.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self, weak picker] in
+            guard let self, let picker, self.picker === picker,
+                picker.query.text == text, picker.loading, !picker.ready
+            else { return }
+            self.status.stringValue = "Searching " + picker.root.displayName
+            if self.results.isEmpty { self.empty.stringValue = "" }
+        }
+    }
+
+    private func showFiles(_ snapshot: SearchSnapshot?, keep: Bool) {
+        guard let picker, visible else { return }
+        guard w.pane === picker.pane, w.pane.root == picker.root else {
+            dismiss()
+            return
+        }
+        guard let snapshot else {
+            update([])
+            status.stringValue = picker.root.displayName
+            empty.stringValue = "Couldn’t read this folder"
+            return
+        }
+        var anchor: String?
+        if keep, picker.moved, results.indices.contains(list.selectedRow),
+            case .file(let entry) = results[list.selectedRow].target
+        {
+            anchor = entry.id
+        }
+        let options = snapshot.entries.map { item in
+            PaletteOption(item.name, item.isDirectory ? "folder" : "doc", picker.folder(of: item), .file(item))
+        }
+        update(options, keep: anchor != nil)
+        if let anchor, let index = snapshot.entries.firstIndex(where: { $0.id == anchor }) { select(index) }
+        let count = snapshot.matched
+        let shown = options.count < count ? "\(options.count) of " : ""
+        let state = picker.loading ? "Scanning" : picker.root.displayName
+        let skipped = snapshot.skipped > 0 ? "  ·  \(snapshot.skipped) skipped" : ""
+        status.stringValue = "\(shown)\(count) \(count == 1 ? "match" : "matches")  ·  \(state)\(skipped)"
+        if options.isEmpty {
+            if picker.loading {
+                empty.stringValue = "Searching subfolders…"
+            } else if picker.query.isEmpty {
+                empty.stringValue = "This folder is empty"
+            } else if !picker.recursive {
+                empty.stringValue = "No matches here. Press Tab to include subfolders."
+            }
+        }
+        if picker.ready {
+            if picker.pendingMove != 0 {
+                moveSelection(picker.pendingMove)
+                picker.pendingMove = 0
+            }
+            // Return pressed before any results should wait for the full
+            // ranking. A partial batch can still be navigated explicitly.
+            if !picker.loading, let action = picker.pendingAction {
+                picker.pendingAction = nil
+                choose(list.selectedRow, action: action)
+            }
+        }
+    }
+
+    func handleKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        guard picker != nil, (input.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return false }
+        if flags == .control {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "n", "j": moveSelection(1)
+            case "p", "k": moveSelection(-1)
+            default: return false
+            }
+            return true
+        }
+        if flags == .command && (event.keyCode == 36 || event.keyCode == 76) {
+            choose(list.selectedRow, action: .reveal)
+            return true
+        }
+        return false
+    }
+
+    private func moveSelection(_ delta: Int) {
+        if let picker {
+            picker.moved = true
+            if !picker.ready {
+                picker.pendingMove = max(0, picker.pendingMove + delta)
+                return
+            }
+        }
+        select(max(0, min(results.count - 1, list.selectedRow + delta)))
+    }
+
+    private func reveal(_ entry: Entry) {
+        let pane = w.pane
+        let parent = entry.url.deletingLastPathComponent()
+        if !pane.searching, pane.root.path == parent.path,
+            let row = pane.rows.firstIndex(where: { $0.id == entry.id })
+        {
+            pane.selection = IndexSet(integer: row)
+            pane.reveal &+= 1
+            pane.focus()
+        } else {
+            pane.go(parent, select: [entry.url])
+        }
+    }
+
     private func update(_ values: [PaletteOption], keep: Bool = false) {
         let selection = keep ? max(0, list.selectedRow) : 0
         // A newly discovered tool or an incoming batch of files can change
         // the tail without touching the visible commands. Keep those cells.
         let prior = results
-        let overlap = min(prior.count, values.count)
+        let highlightsChanged = paintedQuery != picker?.query
+        let overlap = highlightsChanged ? 0 : min(prior.count, values.count)
         var changed = IndexSet()
         for row in 0..<overlap {
             let lhs = prior[row]
@@ -508,7 +672,8 @@ extension Action {
             }
         }
         results = values
-        if prior.isEmpty || values.isEmpty || changed.count == overlap {
+        paintedQuery = picker?.query
+        if highlightsChanged || prior.isEmpty || values.isEmpty || changed.count == overlap {
             if !values.isEmpty || !prior.isEmpty { list.reloadData() }
         } else {
             if prior.count != values.count { list.noteNumberOfRowsChanged() }
@@ -517,7 +682,8 @@ extension Action {
             }
         }
         empty.isHidden = !values.isEmpty
-        empty.stringValue = jump ? "No matching folders" : "No matching commands or files"
+        empty.stringValue =
+            picker != nil ? "No matching files" : jump ? "No matching folders" : "No matching commands or files"
         if !values.isEmpty {
             let next = min(selection, values.count - 1)
             if list.selectedRow != next { select(next) }
@@ -531,8 +697,23 @@ extension Action {
         list.scrollRowToVisible(row)
     }
 
-    @objc private func clicked() { choose(list.clickedRow) }
-    func choose(_ row: Int) {
+    @objc private func clicked() {
+        // A click belongs to the row under the pointer. Never carry it over
+        // to an unrelated result when the pending query finishes.
+        guard picker?.ready != false else { return }
+        choose(list.clickedRow)
+    }
+    func choose(_ row: Int, action: QuickOpenSession.Action = .open) {
+        if let picker {
+            guard w.pane === picker.pane, w.pane.root == picker.root else {
+                dismiss()
+                return
+            }
+            if !picker.ready {
+                picker.pendingAction = action
+                return
+            }
+        }
         if row < 0 && results.isEmpty && lookup != nil {
             waitingForReturn = true
             return
@@ -551,7 +732,8 @@ extension Action {
         case .savedSearch(let pin):
             w.pane.go(pin.url, query: pin.query, recursive: pin.recursive, flat: pin.flat)
         case .folder(let url): w.pane.go(url)
-        case .file(let entry): w.open(entry)
+        case .file(let entry):
+            if action == .reveal { reveal(entry) } else { w.open(entry) }
         case .switchTab(let id):
             if let tab = w.tabs.first(where: { $0.id == id }) { w.switchTab(tab) }
         case .session(let id, let sessionID):
@@ -571,9 +753,13 @@ extension Action {
         switch command {
         case #selector(NSResponder.cancelOperation(_:)): dismiss()
         case #selector(NSResponder.insertNewline(_:)): choose(list.selectedRow)
-        case #selector(NSResponder.moveDown(_:)): select(min(results.count - 1, list.selectedRow + 1))
-        case #selector(NSResponder.moveUp(_:)): select(max(0, list.selectedRow - 1))
+        case #selector(NSResponder.moveDown(_:)): moveSelection(1)
+        case #selector(NSResponder.moveUp(_:)): moveSelection(-1)
         case #selector(NSResponder.insertTab(_:)):
+            if let picker {
+                searchFiles(picker, picker.query.text, subfolders: !picker.recursive)
+                return true
+            }
             let row = completingDirectory && list.selectedRow == 0 ? 1 : list.selectedRow
             guard results.indices.contains(row) else { return true }
             let url: URL
@@ -598,10 +784,10 @@ extension Action {
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRow() }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard results.indices.contains(row) else { return nil }
-        let id = NSUserInterfaceItemIdentifier("choice")
+        let id = NSUserInterfaceItemIdentifier(picker == nil ? "choice" : "quickFile")
         let view = list.makeView(withIdentifier: id, owner: nil) as? PaletteRow ?? PaletteRow()
         view.identifier = id
-        view.configure(results[row])
+        view.configure(results[row], query: picker?.query)
         return view
     }
 }
@@ -632,6 +818,7 @@ private final class PaletteRow: NSTableCellView {
     private var iconRequest: Task<Void, Never>?
     private let title = labelCell(14, .ink)
     private let hint = labelCell(12, .muted)
+    private var fileHint = false
     override init(frame: NSRect) {
         super.init(frame: frame)
         glyph.imageScaling = .scaleProportionallyUpOrDown
@@ -650,7 +837,7 @@ private final class PaletteRow: NSTableCellView {
         super.prepareForReuse()
     }
 
-    func configure(_ option: PaletteOption) {
+    func configure(_ option: PaletteOption, query: QuickOpenQuery?) {
         iconRequest?.cancel()
         iconRequest = nil
         if case .file(let item) = option.target {
@@ -664,8 +851,16 @@ private final class PaletteRow: NSTableCellView {
             glyph.contentTintColor = .accent
             glyph.image = NSImage(systemSymbolName: option.symbol, accessibilityDescription: nil)
         }
-        title.stringValue = option.title
-        hint.stringValue = option.hint
+        fileHint = query != nil
+        if let query {
+            let marks = query.highlights(name: option.title, folder: option.hint)
+            title.attributedStringValue = QuickOpenQuery.label(option.title, highlights: marks.name, size: 14)
+            hint.attributedStringValue = QuickOpenQuery.label(
+                option.hint, highlights: marks.folder, size: 12, secondary: true)
+        } else {
+            title.stringValue = option.title
+            hint.stringValue = option.hint
+        }
         setAccessibilityLabel(option.title + " " + option.hint)
         needsDisplay = true
     }
@@ -676,8 +871,12 @@ private final class PaletteRow: NSTableCellView {
     }
     override func draw(_ dirtyRect: NSRect) {
         let y = bounds.midY.rounded()
+        let details: CGFloat = fileHint ? (hint.stringValue.isEmpty ? 0 : bounds.width * 0.41) : 85
         title.draw(
-            withFrame: NSRect(x: 45, y: y - 9, width: max(1, bounds.width - 154), height: 18), in: self)
-        hint.draw(withFrame: NSRect(x: bounds.width - 105, y: y - 8, width: 85, height: 16), in: self)
+            withFrame: NSRect(x: 45, y: y - 9, width: max(1, bounds.width - 69 - details), height: 18), in: self)
+        if details > 0 {
+            hint.draw(
+                withFrame: NSRect(x: bounds.width - details - 20, y: y - 8, width: details, height: 16), in: self)
+        }
     }
 }
