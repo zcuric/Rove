@@ -79,7 +79,11 @@ public enum NameSort {
                         == (ascending ? .orderedAscending : .orderedDescending)
                 }
             }
-            keys.append(RoveNameRow(index: UInt32(i), name: UInt32(bytes.count), directory: rows[i].isDirectory))
+            var key = RoveNameRow()
+            key.index = UInt32(i)
+            key.name = UInt32(bytes.count)
+            key.directory = rows[i].isDirectory
+            keys.append(key)
             if name.utf8.contains(where: { $0 >= 128 }) {
                 bytes.append(
                     contentsOf: name.folding(

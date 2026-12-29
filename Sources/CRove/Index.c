@@ -15,6 +15,7 @@
 // Keep names once per component. Full paths and Foundation objects are only
 // assembled for rows displayed by the caller.
 typedef struct {
+    uint64_t nameMask;
     double modified;
     int64_t size;
     double created, accessed, added;
@@ -155,6 +156,18 @@ typedef struct {
 } Attributes;
 #pragma pack(pop)
 
+// Every byte of a positive name term must occur in the folded filename.
+// Keep ASCII letters apart from digits and punctuation. Collisions can only
+// admit extra candidates, which still go through the full matcher below.
+static uint64_t byteMask(const char *text) {
+    uint64_t seen = 0;
+    for (; *text; text++) {
+        unsigned char c = *text;
+        seen |= UINT64_C(1) << ((c >= 'a' ? c - 'a' : c) & 63);
+    }
+    return seen;
+}
+
 static int append(RoveIndex *index, const Attributes *a) {
     attrgroup_t common = a->returned.commonattr;
     if ((common & ATTR_CMN_ERROR && a->error) || !(common & ATTR_CMN_NAME) ||
@@ -215,6 +228,7 @@ static int append(RoveIndex *index, const Attributes *a) {
         index->nameCapacity = cap;
     }
     Row *item = &index->rows[index->count++];
+    item->nameMask = byteMask(folded);
     item->parent = index->parent;
     item->length = (uint16_t)pathLength;
     item->name = item->folded = (uint32_t)index->nameCount;
@@ -311,6 +325,7 @@ int rove_step(RoveIndex *index) {
 typedef struct {
     char *text;
     RoveTerm type;
+    size_t length;
 } Term;
 
 struct RoveQuery {
@@ -321,6 +336,7 @@ struct RoveQuery {
     double modifiedAfter, modifiedBefore;
     struct { double after, before; } dates[3];
     unsigned dateMask;
+    uint64_t requiredMask;
     uint32_t limit, matched;
     RoveHit heap[];
 };
@@ -357,7 +373,8 @@ bool rove_query_add(RoveQuery *query, RoveTerm type, const char *text) {
     char *value = normalized ? strdup(normalized) : NULL;
     free(scratch);
     if (!value) return false;
-    query->terms[query->count++] = (Term){value, type};
+    if (type == RoveFuzzy || type == RoveLiteral) query->requiredMask |= byteMask(value);
+    query->terms[query->count++] = (Term){value, type, strlen(value)};
     return true;
 }
 
@@ -449,12 +466,11 @@ static bool initials(const char *name, const char *original, const char *query) 
 // Prefer exact names, prefixes and contiguous words. Subsequence matching
 // advances a full UTF-8 scalar so bytes from separate characters can't combine.
 static int scoreName(const char *name, const char *original, const Term *term) {
-    const char *p = strstr(name, term->text);
+    if (!strncmp(name, term->text, term->length)) return name[term->length] ? 10000 : 12000;
+    const char *p = strstr(name + 1, term->text);
     if (p) {
         int position = (int)(p - name);
-        if (!position && !p[strlen(term->text)]) return 12000;
-        int tier = !position ? 10000 : wordStart(name, original, position) ? 8000 : 6000;
-        return tier - position;
+        return (wordStart(name, original, position) ? 8000 : 6000) - position;
     }
     if (term->type == RoveLiteral) return -1;
     p = name;
@@ -462,8 +478,8 @@ static int scoreName(const char *name, const char *original, const Term *term) {
     for (const char *q = term->text; *q;) {
         unsigned char c = *q;
         size_t width = c < 128 ? 1 : c < 224 ? 2 : c < 240 ? 3 : 4;
-        const char *match = p;
-        while ((match = strchr(match, c)) && strncmp(match, q, width)) match++;
+        const char *match = strchr(p, c);
+        while (match && width > 1 && strncmp(match, q, width)) match = strchr(match + 1, c);
         if (!match) return -1;
         gap += (int)(match - p);
         p = match + width;
@@ -506,6 +522,7 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
                             RovePredicate predicate, void *context) {
     for (uint32_t i = begin; i < end; i++) {
         const Row *row = &index->rows[i];
+        if (query->requiredMask & ~row->nameMask) continue;
         if (row->directory ? !query->directories : !query->files) continue;
         if (row->size < query->minimum || row->size > query->maximum) continue;
         if (row->modified <= query->modifiedAfter || row->modified >= query->modifiedBefore) continue;

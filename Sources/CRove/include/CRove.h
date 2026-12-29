@@ -23,6 +23,7 @@ typedef struct {
 
 typedef struct {
     uint32_t index, name;
+    uint8_t key[20]; // Scratch space filled by rove_name_order.
     bool directory;
 } RoveNameRow;
 void rove_name_order(RoveNameRow *rows, size_t count, const uint8_t *names, bool ascending, bool foldersFirst);

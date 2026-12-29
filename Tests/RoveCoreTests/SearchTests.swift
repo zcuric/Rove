@@ -194,6 +194,31 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(small.entries.count, 2)
     }
 
+    func testNaturalKeysKeepNumberBoundariesAndFullNameTieBreakers() {
+        let shared = String(repeating: "Library ", count: 6)
+        func check(_ names: [String]) {
+            let input = names.reversed().map {
+                Entry(
+                    url: root.appendingPathComponent($0, isDirectory: false), isDirectory: false,
+                    isLink: false, size: 0, modified: .distantPast)
+            }
+            for ascending in [true, false] {
+                let result = NameSort.sorted(input, ascending: ascending, foldersFirst: false)
+                XCTAssertEqual(result.map(\.name), ascending ? names : Array(names.reversed()))
+            }
+        }
+        // A shared prefix that ends mid-number cannot be dropped.
+        check(["100", "100z", "1001", "100001"].map { shared + $0 })
+        check(["v0", "v00", "v2a", "v0002a", "v2B", "v9", "v10", "v100.3", "v100.19"])
+        check(["A1", "a01", "A2", "a2", "a10", "B", "b", "c"])
+        // Distinctions beyond the fixed-size key, including a cut in a digit run.
+        for n in 16...22 {
+            let prefix = String(repeating: "a", count: n)
+            check(["!", prefix + "7a", prefix + "007b", prefix + "33", prefix + "100", "z"])
+        }
+        check(["x" + String(repeating: "9", count: 255), "x1" + String(repeating: "0", count: 255)])
+    }
+
     func testListAndRecursiveTraversal() throws {
         let sub = try folder("Photo edits/July")
         let photo = try file("Photo edits/July/Tokyo #5 %.HEIC", 1234)
@@ -260,6 +285,25 @@ final class SearchTests: XCTestCase {
         }
         XCTAssertEqual(try names("log"), ["log", "logger.txt", "debug-log.txt", "catalog.txt", "learning-of-goats"])
         XCTAssertEqual(try names("\"log\"").count, 4)
+    }
+
+    func testNamePrefilterPreservesFoldingOrderAndPredicateSemantics() throws {
+        let accented = "Čaj-２７🌍🌱.txt"
+        let other = "Caj-72🌍.txt"
+        let repeatDigit = "Caj-227.txt"
+        for name in [accented, other, repeatDigit, "Lime.pdf"] { try file(name) }
+        _ = try index.list(root, hidden: false)
+        for deep in [false, true] {
+            // Same bytes in a different order or multiplicity still need full matching.
+            XCTAssertEqual(try names("caj 72", recursive: deep), [other])
+            XCTAssertEqual(try names("caj 227", recursive: deep), [repeatDigit])
+            XCTAssertEqual(try names("cj27 🌱", recursive: deep), [accented])
+            XCTAssertEqual(try names(#""caj-27" 🌍"#, recursive: deep), [accented])
+            XCTAssertTrue(try names("🌱🌍", recursive: deep).isEmpty)
+            XCTAssertEqual(try names("*.txt -🌍", recursive: deep), [repeatDigit])
+            XCTAssertEqual(try names("ext:pdf,md -absent", recursive: deep), ["Lime.pdf"])
+            XCTAssertEqual(try names("caj -ext:pdf -\"27\"", recursive: deep), [other])
+        }
     }
 
     func testWordAndInitialRanking() throws {
