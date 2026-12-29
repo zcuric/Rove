@@ -21,7 +21,7 @@ struct Inspector: View {
                 } else {
                     let one = p.firstSelected
                     let url = one?.url ?? p.root
-                    Details(w: w, url: url, entry: one).id(url)
+                    Details(w: w, url: url, entry: one)
                 }
             }
         }.windowSurface(Color.chrome)
@@ -51,16 +51,40 @@ struct Inspector: View {
     }
 }
 
+/// Keep the inspector view alive while the selected result changes. A single
+/// snapshot prevents any of the previous item's details leaking into a new row.
+struct InspectorPreview {
+    struct Subject: Equatable {
+        let url: URL
+        let item: Entry?
+        let hidden: Bool
+        let stage: Bool
+    }
+
+    let subject: Subject
+    var thumbnail: NSImage?
+    var children: FolderPreview?
+    var createdAt: Date?
+    var modifiedAt: Date?
+    var text: String?
+    var tags = [String]()
+
+    func matching(_ current: Subject) -> Self? {
+        subject == current ? self : nil
+    }
+}
+
 private struct Details: View {
     let w: Workspace
     let url: URL
     let entry: Entry?
-    @State private var thumbnail: NSImage?
-    @State private var children: FolderPreview?
-    @State private var createdAt: Date?
-    @State private var modifiedAt: Date?
-    @State private var text: String?
-    @State private var tags = [String]()
+    @State private var loaded: InspectorPreview?
+
+    private var subject: InspectorPreview.Subject {
+        .init(url: url, item: entry, hidden: w.pane.hidden, stage: hasStage)
+    }
+    private var preview: InspectorPreview? { loaded?.matching(subject) }
+    private var children: FolderPreview? { preview?.children }
     private var hasStage: Bool {
         guard entry != nil, !folder else { return false }
         return w.pane.displayMode == .gallery || w.pane.displayMode == .columns
@@ -77,12 +101,15 @@ private struct Details: View {
     private var itemCount: Int? { listing ? w.pane.topLevelRows.count : children?.count }
     private var directBytes: Int64 { listing ? w.pane.inventory.directBytes : children?.directBytes ?? 0 }
     var body: some View {
+        let preview = self.preview
+        let thumbnail = preview?.thumbnail
+        let tags = preview?.tags ?? []
         VStack(spacing: 0) {
             if !hasStage {
                 Button {
                     w.quickLook()
                 } label: {
-                    if let text {
+                    if let text = preview?.text {
                         Text(text).font(.system(size: 10, design: .monospaced)).multilineTextAlignment(.leading)
                             .lineLimit(13).padding(10).frame(
                                 maxWidth: .infinity, minHeight: 140, maxHeight: 175, alignment: .topLeading
@@ -111,8 +138,8 @@ private struct Details: View {
                 if photo, let entry, let dimensions = Icons.originalSize(entry) {
                     field("Dimensions", "\(Int(dimensions.width)) × \(Int(dimensions.height))")
                 }
-                if let created = entry?.created ?? createdAt { field("Created", Dates.string(created)) }
-                if let modified = entry?.modified ?? modifiedAt { field("Modified", Dates.string(modified)) }
+                if let created = entry?.created ?? preview?.createdAt { field("Created", Dates.string(created)) }
+                if let modified = entry?.modified ?? preview?.modifiedAt { field("Modified", Dates.string(modified)) }
                 if hasStage, let entry {
                     if let accessed = entry.accessed { field("Last opened", Dates.string(accessed)) }
                     if let added = entry.added { field("Added", Dates.string(added)) }
@@ -194,17 +221,15 @@ private struct Details: View {
         }.padding(.horizontal, 19).padding(.bottom, 20)
             .task(
                 id: LoadKey(
-                    item: entry, hidden: w.pane.hidden, folderRevision: entry != nil ? w.pane.inventoryVersion : 0,
-                    childRevision: folder && entry != nil ? w.pane.childPreviewVersion : 0, stage: hasStage)
+                    subject: subject, folderRevision: entry != nil ? w.pane.inventoryVersion : 0,
+                    childRevision: folder && entry != nil ? w.pane.childPreviewVersion : 0)
             ) { await load() }
     }
 
     private struct LoadKey: Equatable {
-        let item: Entry?
-        let hidden: Bool
+        let subject: InspectorPreview.Subject
         let folderRevision: Int
         let childRevision: Int
-        let stage: Bool
     }
     private var subtitle: String {
         if let n = itemCount, folder { return "Folder  ·  \(n) " + (n == 1 ? "item" : "items") }
@@ -223,14 +248,16 @@ private struct Details: View {
     }
 
     private func load() async {
-        guard entry?.dataless != true else { return }
+        guard !Task.isCancelled, entry?.dataless != true else { return }
+        var next = preview ?? InspectorPreview(subject: subject)
         let showChildren = folder && entry != nil
         let pane = w.pane
         let url = url
         if let entry, photo && !hasStage {
             let image = await Icons.thumbnail(entry, size: 256)
             guard !Task.isCancelled else { return }
-            thumbnail = image
+            next.thumbnail = image
+            loaded = next
         }
         let staged = hasStage
         let loadTags = entry != nil
@@ -263,14 +290,20 @@ private struct Details: View {
             work.cancel()
         }
         guard !Task.isCancelled, let result else { return }
-        (createdAt, modifiedAt, text, tags) = result
+        (next.createdAt, next.modifiedAt, next.text, next.tags) = result
+        loaded = next
         if showChildren, let entry {
             let preview = await w.library.history.preview(entry, pane: pane)
             guard !Task.isCancelled else { return }
-            children = preview
+            next.children = preview
+            loaded = next
         }
         if hasStage { return }
-        if let entry, !folder, !photo, text == nil { thumbnail = await Icons.thumbnail(entry, size: 256) }
+        if let entry, !folder, !photo, next.text == nil {
+            next.thumbnail = await Icons.thumbnail(entry, size: 256)
+            guard !Task.isCancelled else { return }
+            loaded = next
+        }
         if photo, let i = w.pane.selection.first {
             let rows = w.pane.rows
             let adjacent = [1, -1, 2, -2].compactMap { rows.indices.contains(i + $0) ? rows[i + $0] : nil }

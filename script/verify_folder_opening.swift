@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 enum CheckError: Error {
     case usage, accessibilityRequired, badBundle, invalidSignature, isolationFailed
-    case timeout(String), differentProcess, defaultChanged, quitFailed
+    case timeout(String), differentProcess, defaultChanged, quitFailed, unexpectedArchitecture
 }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -24,9 +24,12 @@ func codesign(_ arguments: [String]) throws {
 }
 
 @MainActor func verify() async throws {
-    guard CommandLine.arguments.count <= 2 else { throw CheckError.usage }
+    let args = CommandLine.arguments.dropFirst()
+    let intel = args.first == "--intel"
+    let paths = args.dropFirst(intel ? 1 : 0)
+    guard paths.count <= 1, paths.first?.hasPrefix("--") != true else { throw CheckError.usage }
     guard AXIsProcessTrusted() else { throw CheckError.accessibilityRequired }
-    let sourcePath = CommandLine.arguments.dropFirst().first ?? "dist/Rove.app"
+    let sourcePath = paths.first ?? "dist/Rove.app"
     let source = URL(fileURLWithPath: sourcePath, isDirectory: true).resolvingSymlinksInPath()
     guard Bundle(url: source)?.bundleIdentifier == "local.rove.desktop" else { throw CheckError.badBundle }
     try codesign(["--verify", "--deep", "--strict", "--all-architectures", source.path])
@@ -66,6 +69,7 @@ func codesign(_ arguments: [String]) throws {
         return url
     }
     let config = NSWorkspace.OpenConfiguration()
+    if intel { config.architecture = CPU_TYPE_X86_64 }
     config.arguments = [
         "-startup", "Choose folder…", "-startPath", temp.path, "-showStorage", "NO",
         "-bookmarks", "<>", "-rememberRecent", "NO", "-rememberShelf", "NO",
@@ -75,6 +79,12 @@ func codesign(_ arguments: [String]) throws {
         instance.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path
     else { throw CheckError.isolationFailed }
     defer { if !instance.isTerminated { instance.terminate() } }
+    if intel {
+        guard instance.executableArchitecture == NSBundleExecutableArchitectureX86_64 else {
+            throw CheckError.unexpectedArchitecture
+        }
+        print("Verified that the x86_64 executable is running.")
+    }
     let browser = AXUIElementCreateApplication(instance.processIdentifier)
     AXUIElementSetMessagingTimeout(browser, 0.5)
 

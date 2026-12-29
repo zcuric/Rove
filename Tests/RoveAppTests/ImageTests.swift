@@ -6,6 +6,28 @@ import XCTest
 @testable import Rove
 
 final class ImageTests: XCTestCase {
+    @MainActor func testInspectorNeverReusesDetailsForAnotherSelection() {
+        let root = FileManager.default.temporaryDirectory
+        let image = root.appendingPathComponent("First.jpg")
+        let file = Entry(url: image, isDirectory: false, isLink: false, size: 12, modified: .distantPast)
+        let updated = Entry(url: image, isDirectory: false, isLink: false, size: 34, modified: .now)
+        let key = InspectorPreview.Subject(url: image, item: file, hidden: false, stage: false)
+        let icon = NSImage(size: NSSize(width: 8, height: 8))
+        let preview = InspectorPreview(subject: key, thumbnail: icon, tags: ["Review"])
+        XCTAssertTrue(preview.matching(key)?.thumbnail === icon)
+        XCTAssertEqual(preview.matching(key)?.tags, ["Review"])
+        XCTAssertNil(preview.matching(.init(url: image, item: updated, hidden: false, stage: false)))
+        XCTAssertNil(preview.matching(.init(url: image, item: file, hidden: false, stage: true)))
+        XCTAssertNil(preview.matching(.init(url: root, item: nil, hidden: false, stage: false)))
+        let folderKey = InspectorPreview.Subject(url: root, item: nil, hidden: true, stage: false)
+        let folder = InspectorPreview(
+            subject: folderKey, children: FolderPreview(count: 1, directBytes: 12, sample: [file]))
+        XCTAssertEqual(folder.matching(folderKey)?.children?.sample, [file])
+        XCTAssertNil(folder.matching(.init(url: root, item: nil, hidden: false, stage: false)))
+        let next = root.appendingPathComponent("Another", isDirectory: true)
+        XCTAssertNil(folder.matching(.init(url: next, item: nil, hidden: true, stage: false)))
+    }
+
     @MainActor func testFramesStayWithinByteAndCountBudgetsInRecencyOrder() {
         let cache = PreviewCache<NSObject>(byteLimit: 10, countLimit: 2)
         let first = NSObject()

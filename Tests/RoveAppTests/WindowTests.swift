@@ -56,6 +56,16 @@ final class WindowTests: XCTestCase {
         let search = try XCTUnwrap(w.searchField)
         func searchFrame() -> NSRect { search.convert(search.bounds, to: nil) }
         try await shot("12-search-idle")
+        let initialSelection = p.selection
+        let weekly = try XCTUnwrap(p.rows.firstIndex { $0.name == "Report-A.md" })
+        let monthly = try XCTUnwrap(p.rows.firstIndex { $0.name == "Report-B.md" })
+        for index in [weekly, monthly, weekly, monthly] {
+            p.selection = IndexSet(integer: index)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        try await shot("12b-inspector-monthly")
+        XCTAssertEqual(p.firstSelected?.name, "Report-B.md")
+        p.selection = initialSelection
         let idleFrame = searchFrame()
         w.perform(.search)
         try await shot("13-search-focus")
