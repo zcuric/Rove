@@ -28,6 +28,29 @@ import XCTest
 }
 
 extension BrowserTests {
+    @MainActor func testTabDragEndingOverFileListKeepsReorderedTabs() throws {
+        _ = NSApplication.shared
+        let desktop = root.appendingPathComponent("Desktop", isDirectory: true)
+        try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: false)
+        let w = Workspace(root: desktop)
+        w.newTab(folders[0])
+        let active = w.page
+        let table = FileTable()
+        table.pane = active.active
+        let drag = FolderDrag()
+        defer { drag.draggingPasteboard.releaseGlobally() }
+        let payload = try JSONEncoder().encode(BarItem(active.id))
+        XCTAssertTrue(drag.draggingPasteboard.setData(payload, forType: .init("local.rove.bar-item")))
+
+        // AppKit can notify the list at the end of a drag even when the
+        // tab bar handled the drop and no file operation was requested.
+        w.moveTab(active, to: 0)
+        table.draggingEnded(drag)
+        XCTAssertTrue(w.page === active)
+        XCTAssertEqual(w.tabs.map(\.active.root.path), [folders[0].path, desktop.path])
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: desktop.path).isEmpty)
+    }
+
     @MainActor func testSpringLoadingCancelsWithoutChangingHistoryOrSearch() async throws {
         _ = NSApplication.shared
         let workspace = Workspace(root: root)
@@ -68,7 +91,7 @@ extension BrowserTests {
         XCTAssertEqual(pane.displayMode, .list)
         XCTAssertTrue(spring.targetsBackground(at: drag.draggingLocation))
         XCTAssertFalse(spring.targetsBackground(at: NSPoint(x: 86, y: 25)))
-        spring.finish(accepted: false)
+        table.draggingEnded(drag)
         try await eventually { !pane.loading && pane.rows.count == 3 }
         XCTAssertEqual(pane.root.path, root.path)
         XCTAssertEqual(pane.firstSelected?.id, initialSelection)
@@ -116,7 +139,7 @@ extension BrowserTests {
         spring.revision = pane.revision
         XCTAssertTrue(spring.update(drag, in: table, pane: pane, index: childRow).isEmpty)
         XCTAssertTrue(coordinator.tableView(table, acceptDrop: drag, row: childRow, dropOperation: .on))
-        spring.finish(accepted: false)
+        table.draggingEnded(drag)
         try await eventually { workspace.activity == nil }
         XCTAssertNil(workspace.error)
         XCTAssertEqual(pane.past.map(\.root.path), [root.path])

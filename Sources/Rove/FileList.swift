@@ -111,7 +111,11 @@ final class FileTable: NSTableView, NSSpringLoadingDestination {
         needsDisplay = true
     }
     override func draggingEnded(_ info: NSDraggingInfo) {
-        super.draggingEnded(info)
+        // AppKit sends this optional message even when a tab just crossed
+        // the list. NSTableView doesn't implement it on all macOS versions.
+        if NSTableView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
+            super.draggingEnded(info)
+        }
         spring.finish(accepted: false)
     }
 

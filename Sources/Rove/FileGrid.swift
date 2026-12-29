@@ -110,7 +110,9 @@ private final class FileCollection: NSCollectionView, NSSpringLoadingDestination
         needsDisplay = true
     }
     override func draggingEnded(_ info: NSDraggingInfo) {
-        super.draggingEnded(info)
+        if NSCollectionView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
+            super.draggingEnded(info)
+        }
         spring.finish(accepted: false)
     }
 
