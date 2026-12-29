@@ -376,6 +376,21 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(try names("\"log\"").count, 4)
     }
 
+    func testEarlierPartialMatchDoesNotHideALaterExactWord() throws {
+        let matches = ["log", "logger", "look-log.txt", "lookblog.txt", "long.txt"]
+        for name in matches + ["look.txt", "🌍🌱🌍.txt", "🌍🌲.txt"] { try file(name) }
+        for deep in [false, true] {
+            XCTAssertEqual(try names("log", recursive: deep), matches)
+            XCTAssertEqual(try names(#""log""#, recursive: deep), Array(matches.dropLast()))
+            let filtered = ["look-log.txt", "lookblog.txt"]
+            for query in ["log *txt -long", "-long log *txt", "*txt -long log"] {
+                XCTAssertEqual(try names(query, recursive: deep), filtered, query)
+            }
+            XCTAssertEqual(try names(#""🌱🌍""#, recursive: deep), ["🌍🌱🌍.txt"])
+            XCTAssertEqual(try names("🌱txt", recursive: deep), ["🌍🌱🌍.txt"])
+        }
+    }
+
     func testNamePrefilterPreservesFoldingOrderAndPredicateSemantics() throws {
         let accented = "Čaj-２７🌍🌱.txt"
         let other = "Caj-72🌍.txt"

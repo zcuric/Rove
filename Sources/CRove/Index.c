@@ -521,9 +521,23 @@ bool rove_query_add(RoveQuery *query, RoveTerm type, const char *text) {
     return addTerm(query, type, text, false);
 }
 
+// Terms are ANDed and their scores add in any order. When a term
+// eliminates a candidate, try it earlier on the next one.
+static void swapTerms(RoveQuery *query, size_t a, size_t b) {
+    Term saved = query->terms[a];
+    query->terms[a] = query->terms[b];
+    query->terms[b] = saved;
+}
+
 bool rove_picker_add(RoveQuery *query, RoveTerm type, const char *text, bool inverted) {
     query->picker = true;
-    return addTerm(query, type, text, inverted);
+    if (!addTerm(query, type, text, inverted)) return false;
+    // Keep a directory term in front so all siblings can share its score,
+    // even when a user types the filename first.
+    size_t last = query->count - 1;
+    const Term *term = &query->terms[last];
+    if (last && term->length && term->text[term->length - 1] == '/') swapTerms(query, 0, last);
+    return true;
 }
 
 void rove_query_date(RoveQuery *query, RoveDateField field, double after, double before) {
@@ -613,15 +627,22 @@ static bool initials(const char *name, const char *original, const char *query) 
 // Prefer exact names, prefixes and contiguous words. Subsequence matching
 // advances a full UTF-8 scalar so bytes from separate characters can't combine.
 static int scoreName(const char *name, const char *original, const Term *term, uint32_t initialsMask) {
-    if (!strncmp(name, term->text, term->length)) return name[term->length] ? 10000 : 12000;
-    const char *p = strchr(name + 1, *term->text);
-    if (p && term->length > 1) p = strstr(p, term->text);
+    // Locate the first possible match once. A failed substring search can
+    // restart the fuzzy pass there, skipping the earlier bytes entirely.
+    const char *start = (!term->length || *name == *term->text) ? name : strchr(name, *term->text);
+    if (!start) return -1;
+    const char *p = start;
+    if (term->length > 1 && (p[1] != term->text[1] || strncmp(p, term->text, term->length))) {
+        p = strchr(p + 1, *term->text);
+        if (p) p = strstr(p, term->text);
+    }
     if (p) {
+        if (p == name) return name[term->length] ? 10000 : 12000;
         int position = (int)(p - name);
         return (wordStart(name, original, position) ? 8000 : 6000) - position;
     }
     if (term->type == RoveLiteral) return -1;
-    p = name;
+    p = start;
     for (const char *q = term->text; *q;) {
         unsigned char c = *q;
         if (c < 128) {
@@ -709,7 +730,11 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
                 score += value;
             }
         }
-        if (t == query->count && (!predicate || predicate(i, context))) {
+        if (t < query->count) {
+            if (t) swapTerms(query, 0, t);
+            continue;
+        }
+        if (!predicate || predicate(i, context)) {
             if (score) score -= strlen(name);
             retainHit(query, (RoveHit){i, score > INT32_MAX ? INT32_MAX : (int32_t)score});
         }
@@ -792,7 +817,12 @@ static void evaluatePicker(RoveQuery *query, const RoveIndex *index, uint32_t be
         for (; t < query->count; t++) {
             const Term *term = &query->terms[t];
             int hit = pickerScore(term, name, caseName(index, row), row->initialsMask, path, length);
-            if ((hit >= 0) == term->inverted) break;
+            if ((hit >= 0) == term->inverted) {
+                // Leave a shared directory term in slot zero.
+                size_t first = trailingSlash ? 1 : 0;
+                if (t > first) swapTerms(query, first, t);
+                break;
+            }
             if (!term->inverted) score += hit;
         }
         if (t == query->count) {
