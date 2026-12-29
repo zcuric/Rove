@@ -1,3 +1,4 @@
+import CoreText
 import RoveCore
 import SwiftUI
 
@@ -108,10 +109,74 @@ final class HighlightRow: NSTableRowView {
     return field
 }
 
+/// Keep a shaped line only for the lifetime of a reusable cell's current
+/// value. AppKit handles truncation, control characters and font fallback.
+@MainActor final class FileLabel {
+    private let font: NSFont
+    private let color: NSColor
+    private let right: Bool
+    private let truncation: NSLineBreakMode
+    private var line: CTLine?
+    private var advance: CGFloat = 0
+
+    init(_ font: NSFont, _ color: NSColor, right: Bool = false, truncation: NSLineBreakMode = .byTruncatingMiddle) {
+        self.font = font
+        self.color = color
+        self.right = right
+        self.truncation = truncation
+    }
+
+    private lazy var native: NSTextFieldCell = {
+        let field = labelCell(font.pointSize, color)
+        field.font = font
+        field.alignment = right ? .right : .left
+        field.lineBreakMode = truncation
+        return field
+    }()
+
+    var stringValue = "" {
+        didSet {
+            if !oldValue.utf8.elementsEqual(stringValue.utf8) { line = nil }
+        }
+    }
+
+    func draw(withFrame frame: NSRect, in view: NSView) {
+        if line == nil, stringValue.utf8.allSatisfy({ (32...126).contains($0) }) {
+            let text = NSAttributedString(
+                string: stringValue,
+                attributes: [
+                    .font: font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
+                ])
+            let prepared = CTLineCreateWithAttributedString(text)
+            advance = CGFloat(CTLineGetTypographicBounds(prepared, nil, nil, nil))
+            line = prepared
+        }
+        guard let line, advance <= frame.width - 4, !view.isFlipped,
+            let context = NSGraphicsContext.current?.cgContext
+        else {
+            if native.stringValue != stringValue { native.stringValue = stringValue }
+            native.draw(withFrame: frame, in: view)
+            return
+        }
+        // Match AppKit's two-point inset and single-line baseline. Preserve
+        // fractional advances so right-aligned sizes share a trailing edge.
+        let x = right ? frame.maxX - 2 - advance : frame.minX + 2
+        let baseline = (frame.midY - (font.ascender + font.descender) / 2).rounded() - 1
+        let prior = context.textMatrix
+        context.saveGState()
+        context.textMatrix = .identity
+        color.setFill()
+        context.textPosition = CGPoint(x: x, y: baseline)
+        CTLineDraw(line, context)
+        context.restoreGState()
+        context.textMatrix = prior
+    }
+}
+
 final class NameCell: NSTableCellView {
     private var icon: NSImage? { didSet { needsDisplay = true } }
-    let name = labelCell(13, .ink)
-    private let path = labelCell(11, .muted)
+    let name = FileLabel(.systemFont(ofSize: 13), .ink)
+    private let path = FileLabel(.systemFont(ofSize: 11), .muted)
     private var hasPath = false
     private var disclosure: NSImageView?
     private var expandButton: NSButton?
@@ -239,18 +304,18 @@ final class NameCell: NSTableCellView {
 }
 
 final class DetailCell: NSTableCellView {
-    private let value = labelCell(12.5, .muted)
+    private let value: FileLabel
     private let field: Order
 
     init(field: Order) {
         self.field = field
+        value = FileLabel(
+            field.number ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12.5),
+            .muted, right: field.number, truncation: field == .parent ? .byTruncatingMiddle : .byTruncatingTail)
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.cell)
         setAccessibilityLabel(field.rawValue)
-        value.alignment = field.number ? .right : .left
-        value.font = field.number ? .monospacedDigitSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 12.5)
-        value.lineBreakMode = field == .parent ? .byTruncatingMiddle : .byTruncatingTail
         layerContentsRedrawPolicy = .duringViewResize
     }
     required init?(coder: NSCoder) { fatalError() }

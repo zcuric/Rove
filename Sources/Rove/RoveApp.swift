@@ -81,7 +81,12 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 w.cycle(keys.contains(.shift) ? -1 : 1)
                 return nil
             }
-            if keys == .command {
+            if keys == .command, w.dialog == nil, !w.palette.visible {
+                // Both directions use the same path through the active window.
+                if event.keyCode == 126, w.enabled(.up) {
+                    w.pane.up()
+                    return nil
+                }
                 if event.keyCode == 125 {
                     w.openSelection()
                     return nil

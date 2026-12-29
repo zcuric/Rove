@@ -105,8 +105,13 @@ struct Sidebar: View {
                     w.present(.command)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "command").font(.system(size: 13, weight: .medium))
-                        Text("Commands").font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "command")
+                                Text("Commands")
+                            }
+                            Text("Commands")
+                        }.font(.system(size: 13, weight: .medium)).lineLimit(1)
                         Spacer(minLength: 0)
                         KeyCap("⌘K")
                     }.padding(.horizontal, 7).frame(height: 32)

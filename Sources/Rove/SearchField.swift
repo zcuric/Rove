@@ -83,7 +83,7 @@ struct SearchField: NSViewRepresentable {
         }
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
-            w.pane.query = field.stringValue
+            w.pane.editedQuery(field.stringValue)
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             let p = w.pane

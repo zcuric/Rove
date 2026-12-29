@@ -338,6 +338,7 @@ struct RoveQuery {
     unsigned dateMask;
     uint64_t requiredMask;
     uint32_t limit, matched;
+    bool unordered, heapified;
     RoveHit heap[];
 };
 
@@ -496,26 +497,36 @@ static bool better(RoveHit a, RoveHit b) {
     return a.score > b.score || (a.score == b.score && a.row < b.row);
 }
 
-static void retainHit(RoveQuery *query, RoveHit hit) {
-    RoveHit *heap = query->heap;
-    uint32_t i = query->matched++;
-    if (i < query->limit) {
-        while (i && better(heap[(i - 1) / 2], hit)) {
-            heap[i] = heap[(i - 1) / 2];
-            i = (i - 1) / 2;
-        }
-    } else {
-        if (!query->limit || !better(hit, heap[0])) return;
-        i = 0;
-        while (2 * i + 1 < query->limit) {
-            uint32_t child = 2 * i + 1;
-            if (child + 1 < query->limit && better(heap[child], heap[child + 1])) child++;
-            if (!better(hit, heap[child])) break;
-            heap[i] = heap[child];
-            i = child;
-        }
+// Restore a worst-first heap after replacing a node. Each child
+// subtree is already a heap, so only one path needs updating.
+static void sinkHit(RoveHit *heap, uint32_t count, uint32_t i, RoveHit hit) {
+    while (i < count / 2) {
+        uint32_t child = 2 * i + 1;
+        if (child + 1 < count && better(heap[child], heap[child + 1])) child++;
+        if (!better(hit, heap[child])) break;
+        heap[i] = heap[child];
+        i = child;
     }
     heap[i] = hit;
+}
+
+static void retainHit(RoveQuery *query, RoveHit hit) {
+    RoveHit *heap = query->heap;
+    uint32_t i = query->matched++, count = query->limit;
+    // Until the limit, no hit can displace another. Append in scan order
+    // and remember whether the results are already ranked.
+    if (i < count) {
+        if (i && better(hit, heap[i - 1])) query->unordered = true;
+        heap[i] = hit;
+        return;
+    }
+    if (!count) return;
+    if (!query->heapified) {
+        if (!query->unordered && !better(hit, heap[count - 1])) return;
+        for (uint32_t j = count / 2; j > 0; j--) sinkHit(heap, count, j - 1, heap[j - 1]);
+        query->heapified = query->unordered = true;
+    }
+    if (better(hit, heap[0])) sinkHit(heap, count, 0, hit);
 }
 
 void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end,
@@ -566,5 +577,5 @@ void rove_ranked(const RoveQuery *query, RoveHit *out) {
     size_t count = query->matched < query->limit ? query->matched : query->limit;
     if (!count) return;
     memcpy(out, query->heap, count * sizeof(*out));
-    qsort(out, count, sizeof(*out), compareHit);
+    if (query->unordered) qsort(out, count, sizeof(*out), compareHit);
 }

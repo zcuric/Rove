@@ -79,25 +79,34 @@ final class Pane: Identifiable {
     // Reading the current path or search mode must not subscribe every
     // breadcrumb, tab and sidebar row to every character typed.
     private(set) var root: URL
-    private(set) var searching = false
+    private var showingSearch = false
     private var expression = ""
+    // Native typing has already changed the field. Let commands see the
+    // edit immediately, but lay out the scope bar, footer and inspector
+    // with the first matching rows or the slow-search progress indicator.
+    @ObservationIgnored private var pendingQuery: String?
+    var searching: Bool { showingSearch || pendingQuery != nil }
     private var includesChildren = false
     private(set) var flat = false
     private(set) var spot: Location {
-        get { Location(root: root, query: expression, recursive: includesChildren, flat: flat) }
+        get { Location(root: root, query: query, recursive: includesChildren, flat: flat) }
         set {
+            pendingQuery = nil
             if root != newValue.root { root = newValue.root }
             if expression != newValue.query { expression = newValue.query }
             if includesChildren != newValue.recursive { includesChildren = newValue.recursive }
             if flat != newValue.flat { flat = newValue.flat }
             let active = newValue.searching
-            if active != searching { searching = active }
+            if active != showingSearch { showingSearch = active }
         }
     }
     var query: String {
-        get { expression }
+        get {
+            let committed = expression
+            return pendingQuery ?? committed
+        }
         set {
-            guard newValue != expression else { return }
+            guard newValue != query else { return }
             let wasSearching = searching
             spot.query = newValue
             if !wasSearching || !searching { searchOrder = .relevance }
@@ -105,6 +114,18 @@ final class Pane: Identifiable {
             reload(reset: true, typing: true)
         }
     }
+
+    func editedQuery(_ text: String) {
+        guard text != query else { return }
+        guard !recursive, !flat, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            query = text
+            return
+        }
+        if !searching { searchOrder = .relevance }
+        pendingQuery = text
+        reload(reset: true, typing: true)
+    }
+
     var recursive: Bool {
         get { includesChildren }
         set {
@@ -216,6 +237,7 @@ final class Pane: Identifiable {
         get { busy || calculatingMatches }
         set {
             calculatingMatches = false
+            if let text = pendingQuery { spot.query = text }
             busy = newValue
         }
     }

@@ -29,7 +29,8 @@ import Observation
     public func update() async {
         guard result == nil, !Task.isCancelled else { return }
         // Avoid opening a folder for every row passed during key repeat.
-        try? await Task.sleep(for: .milliseconds(version > 0 ? 300 : 55))
+        // The shared queue handles the backoff for repeated changes.
+        if version == 0 { try? await Task.sleep(for: .milliseconds(55)) }
         guard !Task.isCancelled, result == nil else { return }
         await cache.inspect(self)
     }
@@ -109,6 +110,7 @@ public struct FolderInventory: Sendable {
         var progress: FolderSize?
         var error: String?
         var waiters = [UUID: CheckedContinuation<Void, Never>]()
+        var lastChange: ContinuousClock.Instant?
         var retry: ContinuousClock.Instant?
         var delay = 300
         init(_ scope: String) { self.scope = scope }
@@ -132,6 +134,7 @@ public struct FolderInventory: Sendable {
     private var retries = Set<String>()
     private var observers = [UUID: (String) -> Void]()
     private var retryTimer: Task<Void, Never>?
+    private var retryDeadline: ContinuousClock.Instant?
     private var scheduled = false
     private var stamp = 0
     private let capacity: Int
@@ -242,29 +245,30 @@ public struct FolderInventory: Sendable {
     }
 
     private func changed(root: String, paths: [String]?) {
-        guard let scope = scopes[root] else { return }
+        guard let scope = scopes[root], !scope.keys.isEmpty else { return }
         guard let paths, paths.count < 4096 else {
             for path in scope.keys { invalidate(path) }
             return
         }
         var affected = Set<String>()
+        // FSEvents can report the physical path for these macOS aliases.
+        let prefix = root + "/"
+        let alias = prefix.hasPrefix("/tmp/") || prefix.hasPrefix("/var/") || prefix.hasPrefix("/etc/")
         for path in paths {
             var current = path
-            // Events for /tmp and /var arrive under their physical APFS paths.
-            if current.hasPrefix("/private/"), !root.hasPrefix("/private/"),
-                root.hasPrefix("/tmp/") || root.hasPrefix("/var/")
-            {
-                current.removeFirst(8)
-            }
+            if alias && current.hasPrefix("/private/") { current.removeFirst(8) }
             if current == root {
                 affected.formUnion(scope.keys)
                 break
             }
-            while current.count >= root.count {
-                if scope.keys.contains(current) { affected.insert(current) }
-                if current == root || current == "/" { break }
-                current = (current as NSString).deletingLastPathComponent
+            // Shared ancestors were already handled for an earlier event
+            // in this batch. Avoid reconstructing the path through NSString.
+            while true {
+                if scope.keys.contains(current), !affected.insert(current).inserted { break }
+                guard current != root, current != "/", let slash = current.utf8.lastIndex(of: 47) else { break }
+                current = slash == current.startIndex ? "/" : String(current[..<slash])
             }
+            if affected.count == scope.keys.count { break }
         }
         for path in affected { invalidate(path) }
     }
@@ -274,7 +278,7 @@ public struct FolderInventory: Sendable {
     private func store(_ result: FolderSize?, for path: String) {
         let prior = totals[path]
         totals[path] = result
-        guard prior != nil || result != nil, path != "/", let slash = path.lastIndex(of: "/") else { return }
+        guard prior != nil || result != nil, path != "/", let slash = path.utf8.lastIndex(of: 47) else { return }
         let parent = slash == path.startIndex ? "/" : String(path[..<slash])
         var sum = children[parent] ?? Subtotal()
         if let prior {
@@ -300,21 +304,29 @@ public struct FolderInventory: Sendable {
         item.error = nil
         item.meter?.expire()
         notify(path)
-        if wasBusy { item.delay = min(item.delay * 2, 8_000) }
-        item.retry = .now.advanced(by: .milliseconds(item.delay))
-        if wanted(path) {
-            retries.insert(path)
-            scheduleRetry()
-        }
+        // An isolated save can refresh on the next queue turn. Debounce
+        // repeated writes and back off if they interrupt an active walk.
+        let now = ContinuousClock.now
+        let waiting = item.retry.map { $0 > now } ?? false
+        let burst = waiting || (item.lastChange.map { wasBusy || now - $0 < .milliseconds(300) } ?? false)
+        item.lastChange = now
+        if burst && wasBusy { item.delay = min(item.delay * 2, 8_000) }
+        item.retry = burst ? now.advanced(by: .milliseconds(item.delay)) : nil
+        if wanted(path) { retries.insert(path) }
         schedule()
     }
 
-    private func scheduleRetry() {
-        guard retryTimer == nil else { return }
+    // Wake once for the earliest pending retry instead of polling
+    // every directory throughout a backoff period.
+    private func scheduleRetry(at deadline: ContinuousClock.Instant) {
+        if let retryDeadline, retryDeadline <= deadline { return }
+        retryTimer?.cancel()
+        retryDeadline = deadline
         retryTimer = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(310))
+            try? await Task.sleep(until: deadline, tolerance: .milliseconds(10), clock: .continuous)
             guard let self, !Task.isCancelled else { return }
             self.retryTimer = nil
+            self.retryDeadline = nil
             self.schedule()
         }
     }
@@ -353,7 +365,7 @@ public struct FolderInventory: Sendable {
         guard totals[path] == nil, jobs[path] == nil, records[path]?.error == nil else { return false }
         if let until = records[path]?.retry, until > .now {
             retries.insert(path)
-            scheduleRetry()
+            scheduleRetry(at: until)
             return false
         }
         // A background cursor can pass a row that was just invalidated.

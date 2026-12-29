@@ -152,6 +152,9 @@ struct FileList: NSViewRepresentable {
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         let table = FileTable()
+        // A multi-column list has dozens of small label views. Draw the
+        // visible cells into the table's backing layer in one transaction.
+        table.canDrawSubviewsIntoLayer = !namesOnly
         scroll.hasHorizontalScroller = true
         table.allowsColumnResizing = true
         table.pane = pane

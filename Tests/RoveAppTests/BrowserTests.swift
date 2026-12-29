@@ -304,6 +304,45 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(p.rows.first?.name, "contents.bin")
     }
 
+    @MainActor func testNativeEditsCanBeReplacedBeforeResultsArrive() async throws {
+        let w = Workspace(root: root)
+        let p = w.pane
+        p.start()
+        defer { p.leave() }
+        try await eventually { p.rows.count == 4 && !p.loading }
+
+        p.editedQuery("Imag")
+        XCTAssertTrue(p.searching)
+        XCTAssertEqual(p.query, "Imag")
+        XCTAssertEqual(p.spot.query, "Imag")
+        p.whenSearchReady { XCTFail("An earlier edit should not run") }
+        p.editedQuery("Images")
+        XCTAssertEqual(p.query, "Images")
+        p.moveResult(1)
+        var opened: String?
+        p.whenSearchReady { opened = p.firstSelected?.name }
+        try await eventually { !p.loading && opened == "Images" }
+        XCTAssertEqual(p.query, "Images")
+
+        p.editedQuery("Big")
+        p.query = "Tiny"
+        try await eventually { !p.loading && p.firstSelected?.name == "Tiny" }
+        XCTAssertEqual(p.spot.query, "Tiny")
+        p.editedQuery("Imag")
+        p.editedQuery("")
+        try await eventually { !p.loading && p.rows.count == 4 }
+        XCTAssertFalse(p.searching)
+        XCTAssertEqual(p.query, "")
+        p.editedQuery("Images")
+        p.go(folders[0])
+        try await eventually { !p.loading && p.root == self.folders[0] }
+        XCTAssertFalse(p.searching)
+        XCTAssertEqual(p.query, "")
+        p.back()
+        try await eventually { !p.loading && p.firstSelected?.name == "Images" }
+        XCTAssertEqual(p.query, "Images")
+    }
+
     @MainActor func testTypingAndImmediatelyPressingArrowAndReturnUsesNewResults() async throws {
         let w = Workspace(root: root)
         let p = w.pane

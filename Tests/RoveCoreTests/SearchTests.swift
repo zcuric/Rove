@@ -194,6 +194,31 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(small.entries.count, 2)
     }
 
+    func testRankingLimitPreservesFullOrderForTiesAndLaterHits() throws {
+        for i in 0..<384 {
+            let code = String(format: "%04d", i)
+            let prefix = ["a-p-h-o-t-o", "Photo", "A Photo", "zzzphoto"][i % 4]
+            try file("\(prefix)-\(code).txt")
+        }
+        let listing = try index.list(root, hidden: true)
+        for query in ["ext:txt", "photo", "pht", "photo-02", "absent"] {
+            func matches(_ limit: Int) throws -> SearchSnapshot {
+                try index.search(root, query: query, hidden: true, recursive: false, limit: limit) { _ in }
+            }
+            let complete = try matches(listing.count)
+            if query == "ext:txt" { XCTAssertEqual(complete.entries, listing) }
+            if query == "photo" {
+                XCTAssertEqual(complete.matched, listing.count)
+                XCTAssertTrue(complete.entries.prefix(96).allSatisfy { $0.name.hasPrefix("Photo-") })
+            }
+            for limit in [1, 2, 7, 64, 95, 96, 97, 255, 383, 384] {
+                let limited = try matches(limit)
+                XCTAssertEqual(limited.matched, complete.matched)
+                XCTAssertEqual(limited.entries, Array(complete.entries.prefix(limit)))
+            }
+        }
+    }
+
     func testNaturalKeysKeepNumberBoundariesAndFullNameTieBreakers() {
         let shared = String(repeating: "Library ", count: 6)
         func check(_ names: [String]) {

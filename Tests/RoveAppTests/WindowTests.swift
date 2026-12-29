@@ -123,6 +123,11 @@ final class WindowTests: XCTestCase {
         try await shot("12b-inspector-monthly")
         XCTAssertEqual(p.firstSelected?.name, "Report-B.md")
         p.selection = initialSelection
+        func headerFrame() throws -> NSRect {
+            let header = try XCTUnwrap(table.headerView)
+            return header.convert(header.bounds, to: nil)
+        }
+        let idleHeader = try headerFrame()
         let idleFrame = searchFrame()
         w.perform(.search)
         try await shot("13-search-focus")
@@ -135,6 +140,15 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(p.rows.count, 2)
         XCTAssertFalse(p.recursive)
         XCTAssertEqual(search.stringValue, "Report")
+        XCTAssertEqual(try headerFrame(), idleHeader)
+        window.setContentSize(NSSize(width: 930, height: size.height))
+        try await shot("14b-search-narrow")
+        XCTAssertEqual(try headerFrame().maxY, idleHeader.maxY, accuracy: 1)
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(search.stringValue, "Report")
+        window.setContentSize(size)
+        try await shot("14c-search-restored")
+        XCTAssertEqual(try headerFrame(), idleHeader)
         // Exercise the real field editor and AppKit views. A correct data source
         // can still leave a recycled cell showing the previous match.
         func checkResults(_ query: String, _ names: Set<String>) async throws {
@@ -170,6 +184,15 @@ final class WindowTests: XCTestCase {
         try await checkResults("Report-A", ["Report-A.md"])
         try await checkResults("text:Weekly", ["Report-A.md"])
         try await checkResults("Report-XYZ", [])
+        // A filter or saved search can replace the expression while the
+        // native editor is still active. Typing afterwards must replace it.
+        p.query = "Report-B"
+        try await eventually {
+            !p.loading && editor.string == p.query && search.stringValue == p.query
+                && p.firstSelected?.name == "Report-B.md"
+        }
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertGreaterThan(typingFrame.width, 90)
         try await checkResults("Report", ["Report-A.md", "Report-B.md"])
         editor.setSelectedRange(NSRange(location: 1, length: 3))
         w.palette.show(.command)

@@ -17,6 +17,44 @@ final class FolderCacheTests: XCTestCase {
         XCTAssertEqual(meter.result?.bytes, 64)
     }
 
+    @MainActor func testBurstOfWritesSettlesAtTheLatestSizeWithoutRecountingSiblings() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let changed = root.appendingPathComponent("\u{301}Éléments", isDirectory: true)
+        let stable = root.appendingPathComponent("Unchanged", isDirectory: true)
+        let branch = changed.appendingPathComponent("nested", isDirectory: true)
+        try fm.createDirectory(at: branch, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: stable, withIntermediateDirectories: false)
+        // The first scalar can combine with the preceding slash in a Swift String.
+        let file = branch.appendingPathComponent("\u{301}latest")
+        try Data(count: 2).write(to: file)
+        try Data(count: 5).write(to: stable.appendingPathComponent("original"))
+        try await Task.sleep(for: .milliseconds(350))
+        let cache = FolderSizeCache(parallelism: 1)
+        let id = UUID()
+        defer { cache.untrack(id) }
+        let rows = FolderInventory(paths: [changed.path, stable.path])
+        var stableCount = 0
+        cache.track(id, root: root, inventory: rows, visible: [changed.path]) { path in
+            if path == stable.path, cache.totals[path] != nil { stableCount += 1 }
+        }
+        let parent = cache.meter(for: root)
+        let inspector = cache.meter(for: changed)
+        for _ in 0..<150 where parent.completedChildBytes != 7 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(inspector.result?.bytes, 2)
+        XCTAssertEqual(stableCount, 1)
+        for size in 101...109 {
+            try Data(count: size).write(to: file)
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        for _ in 0..<200 where inspector.result?.bytes != 109 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(cache.totals[changed.path]?.bytes, 109)
+        XCTAssertEqual(inspector.result?.bytes, 109)
+        XCTAssertEqual(parent.completedChildBytes, 114)
+        XCTAssertEqual(stableCount, 1)
+    }
+
     @MainActor func testWarmHitAndNestedChange() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let folder = root.appendingPathComponent("nested", isDirectory: true)
@@ -115,7 +153,7 @@ final class FolderCacheTests: XCTestCase {
         try fm.createDirectory(at: child, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         try Data(count: 55).write(to: child.appendingPathComponent("value"))
-        // Drain file creation events before isolating the single invalidation.
+        // Drain file creation events before isolating the two invalidations.
         try await Task.sleep(for: .milliseconds(300))
         let store = FolderSizeCache(parallelism: 1)
         let id = UUID()
@@ -125,6 +163,7 @@ final class FolderCacheTests: XCTestCase {
         store.track(id, root: root, inventory: FolderInventory(paths: [child.path]), visible: []) { _ in }
         // Force a retry while the cursor is about to pass a background row.
         // The parent could otherwise walk the same subtree before its retry.
+        item.invalidate()
         item.invalidate()
         let request = Task { await parent.update() }
         defer { request.cancel() }

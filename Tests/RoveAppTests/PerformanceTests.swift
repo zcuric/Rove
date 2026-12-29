@@ -92,12 +92,19 @@ final class PerformanceTests: XCTestCase {
         var first24 = 0.0
         var complete = 0.0
         var waiting = Set(visible)
+        let watched = try XCTUnwrap(folders.last)
+        let keyToWatch = watched.path
+        var expected: Int64 = 0
+        var observed: ContinuousClock.Instant?
         cache.track(id, root: root, inventory: inventory, visible: visible) { key in
             // Concurrent walks may finish in a different order than they start.
             if cache.totals[key] != nil, waiting.remove(key) != nil, waiting.isEmpty {
                 first24 = (CFAbsoluteTimeGetCurrent() - start) * 1000
             }
-            if cache.totals.count == 1000 { complete = (CFAbsoluteTimeGetCurrent() - start) * 1000 }
+            if cache.totals.count == 1000, complete == 0 { complete = (CFAbsoluteTimeGetCurrent() - start) * 1000 }
+            if key == keyToWatch, observed == nil, cache.totals[key]?.bytes == expected {
+                observed = .now
+            }
         }
         try await eventually(10) { complete > 0 }
         XCTAssertTrue(waiting.isEmpty)
@@ -109,5 +116,25 @@ final class PerformanceTests: XCTestCase {
         print(
             "1000 folders with one file. First 24 visible \(first24) ms, all \(complete) ms, 24 inspector cache hits \(warmDuration) ms"
         )
+        // Include the write and the real file event. Record completion in
+        // the cache callback so the test polling interval adds no latency.
+        let inspector = cache.meter(for: watched)
+        let parent = cache.meter(for: root)
+        var samples = [Double]()
+        for count in 13...17 {
+            try await Task.sleep(for: .milliseconds(500))
+            try await eventually(5) { cache.totals.count == 1000 }
+            let bytes = Data(count: count)
+            expected = Int64(count)
+            observed = nil
+            let save = ContinuousClock.now
+            try bytes.write(to: watched.appendingPathComponent("data"))
+            try await eventually(5) { observed != nil }
+            let elapsed = save.duration(to: try XCTUnwrap(observed)).components
+            samples.append(Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15)
+            XCTAssertEqual(inspector.result?.bytes, expected)
+            XCTAssertEqual(parent.completedChildBytes, 999 * 12 + expected)
+        }
+        print("Five isolated saves to visible folder. Cache refresh median \(samples.sorted()[2]) ms")
     }
 }

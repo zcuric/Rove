@@ -224,6 +224,11 @@ struct PathBar: View {
     let w: Workspace
     let pane: Pane
     var split: Bool { w.page.right != nil }
+    // Keep the table and its header stationary when typing. A split pane
+    // or hidden path bar still gets its own search controls.
+    private var inlineSearch: Bool {
+        !split && w.preferences.pathBar && pane.searching && !pane.flat
+    }
     var body: some View {
         if w.preferences.pathBar {
             HStack(spacing: 2) {
@@ -246,7 +251,27 @@ struct PathBar: View {
                     pane.activate()
                     w.toggleHidden()
                 }
-                if !split {
+                if inlineSearch {
+                    ViewThatFits(in: .horizontal) {
+                        scopePicker.fixedSize()
+                        Menu {
+                            Picker("Scope", selection: scope) {
+                                Text("This folder").tag(false)
+                                Text("Subfolders").tag(true)
+                            }.pickerStyle(.inline)
+                        } label: {
+                            Image(systemName: pane.recursive ? "square.stack.3d.down.right" : "folder")
+                                .frame(width: 20, height: 24)
+                        }
+                        .menuStyle(.borderlessButton).fixedSize()
+                        .accessibilityLabel("Search scope")
+                        .accessibilityValue(pane.recursive ? "Subfolders" : "This folder")
+                        .help(pane.recursive ? "Searching subfolders" : "Searching this folder")
+                    }
+                    .font(.system(size: 12)).padding(.horizontal, 4)
+                    saveSearch
+                    sortMenu
+                } else if !split {
                     Tool("folder.badge.plus", "New folder   ⇧⌘N", size: 15) { w.present(.newFolder) }
                     sortMenu
                     Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
@@ -268,27 +293,40 @@ struct PathBar: View {
                     if split && w.pane === pane { Color.tint.frame(height: 2) } else { Rule() }
                 }.simultaneousGesture(TapGesture().onEnded { pane.activate() })
         }
-        if pane.searching {
+        if pane.searching && !inlineSearch {
             HStack(spacing: 9) {
                 if pane.flat {
                     Label("All descendants", systemImage: "square.stack.3d.down.right").lineLimit(1)
                 } else {
-                    Picker("Scope", selection: Binding(get: { pane.recursive }, set: { pane.recursive = $0 })) {
-                        Text("This folder").tag(false)
-                        Text("Subfolders").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 175)
+                    scopePicker
                 }
                 Spacer()
                 if !split { Text("Sorted by " + pane.sort.rawValue.lowercased()).foregroundStyle(Color.muted) }
-                Tool("bookmark", "Save search   ⌘S", size: 13, width: 24) {
-                    pane.activate()
-                    w.saveSearch()
-                }
+                saveSearch
                 Tool("xmark", "End search", size: 11, width: 24) { pane.clearSearch() }
             }.font(.system(size: 12)).padding(.horizontal, 13).frame(height: 39).background(Color.chrome)
             Rule()
         }
     }
+
+    private var saveSearch: some View {
+        Tool("bookmark", "Save search   ⌘S", size: 13, width: 24) {
+            pane.activate()
+            w.saveSearch()
+        }
+    }
+
+    private var scope: Binding<Bool> {
+        Binding(get: { pane.recursive }, set: { pane.recursive = $0 })
+    }
+
+    private var scopePicker: some View {
+        Picker("Scope", selection: scope) {
+            Text("This folder").tag(false)
+            Text("Subfolders").tag(true)
+        }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 175)
+    }
+
     @ViewBuilder private func history(forward: Bool) -> some View {
         let stack = forward ? pane.future : pane.past
         ForEach(0..<min(stack.count, 30), id: \.self) { i in
@@ -313,7 +351,7 @@ struct PathBar: View {
     private var breadcrumbs: some View {
         let parts = ancestors
         return HStack(spacing: 3) {
-            let count = split ? 1 : 4
+            let count = split || inlineSearch ? 1 : 4
             if parts.count > count || split {
                 Menu {
                     ForEach(parts.reversed(), id: \.path) { url in
@@ -398,7 +436,8 @@ struct PathBar: View {
         } label: {
             Image(systemName: "arrow.up.arrow.down").font(.system(size: 14)).frame(width: 28, height: 28)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Sort items")
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(pane.searching ? "Sorted by " + pane.sort.rawValue.lowercased() : "Sort items")
     }
     private var moreMenu: some View {
         Menu {
@@ -406,6 +445,9 @@ struct PathBar: View {
             Divider()
             if split {
                 actions([.up, .list, .grid, .columnsView, .galleryView, .switchPane, .compare])
+                Divider()
+            } else if inlineSearch {
+                actions([.list, .grid, .columnsView, .galleryView])
                 Divider()
             }
             actions([.pin, .jump, .copyPath, .console, .terminal, .reveal])
