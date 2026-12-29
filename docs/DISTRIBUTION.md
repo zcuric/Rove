@@ -1,12 +1,12 @@
 # Packaging Rove for macOS
 
-The download in [v0.1.0-beta](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta) is an ad hoc signed universal build. It has no Developer ID signature or Apple notarization ticket. Gatekeeper can block downloaded applications in this state. Review [Apple’s guidance](https://support.apple.com/en-us/102445), or build from source on your own Mac.
+The download in [v0.1.0-beta.23](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.23) is an ad hoc signed universal build. It has no Developer ID signature or Apple notarization ticket. Gatekeeper can block downloaded applications in this state. Review [Apple’s guidance](https://support.apple.com/en-us/102445), or build from source on your own Mac.
 
 ## Version numbers
 
-The 0.1.0 beta download is build 20. Builds 16 through 19 were internal tests of the same version. The first public tags used internal prototype numbers. They remain available, including [v4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1), which was build 14. The app identifier stays the same. Quit the old app and replace it in place.
+The current 0.1.0 beta download is build 23. [Build 20](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta) remains available. Build 21 fixed a crash at the end of a drag. Build 22 added tab docking, the document reader and a fix for blank hidden rows. Build 23 includes these changes and moves folder monitoring off the main thread. The first public tags used internal prototype numbers. They remain available, including [v4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1), which was build 14. The app identifier stays the same. Quit the old app and replace it in place.
 
-Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. For 0.1.0 beta the Git tag is **v0.1.0-beta** and GitHub marks it as a prerelease.
+Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. Publish each subsequent beta as a separate GitHub prerelease, such as **v0.1.0-beta.23**, to keep previous tags and downloads intact.
 
 ## Build and install locally
 

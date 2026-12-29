@@ -1,0 +1,58 @@
+namespace probe
+
+// Inputs are pre-folded ASCII filenames and a nonempty ASCII query.
+priv fn boundary(s: [u8], i: u64) -> bool {
+    if i == 0 { return true }
+    let b = s[i-1]
+    b == 32 || b == 45 || b == 95 || b == 46 || b == 40 || b == 91 || b == 43 || b == 47
+}
+
+priv fn initials(s: [u8], q: [u8]) -> bool {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if s[i] == q[n] && boundary(s, i) {
+            n = n + 1
+            if n == q.len() { return true }
+        }
+    }
+    false
+}
+
+priv fn score(s: [u8], q: [u8], mask: u32, starts: u32) -> i32 {
+    if q.len() > s.len() { return -1 }
+    let limit = s.len() - q.len() + 1
+    let start = if s[0] == q[0] { 0 } else { s.find_byte(0, limit, q[0]) }
+    if start == limit { return -1 }
+    let i = start
+    loop {
+        if q.len() == 1 || (s[i+1] == q[1] && s[i..i+q.len()] == q) {
+            if i == 0 { return if q.len() == s.len() { 12000 } else { 10000 } }
+            let base: i32 = if boundary(s, i) { 8000 } else { 6000 }
+            return base - i.to_i32()
+        }
+        i = s.find_byte(i+1, limit, q[0])
+        if i == limit { break }
+    }
+    let pos = start + 1
+    for byte in q[1..] {
+        let hit = s.find_byte(pos, s.len(), byte)
+        if hit == s.len() { return -1 }
+        pos = hit + 1
+    }
+    let gap = (pos - q.len()).to_i32()
+    let bonus: i32 = if s[0] == q[0] { 300 } else { 0 }
+    if mask != 0 && (mask & starts) == mask && initials(s, q) {
+        bonus = bonus + 1000
+    }
+    4000 + bonus - gap
+}
+
+@export("blood_scores")
+pub fn scores(rows: [u8], meta: [u32], term: [u8], mask: u32, mut out: [i32]) -> u64 {
+    for i in 0..out.len() {
+        let start = meta[2*i].to_u64()
+        let end = meta[2*i+2].to_u64() - 1
+        out[i] = score(rows[start..end], term, mask, meta[2*i+1])
+    }
+    out.len()
+}
