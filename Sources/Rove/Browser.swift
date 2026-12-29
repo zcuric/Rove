@@ -114,15 +114,18 @@ final class Pane: Identifiable {
         }
     }
 
-    func editedQuery(_ text: String) {
-        guard text != query else { return }
+    @discardableResult
+    func editedQuery(_ text: String) -> SearchDelivery? {
+        guard text != query else { return nil }
         guard !recursive, !flat, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             query = text
-            return
+            return nil
         }
         if !searching { searchOrder = .relevance }
         pendingQuery = text
-        reload(reset: true, typing: true)
+        let delivery = SearchDelivery()
+        reload(reset: true, typing: true, delivery: delivery)
+        return delivery
     }
 
     var recursive: Bool {
@@ -705,7 +708,7 @@ final class Pane: Identifiable {
 
     func reload(
         reset: Bool = false, typing: Bool = false, invalidate: Bool = false, select: [URL]? = nil,
-        disclosure: Bool = false
+        disclosure: Bool = false, delivery: SearchDelivery? = nil
     ) {
         work?.cancel()
         reordering?.cancel()
@@ -795,7 +798,7 @@ final class Pane: Identifiable {
                 ? priorInventory
                 : FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
             guard !Task.isCancelled else { return }
-            Task { @MainActor [weak self] in
+            let apply: SearchDelivery.Update = { [weak self] in
                 guard let self, self.requestID == token, self.loading else { return }
                 let keep = Set(select?.map(\.path) ?? self.selected.map(\.id))
                 let nextSelection: IndexSet
@@ -850,6 +853,11 @@ final class Pane: Identifiable {
                     self.submit = nil
                     opening?()
                 }
+            }
+            if done, let delivery {
+                delivery.post(apply)
+            } else {
+                Task { @MainActor in apply() }
             }
         }
         work = Task.detached(priority: .userInitiated) { [weak self] in

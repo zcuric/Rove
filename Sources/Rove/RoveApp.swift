@@ -5,6 +5,14 @@ import SwiftUI
 /// when the shared text editor or a terminal is first responder.
 final class RoveWindow: NSWindow, NSServicesMenuRequestor {
     weak var workspace: Workspace?
+    weak var pendingSearch: SearchDelivery?
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        guard event.type == .keyDown, let delivery = pendingSearch else { return }
+        pendingSearch = nil
+        delivery.deliverIfReady()
+    }
 
     override func validRequestor(
         forSendType sendType: NSPasteboard.PasteboardType?,

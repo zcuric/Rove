@@ -1,4 +1,30 @@
 import SwiftUI
+import os
+
+/// A fast indexed search can finish while AppKit is still handling the key.
+/// Offer that result once, at the end of the event or on the main queue.
+/// Both paths run the same request and selection checks in Pane.
+final class SearchDelivery: Sendable {
+    typealias Update = @MainActor @Sendable () -> Void
+    private let ready = OSAllocatedUnfairLock<Update?>(initialState: nil)
+
+    func post(_ update: @escaping Update) {
+        ready.withLock { $0 = update }
+        // Also covers paste, dictation and edits outside a keyboard event.
+        DispatchQueue.main.async { self.deliverIfReady() }
+    }
+
+    @MainActor func deliverIfReady() {
+        // Don't wait for the worker. Take the closure out before calling it
+        // since drawing a table can itself cause another window event.
+        let update =
+            ready.withLockIfAvailable { value -> Update? in
+                defer { value = nil }
+                return value
+            } ?? nil
+        update?()
+    }
+}
 
 /// A non-delayed native field. Hand the original key event to the field editor
 /// so keyboard layouts, composed characters and input methods work normally.
@@ -40,9 +66,24 @@ final class SearchInput: NSTextField {
 struct SearchField: NSViewRepresentable {
     let w: Workspace
     @Binding var focused: Bool
-    func makeCoordinator() -> Coordinator { Coordinator(w, $focused) }
-    func makeNSView(context: Context) -> SearchInput {
+
+    // The toolbar sets the available width. Keep text width changes inside
+    // the field so SwiftUI can reuse the toolbar layout while typing.
+    final class Host: NSView {
         let field = SearchInput()
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            field.frame = bounds
+            field.autoresizingMask = [.width, .height]
+            addSubview(field)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(w, $focused) }
+    func makeNSView(context: Context) -> Host {
+        let host = Host(frame: .zero)
+        let field = host.field
         field.delegate = context.coordinator
         field.onFocus = { [weak coordinator = context.coordinator] active in
             // AppKit can transfer the field editor during a SwiftUI pane swap.
@@ -58,13 +99,12 @@ struct SearchField: NSViewRepresentable {
         field.textColor = .ink
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingHead
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setAccessibilityLabel("Search current folder")
         w.searchField = field
-        return field
+        return host
     }
-    func updateNSView(_ field: SearchInput, context: Context) {
+    func updateNSView(_ host: Host, context: Context) {
+        let field = host.field
         let p = w.pane
         if field.stringValue != p.query { field.stringValue = p.query }
         let title = "Search " + p.root.displayName
@@ -83,7 +123,8 @@ struct SearchField: NSViewRepresentable {
         }
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
-            w.pane.editedQuery(field.stringValue)
+            let delivery = w.pane.editedQuery(field.stringValue)
+            (field.window as? RoveWindow)?.pendingSearch = delivery
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
             let p = w.pane

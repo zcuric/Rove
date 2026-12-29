@@ -304,6 +304,65 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(p.rows.first?.name, "contents.bin")
     }
 
+    @MainActor func testCompletedSearchCanDisplayBeforeTheQueuedCallbackExactlyOnce() async {
+        let delivery = SearchDelivery()
+        var updates = 0
+        delivery.post {
+            updates += 1
+            delivery.deliverIfReady()  // Reentrant drawing must not apply the same rows twice.
+        }
+        XCTAssertEqual(updates, 0)
+        delivery.deliverIfReady()
+        XCTAssertEqual(updates, 1)
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(updates, 1)
+    }
+
+    @MainActor func testWorkerCanFinishBeforeDuringOrAfterKeyHandling() async {
+        let deliveries = (0..<256).map { _ in SearchDelivery() }
+        var updates = [Int](repeating: 0, count: deliveries.count)
+        let actions = deliveries.indices.map { index -> SearchDelivery.Update in
+            { updates[index] += 1 }
+        }
+        // The first group finishes handling input before the worker starts.
+        // Race the remaining calls against the worker in reverse order.
+        for delivery in deliveries.prefix(64) { delivery.deliverIfReady() }
+        let worker = Task.detached {
+            for index in deliveries.indices { deliveries[index].post(actions[index]) }
+        }
+        for delivery in deliveries.dropFirst(64).reversed() { delivery.deliverIfReady() }
+        await worker.value
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(updates, [Int](repeating: 1, count: deliveries.count))
+    }
+
+    @MainActor func testPendingKeyCannotOpenAReplacedOrCancelledResult() async throws {
+        let w = Workspace(root: root)
+        let p = w.pane
+        p.start()
+        defer { p.leave() }
+        try await eventually { p.rows.count == 4 && !p.loading }
+
+        let stale = try XCTUnwrap(p.editedQuery("Tiny"))
+        p.whenSearchReady { XCTFail("Opened the previous query") }
+        let current = try XCTUnwrap(p.editedQuery("kind:folder"))
+        var opened = [String]()
+        p.moveResult(1)
+        p.whenSearchReady { opened.append(p.firstSelected?.name ?? "") }
+        stale.deliverIfReady()
+        current.deliverIfReady()
+        try await eventually { !p.loading && p.rows.count == 3 }
+        XCTAssertEqual(p.selection, [1])
+        XCTAssertEqual(opened, [p.rows[1].name])
+
+        let cancelled = try XCTUnwrap(p.editedQuery("Images"))
+        p.whenSearchReady { XCTFail("Opened a cancelled query") }
+        p.clearSearch()
+        cancelled.deliverIfReady()
+        try await eventually { !p.loading && !p.searching && p.rows.count == 4 }
+        XCTAssertTrue(p.selection.isEmpty)
+    }
+
     @MainActor func testNativeEditsCanBeReplacedBeforeResultsArrive() async throws {
         let w = Workspace(root: root)
         let p = w.pane
