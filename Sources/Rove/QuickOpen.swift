@@ -4,7 +4,7 @@ import RoveCore
 /// One picker belongs to the pane that opened it. File rows, the text field
 /// and the overlay live in CommandPalette. Only this request state is new.
 @MainActor final class QuickOpenSession {
-    enum Action { case open, reveal }
+    enum Action { case open, reveal, right, below }
     static let limit = 200
 
     let pane: Pane

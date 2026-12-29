@@ -73,6 +73,52 @@ final class HistoryWindowTests: XCTestCase {
         try await exercise(w, child, window)
     }
 
+    @MainActor func testHiddenFilesInStackedPanesAndAfterSwapping() async throws {
+        try await withLists { w, child, window in
+            let stored = defaults.object(forKey: "hidden")
+            defer { defaults.set(stored, forKey: "hidden") }
+            let upper = w.pane
+            try Data(count: 12).write(to: upper.root.appendingPathComponent(".localized"))
+            try Data(count: 34).write(to: child.appendingPathComponent(".DS_Store"))
+            w.split(child, stacked: true)
+            let lower = w.pane
+            defer { lower.leave() }
+            if lower.hidden { lower.hidden = false }
+            try await eventually(5) { lower.rows.count == 72 && !lower.loading }
+            w.toggleHidden()
+            try await eventually(5) {
+                upper.rows.count == 2 && lower.rows.count == 73
+                    && (lower.listView as? FileTable)?.numberOfRows == 73
+            }
+            for pass in 0..<2 {
+                if pass == 1 {
+                    w.swapPanes()
+                    try await eventually(5) {
+                        guard let top = lower.listView, let bottom = upper.listView else { return false }
+                        let topY = top.convert(top.visibleRect, to: nil).midY
+                        return topY > bottom.convert(bottom.visibleRect, to: nil).midY
+                    }
+                    XCTAssertTrue(upper.displayed && lower.displayed)
+                }
+                for pane in [upper, lower] {
+                    let row = try XCTUnwrap(pane.rows.firstIndex { $0.name.hasPrefix(".") })
+                    let table = try XCTUnwrap(pane.listView as? FileTable)
+                    table.scrollRowToVisible(row)
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    XCTAssertTrue(table.canDrawSubviewsIntoLayer)
+                    for column in table.tableColumns.indices {
+                        let cell = try XCTUnwrap(table.view(atColumn: column, row: row, makeIfNecessary: true))
+                        XCTAssertEqual(cell.alphaValue, 1)
+                        XCTAssertFalse(cell.isHidden)
+                        if let name = cell as? NameCell { XCTAssertEqual(name.name.stringValue, pane.rows[row].name) }
+                    }
+                }
+            }
+            w.toggleHidden()
+            try await eventually(5) { upper.rows.count == 1 && lower.rows.count == 72 }
+        }
+    }
+
     @MainActor func testClickDuringRefreshIsAcceptedOnlyForTheSameFile() async throws {
         try await withLists { w, child, _ in
             let p = w.pane

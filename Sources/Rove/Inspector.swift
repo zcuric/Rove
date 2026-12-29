@@ -117,11 +117,14 @@ private struct Details: View {
                             .clipped().background(Color.canvas, in: RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.line)).padding(.top, 20)
                     } else {
-                        Image(nsImage: thumbnail ?? cached ?? Icons.icon(
-                            url, folder: folder, detailed: !photo, modified: entry?.modified))
-                            .resizable().interpolation(.high).scaledToFit()
-                            .frame(maxWidth: .infinity).frame(height: photo || thumbnail != nil ? 171 : 144)
-                            .padding(.top, 20).shadow(color: .black.opacity(0.12), radius: 5, y: 4)
+                        Image(
+                            nsImage: thumbnail ?? cached
+                                ?? Icons.icon(
+                                    url, folder: folder, detailed: !photo, modified: entry?.modified)
+                        )
+                        .resizable().interpolation(.high).scaledToFit()
+                        .frame(maxWidth: .infinity).frame(height: photo || thumbnail != nil ? 171 : 144)
+                        .padding(.top, 20).shadow(color: .black.opacity(0.12), radius: 5, y: 4)
                     }
                 }.buttonStyle(.plain).help("Quick Look")
             }
@@ -271,26 +274,16 @@ private struct Details: View {
         }
         let staged = hasStage
         let loadTags = entry != nil
+        let entry = entry
         let work = Task.detached(priority: .utility) {
             if showChildren { try? await Task.sleep(for: .milliseconds(18)) }
             try Task.checkCancellation()
-            var keys: Set<URLResourceKey> = [
-                .creationDateKey, .contentModificationDateKey, .isRegularFileKey, .isUbiquitousItemKey,
-            ]
+            var keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey]
             if loadTags { keys.insert(.tagNamesKey) }
             let resource = try? url.resourceValues(forKeys: keys)
             var excerpt: String?
-            if !showChildren, !staged, resource?.isRegularFile == true, resource?.isUbiquitousItem != true,
-                [
-                    "txt", "md", "swift", "cpp", "c", "h", "rs", "go", "json", "csv", "xml", "html", "css", "ts", "js",
-                    "py", "log", "sh", "yaml",
-                ].contains(url.pathExtension.lowercased()),
-                let stream = try? FileHandle(forReadingFrom: url)
-            {
-                defer { try? stream.close() }
-                if let data = try? stream.read(upToCount: 2048), !data.isEmpty, !data.contains(0) {
-                    excerpt = String(decoding: data, as: UTF8.self)
-                }
+            if let entry, !showChildren, !staged {
+                excerpt = await DocumentReader.excerpt(entry)
             }
             return (resource?.creationDate, resource?.contentModificationDate, excerpt, resource?.tagNames ?? [])
         }

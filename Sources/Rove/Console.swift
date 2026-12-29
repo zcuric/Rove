@@ -92,7 +92,9 @@ private struct SessionSurface: NSViewRepresentable {
                 self.layoutSubtreeIfNeeded()
                 active.start()
                 active.view.setSurfaceVisible(true)
-                if workspace.assistant == nil && !workspace.palette.visible && workspace.gallery == nil {
+                if workspace.assistant == nil && !workspace.palette.visible && workspace.gallery == nil
+                    && workspace.reader == nil
+                {
                     active.focus()
                 }
             }

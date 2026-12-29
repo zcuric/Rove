@@ -39,8 +39,8 @@ extension BrowserTests {
         table.pane = active.active
         let drag = FolderDrag()
         defer { drag.draggingPasteboard.releaseGlobally() }
-        let payload = try JSONEncoder().encode(BarItem(active.id))
-        XCTAssertTrue(drag.draggingPasteboard.setData(payload, forType: .init("local.rove.bar-item")))
+        let payload = try JSONEncoder().encode(DraggedTab(id: active.id))
+        XCTAssertTrue(drag.draggingPasteboard.setData(payload, forType: .init(DraggedTab.type.identifier)))
 
         // AppKit can notify the list at the end of a drag even when the
         // tab bar handled the drop and no file operation was requested.

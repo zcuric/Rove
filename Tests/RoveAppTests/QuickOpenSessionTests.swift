@@ -26,6 +26,88 @@ final class QuickOpenSessionTests: XCTestCase {
         return w
     }
 
+    @MainActor func testQuickOpenPreviewIsOptInAndTracksNewResultsAtTheSameIndex() async throws {
+        let w = try await start()
+        defer { w.pane.leave() }
+        let picker = w.palette
+        let key = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0, windowNumber: 0, context: nil,
+                characters: "/", charactersIgnoringModifiers: "/", isARepeat: false, keyCode: 44))
+        picker.show(.quickOpen, query: "first.md")
+        try await eventually { picker.picker?.ready == true }
+        XCTAssertNil(picker.previewEntry)
+        XCTAssertTrue(picker.handleKey(key, flags: .control))
+        XCTAssertEqual(picker.previewEntry?.name, "First.md")
+        picker.filter("src/qo")
+        try await eventually { picker.previewEntry?.name == "QuickOpen.swift" }
+        picker.filter("nothing-matches")
+        try await eventually { picker.picker?.ready == true && picker.previewEntry == nil }
+        picker.dismiss()
+        picker.show(.command)
+        XCTAssertFalse(picker.handleKey(key, flags: .control))
+        picker.dismiss()
+        picker.show(.quickOpen)
+        XCTAssertNil(picker.previewEntry)
+        picker.dismiss()
+    }
+
+    @MainActor func testQuickOpenSplitQueuingAndFileRevealPreserveTheOrigin() async throws {
+        let w = try await start()
+        let origin = w.pane
+        defer { origin.leave() }
+        origin.selection = IndexSet(integer: 1)
+        let previous = origin.firstSelected
+        let picker = w.palette
+        picker.show(.quickOpen, query: "src/qo")
+        picker.choose(picker.selectedRow, action: .right)
+        try await eventually { !picker.visible && w.page.right != nil }
+        let other = w.pane
+        XCTAssertTrue(w.page.left === origin)
+        XCTAssertTrue(w.page.right === other)
+        XCTAssertFalse(w.page.stacked)
+        XCTAssertEqual(other.root.path, source.path)
+        other.start()
+        defer { other.leave() }
+        try await eventually { !other.loading && other.firstSelected?.name == "QuickOpen.swift" }
+        XCTAssertEqual(origin.firstSelected, previous)
+        XCTAssertEqual(origin.root, root)
+
+        // Re-use the other side. The original picker pane stays on top.
+        picker.show(.quickOpen, query: "first")
+        picker.choose(picker.selectedRow, action: .below)
+        try await eventually { !picker.visible && !w.pane.loading && w.pane.firstSelected?.name == "First.md" }
+        XCTAssertTrue(w.page.stacked)
+        XCTAssertTrue(w.page.left === other)
+        XCTAssertTrue(w.page.right === origin)
+        XCTAssertTrue(w.pane === origin)
+        XCTAssertEqual(other.firstSelected?.name, "QuickOpen.swift")
+        XCTAssertEqual(origin.past.last?.root.path, root.path)
+        XCTAssertEqual(w.tabs.count, 1)
+    }
+
+    @MainActor func testQuickOpenSplitFolderAndCancellation() async throws {
+        let w = try await start()
+        let origin = w.pane
+        defer { origin.leave() }
+        let picker = w.palette
+        picker.show(.quickOpen, query: "src/qo")
+        picker.choose(-1, action: .right)
+        picker.dismiss()
+        picker.show(.quickOpen, query: "Sources")
+        try await eventually { picker.picker?.ready == true }
+        XCTAssertNil(w.page.right)
+        let key = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .control, timestamp: 0, windowNumber: 0, context: nil,
+                characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+        XCTAssertTrue(picker.handleKey(key, flags: .control))
+        XCTAssertTrue(w.page.stacked)
+        XCTAssertEqual(w.pane.root.path, source.path)
+        XCTAssertTrue(w.page.left === origin)
+        XCTAssertFalse(picker.visible)
+    }
+
     @MainActor func testOpensFromCurrentListingWithoutMutatingPaneOrQuery() async throws {
         let w = try await start()
         let p = w.pane

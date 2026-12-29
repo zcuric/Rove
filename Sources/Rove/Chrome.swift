@@ -292,6 +292,8 @@ struct PathBar: View {
                 .overlay(alignment: .bottom) {
                     if split && w.pane === pane { Color.tint.frame(height: 2) } else { Rule() }
                 }.simultaneousGesture(TapGesture().onEnded { pane.activate() })
+        } else if split {
+            (w.pane === pane ? Color.tint : Color.line).frame(height: 2)
         }
         if pane.searching && !inlineSearch {
             HStack(spacing: 9) {
@@ -523,13 +525,12 @@ struct TabChip: View {
                     .allowsHitTesting(false)
             )
             .help(tab.active.root.path)
-            .draggable(BarItem(tab.id)) {
+            .draggable(DraggedTab(id: tab.id)) {
                 Label(tab.tabTitle, systemImage: "folder").padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
-            .dropDestination(for: BarItem.self) { payload, _ in
-                guard let token = payload.first, token.kind == .tab,
-                    let source = w.tabs.first(where: { $0.id.uuidString == token.value })
+            .dropDestination(for: DraggedTab.self) { payload, _ in
+                guard let token = payload.first, let source = w.tabs.first(where: { $0.id == token.id })
                 else { return false }
                 w.moveTab(source, to: position)
                 return true
@@ -538,6 +539,10 @@ struct TabChip: View {
             }
             .contextMenu {
                 Button("Duplicate Tab") { w.duplicate(tab) }
+                if w.page.right == nil {
+                    Button("Split Right") { w.dockTab(tab.id, on: w.page.id, at: .right) }
+                    Button("Split Below") { w.dockTab(tab.id, on: w.page.id, at: .bottom) }
+                }
                 Button("Move Tab Earlier") { w.moveTab(tab, to: position - 1) }.disabled(position == 0)
                 Button("Move Tab Later") { w.moveTab(tab, to: position + 1) }.disabled(position + 1 >= w.tabs.count)
                 Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }

@@ -326,6 +326,7 @@ private struct BrowsingSettings: View {
                 Toggle("Hide filename extensions in the browser", isOn: $prefs.hideExtensions)
                 Toggle("Open images in Rove’s photo viewer", isOn: $prefs.openPhotos)
                 Toggle("Use system Quick Look for images on Space", isOn: $prefs.systemQuickLook)
+                Toggle("Preview text, code and PDFs in Rove on Space", isOn: $prefs.previewDocuments)
                 Toggle("Show previews in icon view", isOn: $prefs.iconPreviews)
             }
             Section("Active pane and new tabs") {
@@ -451,6 +452,11 @@ private struct ShortcutGuide: View {
             ("Copy a dragged item", "⌥ drag"), ("Move within Rove", "⌘ drag"), ("Create a Finder alias", "⌥⌘ drag"),
             ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),
             ("Search files in the palette", "⌘K   @"), ("Show only commands in the palette", "⌘K   >"),
+            ("Quick Open · Preview", "⌃/"), ("Quick Open · Split right or below", "⌃V / ⌃X"),
+            ("Pane · Split right or below", "⌃W   V / S"), ("Pane · Focus by direction", "⌃W   H J K L"),
+            ("Pane · Swap or equalize", "⌃W   X / ="), ("Pane · Keep only this pane", "⌃W   O"),
+            ("Preview · Next or previous file", "J / K"), ("Preview · Find in text", "⌘F"),
+            ("Preview · Previous or next PDF page", "← / →"),
             ("Photos · Play or pause", "P"), ("Photos · Toggle filmstrip", "T"),
             ("Photos · Rotate", "R"), ("Photos · Full screen", "F"), ("Photos · Shuffle", "S"),
         ]

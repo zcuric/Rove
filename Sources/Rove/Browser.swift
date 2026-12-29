@@ -283,6 +283,17 @@ final class Pane: Identifiable {
         restoreFolderView()
     }
 
+    /// Populate the new side before its first appearance. The two sides
+    /// never share watchers, selection, history, or in-flight queries.
+    convenience init(copying source: Pane) {
+        self.init(source.root, mode: source.mode)
+        applyView(TabState.Side(source))
+        spot = source.spot
+        searchOrder = source.searchOrder
+        searchAscending = source.searchAscending
+        if source.selection.count == 1, let item = source.firstSelected { pendingSelection = [item.url] }
+    }
+
     @discardableResult private func rememberView() -> Bool {
         guard !applyingView else { return true }
         let preferences = Preferences.shared
@@ -331,7 +342,7 @@ final class Pane: Identifiable {
         DispatchQueue.main.async { [weak self] in
             if let self, self.displayed, let owner = self.owner, owner.pane === self,
                 let view = self.listView, let window = view.window, window.attachedSheet == nil,
-                !owner.palette.visible, owner.gallery == nil, owner.assistant == nil
+                !owner.palette.visible, owner.gallery == nil, owner.reader == nil, owner.assistant == nil
             {
                 window.makeFirstResponder(view)
             }

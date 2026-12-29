@@ -133,6 +133,9 @@ enum Density: String, CaseIterable {
     var systemQuickLook = defaults.bool(forKey: "systemQuickLook") {
         didSet { defaults.set(systemQuickLook, forKey: "systemQuickLook") }
     }
+    var previewDocuments = defaults.object(forKey: "previewDocuments") as? Bool ?? true {
+        didSet { defaults.set(previewDocuments, forKey: "previewDocuments") }
+    }
     var openPhotos = defaults.bool(forKey: "openPhotos") {
         didSet { defaults.set(openPhotos, forKey: "openPhotos") }
     }

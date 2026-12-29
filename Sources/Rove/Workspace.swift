@@ -76,7 +76,9 @@ final class Workspace {
         set { library.shelf = newValue }
     }
     var shelfVisible = false
+    var paneGuide = false
     var gallery: Gallery?
+    var reader: ReadingSession?
     @ObservationIgnored var galleryWork: Task<Void, Never>?
     var assistant: AssistantRequest?
     var catalog: ToolCatalog { library.catalog }
@@ -149,6 +151,7 @@ final class Workspace {
         if page.panes.contains(where: { $0 === item }) && pane !== item { page.active = item }
     }
     func switchTab(_ tab: Page) {
+        paneGuide = false
         currentID = tab.id
         record(pane.root)
         pane.focus()
@@ -224,12 +227,8 @@ final class Workspace {
                 tab.comparing = false
             }
         } else {
-            let second = Pane(url ?? pane.root, mode: pane.mode)
-            second.owner = self
-            tab.stacked = stacked ?? false
-            tab.ratio = 0.5
-            tab.right = second
-            tab.active = second
+            let second = url.map { Pane($0, mode: pane.mode) } ?? Pane(copying: pane)
+            attach(second, at: stacked == true ? .bottom : .right)
         }
         pane.focus()
     }
@@ -316,12 +315,22 @@ final class Workspace {
     }
 
     func quickLook() {
+        if let reader {
+            reader.close()
+            return
+        }
         if let gallery {
             gallery.close()
             return
         }
         if !preferences.systemQuickLook && photoSelection {
             showPhotos()
+        } else if preferences.previewDocuments, pane.selection.count == 1, let item = pane.firstSelected,
+            DocumentFormat(item) != nil
+        {
+            paneGuide = false
+            window?.makeFirstResponder(nil)
+            reader = ReadingSession(pane)
         } else {
             preview.showSelection(in: pane)
         }

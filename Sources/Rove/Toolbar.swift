@@ -2,18 +2,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The payload has no file access and is only exchanged within Rove.
-struct BarItem: Codable, Transferable {
-    enum Kind: String, Codable { case action, tab }
-    let kind: Kind
+private struct BarItem: Codable, Transferable {
     let value: String
-    init(_ action: Action) {
-        kind = .action
-        value = action.rawValue
-    }
-    init(_ id: UUID) {
-        kind = .tab
-        value = id.uuidString
-    }
+    init(_ action: Action) { value = action.rawValue }
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: UTType(exportedAs: "local.rove.bar-item")).visibility(.ownProcess)
     }
@@ -34,7 +25,7 @@ private struct MovableTool: ViewModifier {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
             .dropDestination(for: BarItem.self) { payload, _ in
-                guard let token = payload.first, token.kind == .action, let item = Action(rawValue: token.value),
+                guard let token = payload.first, let item = Action(rawValue: token.value),
                     let slot = prefs.toolbar.firstIndex(of: action)
                 else { return false }
                 prefs.place(item, at: slot)
@@ -89,11 +80,16 @@ struct TabTools: View {
             HStack(spacing: 0) {
                 Tool(
                     w.page.right == nil ? "rectangle.split.2x1" : w.page.splitIcon,
-                    w.page.right == nil ? "Split side by side   ⌘\\" : "Close split", active: w.page.right != nil,
+                    w.page.right == nil ? "Split right   ⌘\\   ·   Pane commands   ⌃W" : "Close split",
+                    active: w.page.right != nil,
                     size: 15, width: 28
-                ) { w.split() }
+                ) { if w.page.right == nil { w.performPaneCommand(.vertical) } else { w.split() } }
                 Menu {
-                    actions([.split, .stack])
+                    if w.enabled(.openSide) {
+                        actions([.openSide, .openBelow])
+                        Divider()
+                    }
+                    actions([.split, .stack, .paneCommands])
                     if w.page.right != nil {
                         actions([.swap, .switchPane, .compare])
                         Divider()

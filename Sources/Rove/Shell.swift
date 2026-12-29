@@ -61,6 +61,8 @@ struct Shell: View {
             if glass { WindowBackdrop() } else { Color.canvas }
         }
         .overlay {
+            if w.paneGuide { PaneGuide(w: w) }
+            if let reader = w.reader { ReaderView(reader: reader) }
             if let gallery = w.gallery { GalleryView(gallery: gallery) }
             if let request = w.assistant { AssistantView(w: w, request: request).id(request.id) }
         }
@@ -86,7 +88,7 @@ struct Shell: View {
     private var panes: some View {
         let tab = w.page
         let stacked = tab.stacked && tab.right != nil
-        let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
         return GeometryReader { geo in
             let length = stacked ? geo.size.height : geo.size.width
             let minimum = min(length / 2, stacked ? 145 : 237)
@@ -94,16 +96,18 @@ struct Shell: View {
                 tab.right == nil ? length : max(minimum, min(length - minimum - 1, (length * tab.ratio).rounded()))
             let second = max(1, length - first - 1)
             layout {
-                Browser(w: w, p: tab.left).id(tab.left.id)
-                    .frame(width: stacked ? nil : first, height: stacked ? first : nil)
-                if let right = tab.right {
-                    Rule(vertical: !stacked)
-                    Browser(w: w, p: right).id(right.id)
-                        .frame(width: stacked ? nil : second, height: stacked ? second : nil)
+                // A swap moves the same two live browsers. Separate view
+                // slots can deliver leave() after the new slot's start().
+                ForEach(tab.panes) { pane in
+                    let length = pane === tab.left ? first : second
+                    Browser(w: w, p: pane)
+                        .frame(width: stacked ? nil : length, height: stacked ? length : nil)
                 }
             }
+            .modifier(TabDropSurface(w: w, size: geo.size))
             if tab.right != nil {
                 Color.clear.frame(width: stacked ? nil : 7, height: stacked ? 7 : nil)
+                    .overlay { Rule(vertical: !stacked) }
                     .contentShape(Rectangle()).offset(x: stacked ? 0 : first - 3, y: stacked ? first - 3 : 0)
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .named("panes")).onChanged { value in

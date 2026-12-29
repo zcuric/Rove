@@ -1,8 +1,8 @@
 import Foundation
 
-/// A full 4K bitmap can take a third of the gallery budget. Keep the current
-/// frame and its neighbors by evicting the least recently used frame first.
-@MainActor final class PreviewCache<Value: AnyObject> {
+/// Evict the least recently used preview first. Each instance belongs to a
+/// single actor, either the image loader or one of the document readers.
+final class PreviewCache<Value: AnyObject> {
     private final class Frame {
         let key: NSString
         let image: Value

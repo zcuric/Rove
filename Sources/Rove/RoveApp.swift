@@ -7,6 +7,11 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
     weak var workspace: Workspace?
     weak var pendingSearch: SearchDelivery?
 
+    override func resignKey() {
+        workspace?.paneGuide = false
+        super.resignKey()
+    }
+
     override func sendEvent(_ event: NSEvent) {
         super.sendEvent(event)
         guard event.type == .keyDown, let delivery = pendingSearch else { return }
@@ -36,17 +41,28 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
             w.gallery == nil, w.assistant == nil
         else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if let reader = w.reader {
+            return reader.key(event, flags: flags, editor: firstResponder as? NSTextView)
+        }
+        if w.paneGuide {
+            if firstResponder is NSTextView || w.terminalFocused {
+                w.paneGuide = false
+            } else if w.handlePaneKey(event, flags: flags) {
+                return true
+            }
+        }
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
             if !event.isARepeat { w.palette.toggleFromKeyboard(event) }
             return true
         }
         if w.palette.visible { return w.palette.handleKey(event, flags: flags) }
-        // Control-P belongs to history in the shell and to the field editor
-        // in text inputs. It opens the file picker only while browsing.
-        if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "p",
-            !(firstResponder is NSTextView), !w.terminalFocused
-        {
-            if !event.isARepeat { w.palette.show(.quickOpen) }
+        // Preserve the shell and text editor's own Control shortcuts.
+        if flags == .control, !(firstResponder is NSTextView), !w.terminalFocused {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "p": if !event.isARepeat { w.palette.show(.quickOpen) }
+            case "w": if !event.isARepeat { w.paneGuide = true }
+            default: return false
+            }
             return true
         }
         return false
@@ -93,7 +109,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
             guard let w = browser.workspace, browser.attachedSheet == nil,
                 !(browser.firstResponder is NSTextView)
             else { return event }
-            if w.terminalFocused || w.assistant != nil { return event }
+            if w.terminalFocused || w.assistant != nil || w.reader != nil { return event }
             if let gallery = w.gallery { return gallery.key(event) ? nil : event }
             let keys = event.modifierFlags.intersection([.command, .shift, .option, .control])
             if event.keyCode == 48, keys == .control || keys == [.control, .shift] {
@@ -174,7 +190,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         guard let first = folders.first else { return }
         if browsers.isEmpty { showBrowser(w) }
         func available(_ browser: Workspace) -> Bool {
-            browser.dialog == nil && browser.gallery == nil && browser.assistant == nil
+            browser.dialog == nil && browser.gallery == nil && browser.reader == nil && browser.assistant == nil
                 && browser.window?.attachedSheet == nil
         }
         let existing = NSApp.orderedWindows.compactMap { browsers[$0] }.filter(available)
@@ -199,7 +215,9 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         if userData == "shelf" {
             w.collect(urls)
         } else {
-            if w.dialog != nil || w.gallery != nil || w.assistant != nil || w.window?.attachedSheet != nil {
+            if w.dialog != nil || w.gallery != nil || w.reader != nil || w.assistant != nil
+                || w.window?.attachedSheet != nil
+            {
                 w.newWindow()
             }
             if w.palette.visible { w.palette.dismiss() }
@@ -301,7 +319,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
             "File",
             [
                 [.newWindow, .tab, .file, .folder, .group, .smart],
-                [.open, .openTab, .openWindow, .openSide, .package],
+                [.open, .openTab, .openWindow, .openSide, .openBelow, .package],
                 [.info, .tags, .share, .preview, .systemPreview], [.alias, .original, .compress, .reveal, .eject],
                 [.rename, .duplicate, .moveTo, .copyTo, .trash], [.copyAcross, .moveAcross],
                 [.collect, .copyShelf, .moveShelf, .shelfAlias, .shelfPaths, .shelfPreview, .clearShelf],
@@ -323,7 +341,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 [.grid, .list, .columnsView, .galleryView], [.flat, .hidden, .collapseFolders], [.photos, .slideshow],
                 [.foldersFirst, .calculate, .resetColumns, .viewOptions],
                 [.sidebar, .inspector, .verticalTabs, .shelf], [.tabBar, .toolBar, .pathbar, .status, .customize],
-                [.split, .stack, .switchPane, .swap, .compare], [.reload],
+                [.split, .stack, .paneCommands, .switchPane, .swap, .compare], [.reload],
             ])
         let go = submenu(
             "Go",
@@ -382,7 +400,12 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return true }
         if w.gallery != nil { return false }
-        if action == .quickOpen && editor != nil { return false }
+        if w.reader != nil {
+            if action == .systemPreview { return true }
+            return editor != nil && editing(action) != nil
+                && (editor?.isEditable == true || [.copy, .select].contains(action))
+        }
+        if (action == .quickOpen || action == .paneCommands) && editor != nil { return false }
         if editor != nil && editing(action) != nil {
             item.title = action.rawValue
             return true

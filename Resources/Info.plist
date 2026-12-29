@@ -32,7 +32,7 @@
 	<key>RovePrerelease</key>
 	<string>beta</string>
 	<key>CFBundleVersion</key>
-	<string>21</string>
+	<string>22</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
@@ -102,9 +102,19 @@
 				<string>public.data</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>Rove Tab or Button</string>
+			<string>Rove Toolbar Button</string>
 			<key>UTTypeIdentifier</key>
 			<string>local.rove.bar-item</string>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Rove Tab</string>
+			<key>UTTypeIdentifier</key>
+			<string>local.rove.tab</string>
 		</dict>
 	</array>
 </dict>

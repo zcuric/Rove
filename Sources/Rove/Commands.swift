@@ -12,6 +12,7 @@ enum Action: String, CaseIterable {
     case open = "Open"
     case openTab = "Open in New Tab"
     case openSide = "Open in Other Pane"
+    case openBelow = "Open Below"
     case preview = "Quick Look"
     case reveal = "Show in Finder"
     case terminal = "Open in Terminal"
@@ -36,6 +37,7 @@ enum Action: String, CaseIterable {
     case sidebar = "Toggle Sidebar"
     case inspector = "Toggle Inspector"
     case split = "Split Side by Side"
+    case paneCommands = "Pane Commands"
     case switchPane = "Switch Pane"
     case verticalTabs = "Vertical Tabs"
     case reopen = "Reopen Closed Tab"
@@ -150,6 +152,7 @@ enum Action: String, CaseIterable {
         case .open: return ("o", [.command])
         case .openTab: return ("\r", [.command])
         case .openSide: return ("\r", [.command, .option])
+        case .openBelow: return ("\r", [.command, .option, .shift])
         case .preview: return ("", [])
         case .reveal: return ("r", [.command, .shift])
         case .terminal: return ("j", [.command, .option])
@@ -174,6 +177,7 @@ enum Action: String, CaseIterable {
         case .sidebar: return ("s", [.command, .control])
         case .inspector: return ("i", [.command])
         case .split: return ("\\", [.command])
+        case .paneCommands: return ("w", [.control])
         case .switchPane: return ("p", [.command, .option])
         case .verticalTabs: return ("\\", [.command, .shift])
         case .reopen: return ("t", [.command, .shift])
@@ -277,6 +281,7 @@ enum Action: String, CaseIterable {
         case .open: "arrow.up.forward.square"
         case .openTab: "plus.square.on.square"
         case .openSide: "rectangle.split.2x1"
+        case .openBelow: "rectangle.bottomhalf.filled"
         case .preview: "eye"
         case .reveal: "magnifyingglass"
         case .terminal: "terminal"
@@ -301,6 +306,7 @@ enum Action: String, CaseIterable {
         case .sidebar: "sidebar.left"
         case .inspector: "sidebar.right"
         case .split: "rectangle.split.2x1"
+        case .paneCommands: "keyboard"
         case .switchPane: "arrow.left.arrow.right"
         case .verticalTabs: "sidebar.left"
         case .reopen: "arrow.uturn.backward.square"
@@ -385,6 +391,7 @@ enum Action: String, CaseIterable {
     func label(_ action: Action) -> String {
         switch action {
         case .verticalTabs: return verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs"
+        case .openSide where page.right == nil: return "Open to the Right"
         case .stack: return page.right != nil && page.stacked ? "Close Stacked Split" : action.rawValue
         case .compare: return page.comparing ? "End Folder Comparison" : action.rawValue
         case .calculate: return pane.autoSize ? "Pause Background Folder Sizes" : action.rawValue
@@ -416,7 +423,7 @@ enum Action: String, CaseIterable {
         case .next, .previous: return tabs.count > 1
         case .open, .group, .preview, .rename, .duplicate, .trash, .cut, .copy, .moveTo, .copyTo:
             return !p.selection.isEmpty
-        case .openTab, .openSide: return p.selection.count == 1 && p.firstSelected?.isDirectory == true
+        case .openTab, .openSide, .openBelow: return p.selection.count == 1 && p.firstSelected?.isDirectory == true
         case .switchPane: return page.right != nil
         case .back: return !p.past.isEmpty
         case .forward: return !p.future.isEmpty
@@ -469,6 +476,7 @@ enum Action: String, CaseIterable {
         case .open: openSelection()
         case .openTab: if let item = p.firstSelected { newTab(item.url) }
         case .openSide: if let item = p.firstSelected { split(item.url) }
+        case .openBelow: if let item = p.firstSelected { openBeside(item, stacked: true) }
         case .preview: quickLook()
         case .reveal:
             NSWorkspace.shared.activateFileViewerSelecting(p.selection.isEmpty ? [p.root] : p.selected.map(\.url))
@@ -494,6 +502,7 @@ enum Action: String, CaseIterable {
         case .sidebar: sidebar.toggle()
         case .inspector: inspector.toggle()
         case .split: split(stacked: false)
+        case .paneCommands: paneGuide.toggle()
         case .switchPane:
             if let other = page.other {
                 activate(other)
@@ -533,7 +542,8 @@ enum Action: String, CaseIterable {
         case .alias: run(.aliases(p.selected.map(\.url)), "Creating aliases")
         case .original: showOriginal()
         case .package: if let item = p.firstSelected { p.go(.folder(item.id)) }
-        case .systemPreview: preview.showSelection(in: p)
+        case .systemPreview:
+            if let reader { reader.systemPreview() } else { preview.showSelection(in: p) }
         case .viewOptions: showSettings(.browsing)
         case .computer: p.go(.folder("/Volumes"))
         case .utilities: p.go(.folder("/System/Applications/Utilities"))
@@ -593,7 +603,7 @@ enum Action: String, CaseIterable {
             add([.info, .pin, .copyPath, .console, .terminal, .ai, .reveal])
             add([.hidden, .flat, .viewOptions, .reload])
         } else {
-            add([.open, .openTab, .openWindow, .openSide, .package, .preview])
+            add([.open, .openTab, .openWindow, .openSide, .openBelow, .package, .preview])
             if let first = pane.firstSelected, Icons.isImage(first) { add([.photos, .slideshow]) }
             if pane.selection.count == 1, let item = pane.firstSelected {
                 if item.isDirectory {

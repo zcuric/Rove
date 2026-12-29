@@ -46,6 +46,27 @@ private struct FileStage: View {
     }
 
     var body: some View {
+        if let format = DocumentFormat(entry), format != .pdf {
+            VStack(spacing: 0) {
+                DocumentCanvas(file: entry, revision: pane.itemPreviewVersion)
+                Text(entry.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { pane.owner?.open(entry) }
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    pane.activate()
+                    pane.focus()
+                }
+            )
+            .onDrag { NSItemProvider(object: entry.url as NSURL) }
+        } else {
+            thumbnail
+        }
+    }
+
+    private var thumbnail: some View {
         GeometryReader { geo in
             let side = max(128, min(2048, ceil(max(geo.size.width, geo.size.height) * scale / 256) * 128))
             let value = displayed?.0 == entry ? displayed?.1 : Icons.cachedThumbnail(entry, size: side)

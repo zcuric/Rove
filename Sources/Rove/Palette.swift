@@ -1,5 +1,6 @@
 import AppKit
 import RoveCore
+import SwiftUI
 
 enum PaletteTarget {
     case agent(AgentTool)
@@ -58,6 +59,9 @@ extension Action {
         case .grid: "thumbnails icons photos"
         case .jump: "navigate path location"
         case .quickOpen: "find files fuzzy picker fzf nvim search path"
+        case .paneCommands: "split focus swap resize right below leader vim neovim lazyvim"
+        case .openSide: "split right other pane"
+        case .openBelow: "split horizontal stacked bottom pane"
         case .preview: "space photo preview"
         case .inspector: "details info metadata"
         case .group: "group organize"
@@ -83,6 +87,9 @@ extension Action {
     private let enter = NSTextField(labelWithString: "")
     private let empty = NSTextField(labelWithString: "")
     private let escape = NSButton(title: "esc", target: nil, action: nil)
+    private let peek = NSButton()
+    private var previewHost: NSHostingView<PickerPreview>?
+    var previewEntry: Entry? { previewHost?.rootView.entry }
     private let scope = NSSegmentedControl(
         labels: ["Here", "Subfolders"], trackingMode: .selectOne, target: nil, action: nil)
     private var options = [PaletteOption]()
@@ -122,6 +129,16 @@ extension Action {
         card.layer?.cornerRadius = 16
         card.layer?.masksToBounds = true
         for child in [glyph, input, scroll, status, enter, empty, escape, scope] as [NSView] { card.addSubview(child) }
+        peek.isHidden = true
+        peek.isBordered = false
+        peek.image = NSImage(systemSymbolName: "eye", accessibilityDescription: "Toggle preview")
+        peek.imagePosition = .imageOnly
+        peek.target = self
+        peek.action = #selector(togglePreview)
+        peek.toolTip = "Toggle preview   ⌃/"
+        peek.setAccessibilityLabel("Toggle file preview")
+        peek.contentTintColor = .muted
+        card.addSubview(peek)
         glyph.contentTintColor = .accent
         glyph.imageScaling = .scaleProportionallyUpOrDown
         input.isBordered = false
@@ -185,7 +202,7 @@ extension Action {
     override func layout() {
         super.layout()
         let files = mode == .quickOpen
-        let width = min(files ? 670 : 570, bounds.width - 44)
+        let width = min(previewHost != nil ? 1080 : files ? 670 : 570, bounds.width - 44)
         let height = min(files ? 499 : 423, bounds.height - 44)
         let top = max(18, min(145, (bounds.height - height) * 0.34))
         let frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: top.rounded(), width: width, height: height)
@@ -194,14 +211,17 @@ extension Action {
             needsDisplay = true
         }
         glyph.frame = NSRect(x: 19, y: 20, width: 21, height: 21)
-        input.frame = NSRect(x: 51, y: 18, width: max(1, width - (files ? 252 : 113)), height: 26)
+        input.frame = NSRect(x: 51, y: 18, width: max(1, width - (files ? 285 : 113)), height: 26)
+        peek.frame = NSRect(x: width - 224, y: 17, width: 28, height: 26)
         scope.frame = NSRect(x: width - 189, y: 18, width: 128, height: 24)
         escape.frame = NSRect(x: width - 51, y: 18, width: 35, height: 24)
-        scroll.frame = NSRect(x: 5, y: 68, width: width - 10, height: height - 113)
-        let hints: CGFloat = files ? min(284, width * 0.58) : 152
+        let resultsWidth = previewHost == nil ? width : (width * 0.53).rounded()
+        scroll.frame = NSRect(x: 5, y: 68, width: resultsWidth - 10, height: height - 113)
+        previewHost?.frame = NSRect(x: resultsWidth, y: 65, width: width - resultsWidth, height: height - 106)
+        let hints: CGFloat = files ? min(342, width * 0.67) : 152
         status.frame = NSRect(x: 17, y: height - 26, width: max(1, width - hints - 43), height: 17)
         enter.frame = NSRect(x: width - hints - 18, y: height - 26, width: hints, height: 17)
-        empty.frame = NSRect(x: 12, y: height / 2, width: width - 24, height: 25)
+        empty.frame = NSRect(x: 12, y: height / 2, width: resultsWidth - 24, height: 25)
     }
 
     // A fixed path lets Core Animation composite the dimmer and card shadow
@@ -261,7 +281,8 @@ extension Action {
     private func configureField() {
         let files = mode == .quickOpen
         scope.isHidden = !files
-        if files { enter.stringValue = "⇥  Scope     ↑↓  Move     ⌘↩  Reveal     ↩  Open" }
+        peek.isHidden = !files
+        if files { enter.stringValue = "⇥ Scope    ⌃V Right    ⌃X Below    ⌘↩ Reveal    ↩ Open" }
         setAccessibilityLabel(files ? "Quick Open" : "Command palette")
         list.setAccessibilityLabel(files ? "Matching files" : "Suggestions")
         let symbol = files ? "magnifyingglass" : jump ? "folder" : "command"
@@ -317,6 +338,7 @@ extension Action {
         defer { NSAnimationContext.endGrouping() }
         picker?.close()
         picker = nil
+        removePreview()
         if glyph.image == nil || self.mode != mode {
             self.mode = mode
             needsLayout = true
@@ -349,6 +371,7 @@ extension Action {
         lookup = nil
         picker?.close()
         picker = nil
+        removePreview()
         waitingForReturn = false
         lastParent = nil
         pathIndex.invalidate()
@@ -618,8 +641,11 @@ extension Action {
         guard picker != nil, (input.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return false }
         if flags == .control {
             switch event.charactersIgnoringModifiers?.lowercased() {
+            case "/": if !event.isARepeat { togglePreview() }
             case "n", "j": moveSelection(1)
             case "p", "k": moveSelection(-1)
+            case "v": if !event.isARepeat { choose(list.selectedRow, action: .right) }
+            case "x": if !event.isARepeat { choose(list.selectedRow, action: .below) }
             default: return false
             }
             return true
@@ -629,6 +655,44 @@ extension Action {
             return true
         }
         return false
+    }
+
+    @objc private func togglePreview() {
+        guard let picker else { return }
+        if previewHost == nil {
+            let host = NSHostingView(rootView: PickerPreview(pane: picker.pane, entry: nil))
+            host.sizingOptions = []
+            previewHost = host
+            card.addSubview(host)
+            peek.contentTintColor = .accent
+            needsLayout = true
+            updatePreview()
+        } else {
+            removePreview()
+        }
+        if input.currentEditor() == nil {
+            window?.makeFirstResponder(input)
+            input.currentEditor()?.selectedRange = NSRange(location: input.stringValue.utf16.count, length: 0)
+        }
+    }
+
+    private func removePreview() {
+        guard let previewHost else { return }
+        previewHost.removeFromSuperview()
+        self.previewHost = nil
+        peek.contentTintColor = .muted
+        needsLayout = true
+    }
+
+    private func updatePreview() {
+        guard let previewHost, let picker else { return }
+        var entry: Entry?
+        if results.indices.contains(list.selectedRow), case .file(let hit) = results[list.selectedRow].target {
+            entry = hit
+        }
+        if previewHost.rootView.entry != entry {
+            previewHost.rootView = PickerPreview(pane: picker.pane, entry: entry)
+        }
     }
 
     private func moveSelection(_ delta: Int) {
@@ -689,12 +753,14 @@ extension Action {
             if list.selectedRow != next { select(next) }
         }
         if !keep && scroll.contentView.bounds.origin != .zero { list.scroll(.zero) }
+        if previewHost != nil { updatePreview() }
     }
 
     private func select(_ row: Int) {
         guard results.indices.contains(row) else { return }
         list.selectRowIndexes([row], byExtendingSelection: false)
         list.scrollRowToVisible(row)
+        if previewHost != nil { updatePreview() }
     }
 
     @objc private func clicked() {
@@ -733,7 +799,11 @@ extension Action {
             w.pane.go(pin.url, query: pin.query, recursive: pin.recursive, flat: pin.flat)
         case .folder(let url): w.pane.go(url)
         case .file(let entry):
-            if action == .reveal { reveal(entry) } else { w.open(entry) }
+            switch action {
+            case .open: w.open(entry)
+            case .reveal: reveal(entry)
+            case .right, .below: w.openBeside(entry, stacked: action == .below)
+            }
         case .switchTab(let id):
             if let tab = w.tabs.first(where: { $0.id == id }) { w.switchTab(tab) }
         case .session(let id, let sessionID):
