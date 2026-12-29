@@ -31,7 +31,18 @@ case "${1:-}" in
 esac
 VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-BASE="Rove-$VERSION-macOS"
+BUILD="$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")"
+[[ "$BUILD" =~ ^[0-9]+$ ]]
+prerelease() {
+  local channel
+  if channel="$(plutil -extract RovePrerelease raw -o - "$1/Contents/Info.plist" 2>/dev/null)"; then
+    [[ "$channel" =~ ^[a-z]+(\.[0-9]+)?$ ]] || return 1
+    printf '%s' "$channel"
+  fi
+}
+CHANNEL="$(prerelease "$APP")"
+BASE="Rove-$VERSION${CHANNEL:+-$CHANNEL}-macOS"
+LABEL="$VERSION${CHANNEL:+ $CHANNEL}  ·  Build $BUILD"
 mkdir -p "$ROOT/.build"
 WORK="$(mktemp -d "$ROOT/.build/Release.XXXXXX")"
 ZIP="$WORK/$BASE.zip"
@@ -56,6 +67,8 @@ check_app() {
   xcrun lipo "$1/Contents/MacOS/Rove" -verify_arch x86_64
   [[ "$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist")" == local.rove.desktop ]]
   [[ "$(plutil -extract CFBundleShortVersionString raw -o - "$1/Contents/Info.plist")" == "$VERSION" ]]
+  [[ "$(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist")" == "$BUILD" ]]
+  [[ "$(prerelease "$1")" == "$CHANNEL" ]]
   [[ -f "$1/Contents/Resources/CodeIcons/Icons.plist" ]]
   [[ -d "$1/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle" ]]
   if LC_ALL=C grep -aFq -- "$ROOT" "$1/Contents/MacOS/Rove"; then
@@ -93,7 +106,7 @@ cp "$APP/Contents/Resources/Rove.icns" "$MOUNT/.VolumeIcon.icns"
 if xcrun --find SetFile >/dev/null 2>&1; then xcrun SetFile -a C "$MOUNT"; fi
 if [[ "${ROVE_PLAIN_DMG:-0}" == 0 ]]; then
   mkdir "$MOUNT/.background"
-  swift script/installer_background.swift "$MOUNT/.background/background.tiff"
+  swift script/installer_background.swift "$MOUNT/.background/background.tiff" "$LABEL"
   PYTHONPATH="$WORK/modules" python3 script/installer_layout.py "$MOUNT"
   [[ -s "$MOUNT/.DS_Store" ]]
 fi

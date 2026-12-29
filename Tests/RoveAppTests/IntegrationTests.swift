@@ -4,6 +4,16 @@ import XCTest
 @testable import Rove
 
 final class IntegrationTests: XCTestCase {
+    @MainActor func testReleaseVersionAndBuildAppearSeparatelyInAbout() {
+        let version = ["CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "16"]
+        var beta = version
+        beta["RovePrerelease"] = "beta"
+        XCTAssertEqual(RoveApp.aboutOptions(beta)[.applicationVersion] as? String, "0.1.0 beta")
+        XCTAssertEqual(RoveApp.aboutOptions(beta)[.version] as? String, "16")
+        XCTAssertEqual(RoveApp.aboutOptions(version)[.applicationVersion] as? String, "0.1.0")
+        XCTAssertTrue(RoveApp.aboutOptions([:]).isEmpty)
+    }
+
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     var nested: URL { root.appendingPathComponent("One & Two", isDirectory: true) }
     var file: URL { root.appendingPathComponent("Report.swift", isDirectory: false) }

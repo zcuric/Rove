@@ -29,6 +29,11 @@ func bitmap(scale: Int) -> NSBitmapImageRep {
     center(
         "Drag Rove into Applications.", fromTop: 78, font: .systemFont(ofSize: 15),
         ink: NSColor(srgbRed: 0.23, green: 0.3, blue: 0.42, alpha: 1))
+    if CommandLine.arguments.count == 3 {
+        center(
+            CommandLine.arguments[2], fromTop: 309, font: .systemFont(ofSize: 12, weight: .medium),
+            ink: NSColor(srgbRed: 0.28, green: 0.36, blue: 0.49, alpha: 1))
+    }
     let arrow = NSBezierPath()
     arrow.lineCapStyle = .round
     arrow.lineJoinStyle = .round
@@ -45,7 +50,7 @@ func bitmap(scale: Int) -> NSBitmapImageRep {
     return bitmap
 }
 
-guard CommandLine.arguments.count == 2,
+guard (2...3).contains(CommandLine.arguments.count),
     let data = NSBitmapImageRep.representationOfImageReps(
         in: [bitmap(scale: 1), bitmap(scale: 2)],
         using: .tiff, properties: [:])

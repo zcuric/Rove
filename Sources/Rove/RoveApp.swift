@@ -223,6 +223,18 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
 
     @objc private func folderSetup() { w.showSettings(.general) }
 
+    static func aboutOptions(_ info: [String: Any]) -> [NSApplication.AboutPanelOptionKey: Any] {
+        guard let version = info["CFBundleShortVersionString"] as? String,
+            let build = info["CFBundleVersion"] as? String
+        else { return [:] }
+        let channel = info["RovePrerelease"] as? String ?? ""
+        return [.applicationVersion: channel.isEmpty ? version : "\(version) \(channel)", .version: build]
+    }
+
+    @objc private func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(options: Self.aboutOptions(Bundle.main.infoDictionary ?? [:]))
+    }
+
     @objc private func makeMenu() {
         let main = NSMenu()
         func submenu(_ title: String, _ sections: [[Action]] = []) -> NSMenu {
@@ -245,9 +257,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
             return menu
         }
         let app = submenu("Rove")
-        app.addItem(
-            withTitle: "About Rove", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-            keyEquivalent: "")
+        app.addItem(withTitle: "About Rove", action: #selector(showAbout), keyEquivalent: "").target = self
         app.addItem(.separator())
         let settings = app.addItem(withTitle: "Settings…", action: #selector(invoke(_:)), keyEquivalent: ",")
         settings.representedObject = Action.settings.rawValue
