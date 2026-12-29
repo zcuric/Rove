@@ -192,6 +192,7 @@ final class NameCell: NSTableCellView {
     let name = FileLabel(.systemFont(ofSize: 13), .ink)
     private let path = FileLabel(.systemFont(ofSize: 11), .muted)
     private var hasPath = false
+    private var dotFile = false
     private var disclosure: NSImageView?
     private var expandButton: NSButton?
     private weak var outlinePane: Pane?
@@ -281,7 +282,7 @@ final class NameCell: NSTableCellView {
                 }
             }
         }
-        alphaValue = item.name.hasPrefix(".") ? 0.62 : 1
+        dotFile = item.name.utf8.first == 46
         name.stringValue = item.label(hideExtensions: Preferences.shared.hideExtensions)
         path.stringValue = search ? excerpt ?? url.deletingLastPathComponent().compactPath : ""
         hasPath = search
@@ -299,6 +300,12 @@ final class NameCell: NSTableCellView {
         disclosure?.frame = NSRect(x: bounds.width - 21, y: mid - 7, width: 10, height: 14)
     }
     override func draw(_ dirtyRect: NSRect) {
+        // The list draws cells into a shared layer. A translucent NSView
+        // can disappear there. Dim only the icon and text being painted.
+        let context = dotFile ? NSGraphicsContext.current?.cgContext : nil
+        context?.saveGState()
+        context?.setAlpha(0.76)
+        defer { context?.restoreGState() }
         let mid = bounds.midY.rounded()
         let side: CGFloat = bounds.height < 30 ? 18 : (bounds.height == 42 ? 30 : 24)
         let offset = min(indent, max(0, bounds.width - 112))
@@ -344,7 +351,6 @@ final class DetailCell: NSTableCellView {
             in: self)
     }
     func display(_ item: Entry, pane: Pane) {
-        alphaValue = item.name.hasPrefix(".") ? 0.65 : 1
         var hint: String?
         let text: String?
         switch field {

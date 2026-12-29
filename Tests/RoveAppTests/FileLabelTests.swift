@@ -1,9 +1,35 @@
 import AppKit
+import RoveCore
 import XCTest
 
 @testable import Rove
 
 final class FileLabelTests: XCTestCase {
+    @MainActor func testHiddenNamesAndMetadataStayDrawableWhenCellsAreReused() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 220, height: 34)
+        let pane = Pane(FileManager.default.temporaryDirectory, mode: .list)
+        let name = NameCell(frame: frame)
+        let details = [Order.modified, .kind, .size].map { DetailCell(field: $0) }
+        for cell in details { cell.frame = frame }
+        for file in ["First.md", ".DS_Store", ".localized", ".žuti.md", "Last.md"] {
+            let entry = Entry(
+                url: pane.root.appendingPathComponent(file), isDirectory: false, isLink: false,
+                size: 504, modified: .now)
+            name.display(entry, search: false, previews: false, outline: pane)
+            for cell in details { cell.display(entry, pane: pane) }
+            for view in [name as NSTableCellView] + details {
+                // NSTableView can skip translucent subviews when painting
+                // all columns into a single layer. Check both parts.
+                XCTAssertEqual(view.alphaValue, 1, file)
+                let painted = try extent(1) { view.draw(frame) }
+                XCTAssertGreaterThan(painted.width, 2, file)
+                if view === name { XCTAssertGreaterThan(painted.maxX, 52, file) }
+                view.prepareForReuse()
+            }
+        }
+    }
+
     @MainActor func testLabelsKeepAppKitAlignmentAndTruncationOnReuse() throws {
         _ = NSApplication.shared
         let view = NSTableCellView(frame: NSRect(x: 0, y: 0, width: 220, height: 40))
