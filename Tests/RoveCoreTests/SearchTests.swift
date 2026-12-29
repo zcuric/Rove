@@ -40,6 +40,60 @@ final class SearchTests: XCTestCase {
         try search(query, recursive: recursive, hidden: hidden).entries.map(\.name)
     }
 
+    func testRefiningFoldedNamesMatchesIndependentSearchAndReranksTies() throws {
+        for i in 0..<160 { try file("Document \(i).md") }
+        for name in [
+            "Café", "Café-Zulu", "Coffee Zoom", "c-a-f-E-z", "Cafezzy", "caFeZ",
+            "😀-cafe-東京", "cafe-東京都", "Cafe-東京-A", "Cafe-東京-B",
+        ] { try file(name) }
+        _ = try index.list(root, hidden: false)
+        for query in ["caf", "CAFÉ", "ＣａｆｅＺ", "cafezz", "caf", "cafe東", "café東京", "café東京b", "café"] {
+            let actual = try search(query, recursive: false)
+            let reference = try FileIndex().search(root, query: query, hidden: false, recursive: false) { _ in }
+            XCTAssertEqual(actual.entries.map(\.name), reference.entries.map(\.name), query)
+            XCTAssertEqual(actual.matched, reference.matched, query)
+            XCTAssertEqual(actual.scanned, reference.scanned, query)
+            XCTAssertEqual(actual.skipped, reference.skipped, query)
+        }
+    }
+
+    func testRefinementNeverUsesATruncatedOrFilteredHitList() throws {
+        for i in 0..<96 { try file("Document \(i).md") }
+        try file("Quill")
+        try file("Quill-ready.wav")
+        try file("Quill-draft.txt")
+        let few = try index.search(root, query: "quill", hidden: false, recursive: false, limit: 1) { _ in }
+        XCTAssertEqual(few.entries.map(\.name), ["Quill"])
+        XCTAssertEqual(few.matched, 3)
+        XCTAssertEqual(try names("quill-ready", recursive: false), ["Quill-ready.wav"])
+        for query in [
+            "quill kind:folder", "quill modified:>30d", "quill created:>30d", "quill size:>2",
+            "quill -ready", "quill tag:missing", "quill text:missing", "quill ext:txt",
+        ] {
+            _ = try search(query, recursive: false)
+            // Both names match the subsequence. Only the first has it as a prefix.
+            XCTAssertEqual(try names("quill-r", recursive: false), ["Quill-ready.wav", "Quill-draft.txt"], query)
+        }
+        XCTAssertTrue(try names("kind:audi", recursive: false).isEmpty)
+        XCTAssertEqual(try names("kind:audio", recursive: false), ["Quill-ready.wav"])
+        XCTAssertEqual(try names("quill", recursive: false).count, 3)
+        XCTAssertEqual(try names("quill-*.txt", recursive: false), ["Quill-draft.txt"])
+    }
+
+    func testEmptyRefinementsStayWithTheirOriginalIndexAndScope() throws {
+        try folder("Projects")
+        try file("Projects/Waterfall.png")
+        try file(".Waterfront")
+        XCTAssertTrue(try names("water", recursive: false).isEmpty)
+        XCTAssertEqual(try names("waterfall"), ["Waterfall.png"])
+        XCTAssertTrue(try names("waterf", recursive: false).isEmpty)
+        XCTAssertEqual(try names("waterfront", recursive: false, hidden: true), [".Waterfront"])
+        XCTAssertTrue(try names("water", recursive: false).isEmpty)
+        try file("Watermark.svg")
+        index.invalidate()
+        XCTAssertEqual(try names("watermark", recursive: false), ["Watermark.svg"])
+    }
+
     func testAudioFormatSearchAgreesWithFileArtwork() throws {
         let audio = ["one.wav", "two.AIFC", "three.ogg", "Mix.MIDI", "five.Flac", "sample.caf", "test.m4r"]
         for name in audio + ["notes.wav.txt", "Camera.raw", "Movie.mp4"] { try file(name) }
@@ -458,6 +512,25 @@ final class SearchTests: XCTestCase {
         let broadDuration = broadStart.duration(to: .now)
         XCTAssertEqual(broad.matched, 50_000)
         XCTAssertEqual(broad.entries.count, FileIndex.resultLimit)
+        var full = [Duration]()
+        var refined = [Duration]()
+        for i in 0..<21 {
+            // Each new name differs from the previous name. Search for it
+            // independently, backspace one letter, then type that letter again.
+            let needle = "photo-\(10_000 + i * 1811)"
+            let fullStart = ContinuousClock.now
+            let reference = try search(needle, recursive: false)
+            full.append(fullStart.duration(to: .now))
+            let prefix = try search(String(needle.dropLast()), recursive: false)
+            XCTAssertGreaterThan(prefix.matched, 1)
+            let refinedStart = ContinuousClock.now
+            let actual = try search(needle, recursive: false)
+            refined.append(refinedStart.duration(to: .now))
+            XCTAssertEqual(actual.entries, reference.entries)
+            XCTAssertEqual(actual.matched, 1)
+            XCTAssertEqual(actual.scanned, 50_000)
+        }
+        print("Full name median \(full.sorted()[10]). Refined name median \(refined.sorted()[10]).")
         print(
             "Rove: 50,000 empty JPEG fixtures, one directory. Unsorted listing \(listingDuration). "
                 + "First search (one hit) \(timings[0]). Median of 21 distinct searches \(timings.sorted()[10]). "

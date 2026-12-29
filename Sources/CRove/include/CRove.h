@@ -55,6 +55,10 @@ void rove_query_date(RoveQuery *query, RoveDateField field, double after, double
 void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end,
                             RovePredicate predicate, void *context);
 void rove_evaluate(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end);
+// Borrowed folded bytes, valid until the query is destroyed. External predicates
+// (tags and contents) must be excluded by the caller.
+const char *rove_plain_name(const RoveQuery *query);
+void rove_evaluate_hits(RoveQuery *query, const RoveIndex *index, const RoveHit *hits, uint32_t count);
 uint32_t rove_match_count(const RoveQuery *query);
 // The output buffer must have room for min(limit, match_count) hits.
 void rove_ranked(const RoveQuery *query, RoveHit *out);

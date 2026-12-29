@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -564,6 +565,22 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
 
 void rove_evaluate(RoveQuery *query, const RoveIndex *index, uint32_t begin, uint32_t end) {
     rove_evaluate_filtered(query, index, begin, end, NULL, NULL);
+}
+
+const char *rove_plain_name(const RoveQuery *query) {
+    if (query->count != 1 || query->terms[0].type != RoveFuzzy ||
+        !query->files || !query->directories || query->dateMask ||
+        query->minimum != 0 || query->maximum != INT64_MAX ||
+        query->modifiedAfter != -INFINITY || query->modifiedBefore != INFINITY) return NULL;
+    return query->terms[0].text;
+}
+
+void rove_evaluate_hits(RoveQuery *query, const RoveIndex *index, const RoveHit *hits, uint32_t count) {
+    // Recompute each score and break ties with the original scan position.
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t row = hits[i].row;
+        if (row < index->count) rove_evaluate(query, index, row, row + 1);
+    }
 }
 
 uint32_t rove_match_count(const RoveQuery *query) { return query->matched; }

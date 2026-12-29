@@ -162,7 +162,14 @@ public final class FileIndex: @unchecked Sendable {
             let needsFilter = !compiled.contents.isEmpty || !compiled.tags.isEmpty
             let filter = needsFilter ? FilePredicate(cursor, query: compiled) : nil
             let batch: UInt32 = !compiled.contents.isEmpty ? 8 : needsFilter ? 96 : 8192
+            let name = needsFilter ? nil : rove_plain_name(compiled.handle).map { String(cString: $0) }
             var evaluated: UInt32 = 0
+            // A longer fuzzy term can only lose matches. Use the actual folded
+            // bytes so a change in Unicode normalization falls back to a scan.
+            if let name, let prior = cursor.previousName, name.utf8.starts(with: prior.term.utf8) {
+                rove_evaluate_hits(compiled.handle, cursor.handle, prior.hits, UInt32(prior.hits.count))
+                evaluated = cursor.count
+            }
             var nextReport = ContinuousClock.now.advanced(by: .milliseconds(36))
             do {
                 repeat {
@@ -188,7 +195,7 @@ public final class FileIndex: @unchecked Sendable {
                     slot.expires = .now.addingTimeInterval(30)
                 }
                 slot.finished = true
-                return try cursor.snapshot(compiled, scanned: evaluated, limit: limit, capacity: limit)
+                return try cursor.snapshot(compiled, scanned: evaluated, limit: limit, capacity: limit, remember: name)
             } catch {
                 if error is CancellationError {
                     if recursive && !slot.finished { slot.expires = .now.addingTimeInterval(30) }
@@ -225,6 +232,9 @@ private final class Cursor {
     let handle: OpaquePointer
     let root: URL
     var listing: [Entry]?
+    // Shared only under this cursor's scan lock. Replacing the cursor on
+    // invalidation discards both the index and its candidate row numbers.
+    var previousName: (term: String, hits: [RoveHit])?
     var untagged = IndexSet()
     var textIndex: TextSearch?
     var tagsByRow = [UInt32: [String]]()
@@ -267,12 +277,23 @@ private final class Cursor {
         return result
     }
 
-    func snapshot(_ query: SearchQuery, scanned: UInt32, limit: Int, capacity: Int) throws -> SearchSnapshot {
+    func snapshot(
+        _ query: SearchQuery, scanned: UInt32, limit: Int, capacity: Int, remember term: String? = nil
+    ) throws -> SearchSnapshot {
         try Task.checkCancellation()
         let matched = Int(rove_match_count(query.handle))
         var ranked = [RoveHit](repeating: RoveHit(), count: min(matched, capacity))
         rove_ranked(query.handle, &ranked)
         let hits = try entries(count: UInt32(min(limit, ranked.count))) { ranked[Int($0)].row }
+        // Never narrow from a progress snapshot or truncated top-k result.
+        // Reuse the ranking buffer for sparse hits only (at most 16 KiB).
+        if let term, term.utf8.count <= MAXPATHLEN, matched == ranked.count,
+            matched <= 2048, matched <= Int(scanned) / 8
+        {
+            previousName = (term, ranked)
+        } else {
+            previousName = nil
+        }
         var excerpts = [String: String]()
         if !query.contents.isEmpty, let textIndex {
             for i in hits.indices {
