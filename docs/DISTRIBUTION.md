@@ -44,7 +44,7 @@ export ROVE_NOTARY_PROFILE=RoveNotary
 ./script/package.sh
 ~~~
 
-The signing path enables the hardened runtime and secure timestamp, submits the app in a temporary ZIP, staples its ticket, then signs, submits and staples the DMG. The profile variable is optional for local builds. Without it, the script skips notarization. Without a signing identity it uses an ad hoc signature.
+The signing path enables the hardened runtime and secure timestamp, submits the app in a temporary ZIP, staples its ticket, then signs, submits and staples the DMG. The [Apple Events entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.automation.apple-events) allows a hardened build to ask for permission when a user explicitly starts an assistant in Rex. macOS controls consent. The profile variable is optional for local builds. Without it, the script skips notarization. Without a signing identity it uses an ad hoc signature.
 
 Before announcing a notarized build, check both tickets, verify Gatekeeper assessment and test a downloaded copy on a separate Mac. This credentialed path was not exercised for v4.0.0.
 

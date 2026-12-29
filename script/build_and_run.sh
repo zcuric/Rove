@@ -63,7 +63,9 @@ ditto .build/artifacts/libghostty-spm/libghostty/GhosttyKit.xcframework/macos-ar
 install -m 644 .build/checkouts/DisplayLink/LICENSE "$CONTENTS/Resources/Licenses/DisplayLink.txt"
 ditto Resources/CodeIcons "$CONTENTS/Resources/CodeIcons"
 if [[ -n "${ROVE_SIGN_IDENTITY:-}" ]]; then
-  codesign --force --options runtime --timestamp --sign "$ROVE_SIGN_IDENTITY" "$STAGE/Rove.app"
+  # The hardened runtime needs consent to send the local-session event to Rex.
+  codesign --force --options runtime --timestamp --entitlements Resources/Rove.entitlements \
+    --sign "$ROVE_SIGN_IDENTITY" "$STAGE/Rove.app"
 else
   codesign --force --sign - --timestamp=none "$STAGE/Rove.app"
 fi
