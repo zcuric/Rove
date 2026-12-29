@@ -412,12 +412,43 @@ final class BrowserTests: XCTestCase {
         try await eventually { p.reordering == nil }
         XCTAssertEqual(p.rows.map(\.name), ["Tiny", "Images", "Big", "Resume.md"])
         try Data(count: 9999).write(to: folders[2].appendingPathComponent("contents.bin"))
-        try await eventually(4) { p.rows[2].name == "Tiny" }
+        // An unknown size also sorts last. Wait for the changed bytes and
+        // the resulting order before testing a different grouping.
+        try await eventually(4) {
+            w.sizes.totals[self.folders[2].path]?.bytes == 9999 && w.sizes.totals.count == 3
+                && p.rows[2].name == "Tiny" && p.sizeTimer == nil && p.reordering == nil
+        }
         XCTAssertEqual(p.selected.first?.name, "Tiny")
         p.foldersFirst = false
         try await eventually { p.reordering == nil }
         XCTAssertEqual(p.rows.map(\.name), ["Resume.md", "Images", "Big", "Tiny"])
         p.foldersFirst = true
+    }
+
+    @MainActor func testExpiringSizesDoesNotResortTheListOnMissingValues() async throws {
+        let w = Workspace(root: root)
+        let p = w.pane
+        p.start()
+        defer { p.leave() }
+        try await eventually { w.sizes.totals.count == 3 && !p.loading }
+        p.changeSort(.size)
+        try await eventually { p.reordering == nil && p.sizeTimer == nil && w.sizes.totals.count == 3 }
+        let before = p.rows.map(\.name)
+        XCTAssertEqual(before, ["Big", "Images", "Tiny", "Resume.md"])
+        p.selection = IndexSet(integer: 1)
+
+        // Simulate a coalesced event for a whole directory. Expired values
+        // must clear immediately without scheduling an alphabetical shuffle.
+        for folder in folders { w.sizes.invalidate(folder.path) }
+        XCTAssertTrue(w.sizes.totals.isEmpty)
+        XCTAssertNil(p.sizeTimer)
+        XCTAssertNil(p.reordering)
+        XCTAssertEqual(p.rows.map(\.name), before)
+        try await eventually(4) {
+            w.sizes.totals.count == 3 && p.sizeTimer == nil && p.reordering == nil
+        }
+        XCTAssertEqual(p.rows.map(\.name), before)
+        XCTAssertEqual(p.selected.map(\.name), ["Images"])
     }
 
     func testTimeAndLocationSortUseOptionalValuesAndStableTies() {

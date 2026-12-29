@@ -41,8 +41,12 @@ extension Pane {
             id, root: root, inventory: inventory, visible: viewport,
             background: !recursive || sort.usesTotals
         ) { [weak self, weak cache] path in
-            guard let self else { return }
-            if self.sort.usesTotals && cache?.progress(for: path) == nil { self.scheduleSizeSort() }
+            // Invalidation clears the cells immediately. Sorting now would
+            // move an edited folder to the end and back on every write.
+            guard let self, self.sort.usesTotals, let cache,
+                cache.totals[path] != nil || cache.error(for: path) != nil
+            else { return }
+            self.scheduleSizeSort()
         }
         if sort.usesTotals { scheduleSizeSort() }
     }
@@ -64,6 +68,11 @@ extension Pane {
             reload()
             return
         }
+        // This sort already takes the latest totals. Only changes arriving
+        // after the snapshot need another pass.
+        sizeTimer?.cancel()
+        sizeTimer = nil
+        sortAgain = false
         reordering?.cancel()
         let key = UUID()
         sortID = key
