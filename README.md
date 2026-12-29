@@ -310,37 +310,23 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 
 ## Performance
 
-See [build 23 search measurements](benchmarks/SCORING.md) for the updated matcher, including comparisons with fzf, Rust and Blood. The on-screen Finder, ForkLift and Marta comparisons below use **build 20**.
+### Folder navigation and filename lookup
 
-### Reopening a folder
+Build 23 took less time than Finder in **26 of 27 comparisons**. It was at least **3× faster in 21**, including all measured opens and returns with the inspector enabled. Finder led the first 1,000-file lookup by 0.395 ms. The two smaller lookup tests were below the 3× goal across all three measures.
 
-On one Apple M3 Pro with 36 GiB of memory running macOS 27.2.1, Rove reopened a selected folder **13.37–20.75× faster than Finder**. These are medians of 20 repeat visits in each app from pressing the open key until the new filenames were visible. Each app had a 1,200 × 720 point window, local synthetic files and a warm disk cache.
+Each cell shows the **median of 20 repeats in milliseconds**. Timing runs from the keypress through the visible result in a 1,200 × 720 point window on one M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
 
-| Files | Rove | Finder | ForkLift | Marta | Finder time ÷ Rove time |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 10.65 ms | 142.39 ms | 153.07 ms | 219.34 ms | 13.37× |
-| 10,000 | 10.78 ms | 164.82 ms | 431.71 ms | 1,852.00 ms | 15.29× |
-| 50,000 | 12.71 ms | 263.72 ms | 2,203.24 ms | 10,782.29 ms | 20.75× |
+| Files | Reopen in Rove | Finder | Return in Rove | Finder | Find in Rove | Finder |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 13.41 | 151.42 | 16.35 | 87.98 | 22.87 | 29.24 |
+| 10,000 | 12.64 | 153.06 | 9.69 | 86.86 | 23.30 | 51.47 |
+| 50,000 | 13.83 | 265.07 | 16.31 | 91.83 | 26.73 | 832.85 |
 
-Rove can prepare a selected folder in the inspector and reuse a previous visit. With preparation off, the first 50,000-file open took **162.88 ms** in a separate run. Going back to the parent was 5.98–6.79× faster than Finder. The [full results](benchmarks/RESULTS.md) also include individual return times for ForkLift and Marta.
+Rove can prepare a selected folder in the inspector and reuse a previous visit. With preloading disabled, the first 50,000-file open took **193.65 ms** in a separate run. Filename lookup compares Rove’s current-folder filter and Finder’s type-to-select. We timed the last character of a unique prefix through the first stable frame showing the verified selection. Earlier characters can still be processing.
 
-### Finding a file by name
+[Build 23 results and samples](benchmarks/archive/build-23) · [Interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.23/Rove-0.1.0-beta-23-Benchmarks.html) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
 
-Rove filters and ranks the current folder. Finder uses type-to-select. We timed the last keystroke of a unique 12-character prefix through the first stable frame showing the selected row. Earlier keystrokes can still be processing. The helper verifies the selected filename in both apps. Spotlight did not find the generated documents on this system, so its search times are excluded.
-
-| Files | Rove median | Finder median | Finder time ÷ Rove time |
-| ---: | ---: | ---: | ---: |
-| 1,000 | **17.99 ms** | 26.09 ms | 1.45× |
-| 10,000 | **19.98 ms** | 43.45 ms | 2.17× |
-| 50,000 | **22.01 ms** | 997.07 ms | 45.31× |
-
-On this Mac, Rove led Finder in **27 of 27 comparisons** across three actions, three sizes and three statistics (initial, repeat median and repeat p95). It was at least **3× faster in 21 of 27**. The six under 3× were filename lookups in the two smaller folders. The closest was the first lookup at 1,000 files, with a 5.52 ms difference. Rove led all six extra comparisons across two sessions with opposite app orders. The smallest gap was 1.97 ms.
-
-Compared with [Rove 4.0.1](https://github.com/zcuric/Rove/blob/v4.0.1/benchmarks/RESULTS.md), all six navigation medians fell. In the 50,000-file folder, reopening went from 38.41 to 12.71 ms and returning from 38.23 to 14.83 ms. Filename lookup stayed within 0.1 ms of the previous median at 1,000 files and took 1.87 ms and 3.06 ms longer at the two larger sizes.
-
-Rove led all 18 navigation comparisons with each of ForkLift and Marta. Those apps’ measurements come from earlier sessions on the same fixtures. In the fresh Finder run, a window title check interrupted one 10,000-file session. The [four partial observations](benchmarks/archive/build-20/lookup-finder-10000-incomplete-1.csv) are separate from the complete retry.
-
-Download the [interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta/Rove-0.1.0-beta-Benchmarks.html) and open it locally to explore all 21 trials per app and size. Expand **All 27 comparisons with Finder** and choose a ratio to see that test. Select **Find by name** and **1,000 files** to see two additional sessions with the app order reversed. See the [method and raw samples](benchmarks/README.md) or run `python3 -B benchmarks/compare.py` after building Rove to test your Mac.
+The [build 20 comparison](benchmarks/RESULTS.md) also includes ForkLift and Marta. In that run Rove led all 18 navigation comparisons with each app and all 27 main comparisons with Finder. Short timings vary across runs. You can compare on your own Mac after building Rove by running `python3 -B benchmarks/compare.py`.
 
 ### Inside Rove
 

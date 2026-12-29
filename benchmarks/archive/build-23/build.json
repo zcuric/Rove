@@ -1,0 +1,12 @@
+{
+  "macOS": "27.2.1",
+  "arch": "arm64",
+  "sha256": {
+    "dist/Rove.app/Contents/MacOS/Rove": "0c3f439be9e2e9ed2bf11aae95c6e88b9c9728567f0e840fb7d1f49bc78a6222",
+    "dist/Rove.app/Contents/Info.plist": "4d45af4055ad3b828f9b794702077670165cda07e53c95326a71de5e994bcae4",
+    "benchmarks/navigation.swift": "9caae377a062600014be90635a714d7a4aff5f12292ff0673e57f6bbfd3b492d",
+    "benchmarks/fixtures.swift": "c5cb2fb6b418d551cb339d95c2914eafa075203196ab624ff4e18abe4601cfec",
+    "benchmarks/compare.py": "ff993e09fce720a9608a5c5d78b393c154dfbf1040ff69b23c948da868cec52d",
+    "benchmarks/report.py": "cdf167f688ac4d966194069fe6c70f9e9fd6a65626ed57d7381435fa8df1d9a7"
+  }
+}

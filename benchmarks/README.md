@@ -2,14 +2,16 @@
 
 These tests use real application windows on a single Mac. They time the actions that matter when moving through a folder tree. Internal search, sort, thumbnail and size timings are [reported separately](../README.md#performance).
 
-**[Results for Rove 0.1.0 beta](RESULTS.md)** · [Open and return samples](results/navigation.csv) · [Filename selection](results/selection.csv) · [Repeat sessions](results/recheck.csv) · [Control without preloading](results/without-preload.csv) · [Command palette](results/palette.csv)
+**[Build 23 vs Finder](archive/build-23)** · [Build 23 filename scoring](SCORING.md)
+
+**[Build 20 vs Finder, ForkLift and Marta](RESULTS.md)** · [Open and return samples](results/navigation.csv) · [Filename selection](results/selection.csv) · [Repeat sessions](results/recheck.csv) · [Control without preloading](results/without-preload.csv) · [Command palette](results/palette.csv)
 
 The [Quick Open comparison](QUICK_OPEN.md) measures the separate Control-P file picker and fzf in Ghostty. Those trials use fuzzy abbreviations and are excluded from the Finder scores.
 
 ## Test system
 
 - 29 December 2026, Apple M3 Pro, 36 GiB memory, local storage, macOS 27.2.1. All four applications ran natively on Apple silicon.
-- Rove 0.1.0 beta build 20, Finder 27.2, [ForkLift 4.7.9](https://binarynights.com/) and [Marta 0.8.2](https://marta.sh/). Each comparison app uses its native list or table view. ForkLift and Marta use the active left pane.
+- Rove 0.1.0 beta builds 20 and 23, Finder 27.2, [ForkLift 4.7.9](https://binarynights.com/) and [Marta 0.8.2](https://marta.sh/). Build 23 repeated the Finder comparison. Each comparison app uses its native list or table view. ForkLift and Marta use the active left pane.
 - [Nimble Commander](https://magnumbytes.com/) did not produce a usable test window here. There is no score for it.
 - A 1,200 × 720 point window, no pointer in the capture, a single app under test at a time. Rove has its inspector open. Finder uses list view. App-specific sidebar widths, row sizes, secondary columns, animations and thumbnail policies can differ.
 - Each generated parent contains a single visible child. The children contain 1,000, 10,000 and 50,000 documents. Names and creation order are deterministic. Files have six extensions and payloads of 24–2,024 bytes. These small synthetic files do not model network drives, cloud-only documents or large media libraries.
@@ -59,6 +61,8 @@ Build 20 tries terms that reject a filename earlier on the next file. It can reu
 The median across 33 repeated ⌘K presses went from 26.73 ms in [build 18](archive/build-18/palette.csv) to 20.34 ms in [build 19](archive/build-19/palette.csv) and 18.65 ms in [build 20](results/palette.csv). The three initial presses in build 20 took 49.98, 54.66 and 53.63 ms. These are separate runs and include the time taken by macOS and the display.
 
 During the build 20 run, Finder’s first 10,000-file lookup session stopped after [four verified selections](archive/build-20/lookup-finder-10000-incomplete-1.csv). The fourth selection took 331.353 ms. On the way back the helper could not confirm the expected parent folder in the window title. We kept the first 11 completed sessions, checked the build fingerprint and restarted that lookup session. Only complete 21-query sessions contribute to lookup statistics.
+
+Build 23 repeated all 19 Finder and Rove sessions. The [complete results](archive/build-23) show 26 of 27 main comparisons ahead of Finder and five of six extra checks. The first 1,000-file lookup took 0.395 ms longer in Rove, and the p95 in the first extra session took 2.150 ms longer. The strict comparison command correctly returned a nonzero status.
 
 ## Reproduce
 
