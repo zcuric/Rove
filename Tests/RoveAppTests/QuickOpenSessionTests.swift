@@ -151,7 +151,7 @@ final class QuickOpenSessionTests: XCTestCase {
         palette.dismiss()
     }
 
-    @MainActor func testSwitchingScopeThenClosingDropsOldDescendants() async throws {
+    @MainActor func testReopeningAfterScopeChangeChecksOldDescendants() async throws {
         let w = try await start()
         let p = w.pane
         defer { p.leave() }

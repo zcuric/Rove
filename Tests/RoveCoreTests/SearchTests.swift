@@ -560,6 +560,23 @@ final class SearchTests: XCTestCase {
             XCTAssertEqual(result.entries.first?.name, "Photo-\(number).jpg")
             XCTAssertEqual(result.matched, 1)
         }
+        let picker = FileIndex()
+        let pickerStart = ContinuousClock.now
+        let initial = try picker.quickOpen(
+            root, query: QuickOpenQuery("album24/ pht12345"), hidden: false, recursive: true)
+        let pickerDuration = pickerStart.duration(to: .now)
+        XCTAssertEqual(initial.entries.map(\.name), ["Photo-12345.jpg"])
+        var reopened = [Duration]()
+        for n in 12400..<12421 {
+            XCTAssertTrue(picker.finishQuickOpen())
+            let start = ContinuousClock.now
+            let result = try picker.quickOpen(
+                root, query: QuickOpenQuery("album24/ pht\(n)"), hidden: false, recursive: true)
+            reopened.append(start.duration(to: .now))
+            XCTAssertEqual(result.entries.map(\.name), ["Photo-\(n).jpg"])
+            XCTAssertEqual(result.scanned, 50_100)
+        }
+        print("Quick Open tree, initial \(pickerDuration). Reopen with validation \(reopened.sorted()[10]).")
         let broadStart = ContinuousClock.now
         let broad = try search("pht ext:jpg")
         let broadDuration = broadStart.duration(to: .now)

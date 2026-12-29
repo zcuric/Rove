@@ -102,6 +102,18 @@ public final class FileIndex: @unchecked Sendable {
         }
     }
 
+    /// Keep a completed, bounded local name index for another picker in the
+    /// same pane. Closing a picker never waits for a directory read. A normal
+    /// recursive search needs fresh metadata, even when the names still match.
+    @discardableResult
+    public func finishQuickOpen() -> Bool {
+        guard let slot = cacheLock.withLock({ cache?.tree }) else { return false }
+        if slot.parkForPicker() { return true }
+        cacheLock.withLock { if cache?.tree === slot { cache?.tree = nil } }
+        DispatchQueue.global(qos: .utility).async { withExtendedLifetime(slot) {} }
+        return false
+    }
+
     private func folder(_ root: URL, hidden: Bool, refresh: Bool = false) -> Folder {
         cacheLock.withLock {
             if !refresh, let cache, cache.root == root, cache.hidden == hidden { return cache }
@@ -177,8 +189,16 @@ public final class FileIndex: @unchecked Sendable {
             try Task.checkCancellation()
             // Browser watches catch direct changes. Also bound staleness when a
             // different app modifies a deeply nested item outside that watch.
-            if slot.cursor == nil || slot.expires < .now {
-                slot.cursor = try Cursor(root: root, hidden: hidden, recursive: recursive)
+            var scan = slot.cursor == nil || slot.expires < .now || (!paths && slot.use != .shared)
+            if !scan, slot.use == .parked, let cursor = slot.cursor {
+                scan = try !cursor.foldersUnchanged()
+                slot.use = .namesOnly
+            }
+            if scan {
+                slot.cursor = nil
+                let fresh = try Cursor(root: root, hidden: hidden, recursive: recursive)
+                if paths { rove_track_picker(fresh.handle) }
+                slot.cursor = fresh
             }
             guard let cursor = slot.cursor else { throw POSIXError(.ENOMEM) }
             let needsFilter = !compiled.contents.isEmpty || !compiled.tags.isEmpty
@@ -246,9 +266,40 @@ public final class FileIndex: @unchecked Sendable {
 
     private final class Cache: @unchecked Sendable {
         let scanLock = NSLock()
-        var cursor: Cursor? { didSet { finished = false } }
+        // Rechecking the directories validates names. Only a fresh scan
+        // can also supply file metadata to the main search field.
+        enum Use { case shared, parked, namesOnly }
+        var use = Use.shared
+        var cursor: Cursor? {
+            didSet {
+                finished = false
+                use = .shared
+            }
+        }
         var finished = false
         var expires = Date.distantFuture
+
+        func parkForPicker() -> Bool {
+            guard scanLock.try() else { return false }
+            defer { scanLock.unlock() }
+            guard finished, let cursor, rove_picker_folders(cursor.handle) > 0, expires > .now,
+                cursor.textIndex == nil, cursor.tagsByRow.isEmpty, cursor.untagged.isEmpty
+            else { return false }
+
+            // Reopening never renews the original 30-second deadline.
+            if use == .shared {
+                let end = expires
+                let deadline = DispatchTime.now() + end.timeIntervalSinceNow
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: deadline) { [weak self] in
+                    guard let self else { return }
+                    self.scanLock.withLock {
+                        if self.use == .parked && self.expires == end { self.cursor = nil }
+                    }
+                }
+            }
+            use = .parked
+            return true
+        }
     }
 }
 
@@ -273,6 +324,18 @@ private final class Cursor {
     }
 
     deinit { rove_destroy(handle) }
+
+    func foldersUnchanged() throws -> Bool {
+        let total = rove_picker_folders(handle)
+        var first: UInt32 = 0
+        while first < total {
+            try Task.checkCancellation()
+            let end = min(first + 32, total)
+            guard rove_picker_unchanged(handle, first, end) else { return false }
+            first = end
+        }
+        return total > 0
+    }
 
     func step() throws -> Bool {
         let result = rove_step(handle)

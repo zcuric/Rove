@@ -781,7 +781,9 @@ extension Action {
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { results.count }
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRow() }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        HighlightRow.reusable(in: tableView)
+    }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard results.indices.contains(row) else { return nil }
         let id = NSUserInterfaceItemIdentifier(picker == nil ? "choice" : "quickFile")
@@ -855,8 +857,12 @@ private final class PaletteRow: NSTableCellView {
         if let query {
             let marks = query.highlights(name: option.title, folder: option.hint)
             title.attributedStringValue = QuickOpenQuery.label(option.title, highlights: marks.name, size: 14)
-            hint.attributedStringValue = QuickOpenQuery.label(
-                option.hint, highlights: marks.folder, size: 12, secondary: true)
+            if option.hint.isEmpty {
+                if !hint.stringValue.isEmpty { hint.stringValue = "" }
+            } else {
+                hint.attributedStringValue = QuickOpenQuery.label(
+                    option.hint, highlights: marks.folder, size: 12, secondary: true)
+            }
         } else {
             title.stringValue = option.title
             hint.stringValue = option.hint

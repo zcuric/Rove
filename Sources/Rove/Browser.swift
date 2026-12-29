@@ -360,6 +360,7 @@ final class Pane: Identifiable {
     func leave() {
         finishSpring(accepted: false)
         displayed = false
+        if !recursive { index.invalidateSubfolders() }
         owner?.sizes.observe(id, nil)
         owner?.sizes.untrack(id)
         sizeTimer?.cancel()

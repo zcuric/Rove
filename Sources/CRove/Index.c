@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/attr.h>
 #include <sys/stat.h>
+#include <sys/mount.h>
 #include <sys/vnode.h>
 #include <unistd.h>
 
@@ -29,7 +30,16 @@ typedef struct {
     uint32_t initialsMask:26, alignedCase:1;
 } Row;
 
+typedef struct {
+    uint32_t row;
+    dev_t device;
+    ino_t inode;
+    struct timespec modified, changed;
+} FolderStamp;
+
 struct RoveIndex {
+    FolderStamp *stamps;
+    uint32_t stampCount, stampCapacity;
     Row *rows;
     char *names;
     size_t rowCapacity, nameCapacity, nameCount;
@@ -72,6 +82,7 @@ RoveIndex *rove_create(const char *root, bool hidden, bool recursive) {
 void rove_destroy(RoveIndex *index) {
     if (index->fd >= 0 && index->fd != index->rootFD) close(index->fd);
     if (index->rootFD >= 0) close(index->rootFD);
+    free(index->stamps);
     free(index->rows);
     free(index->names);
     free(index);
@@ -88,6 +99,66 @@ static void relativePath(const RoveIndex *index, uint32_t row, char *out) {
         }
         memcpy(out + start, index->names + item->name, item->length - start);
     }
+}
+
+// Record a directory once, just before its first read. Keep these records
+// separate from file rows so ordinary listings pay no per-file cost.
+static void rememberFolder(RoveIndex *index) {
+    struct stat s;
+    if (fstat(index->fd, &s) || (index->stampCount && s.st_dev != index->stamps[0].device)) goto discard;
+    if (index->stampCapacity == index->stampCount) {
+        if (index->stampCapacity >= 4096) goto discard;
+        uint32_t cap = index->stampCapacity ? index->stampCapacity * 2 : 32;
+        FolderStamp *more = realloc(index->stamps, cap * sizeof(*more));
+        if (!more) goto discard;
+        index->stamps = more;
+        index->stampCapacity = cap;
+    }
+    index->stamps[index->stampCount++] =
+        (FolderStamp){index->parent, s.st_dev, s.st_ino, s.st_mtimespec, s.st_ctimespec};
+    return;
+discard:
+    free(index->stamps);
+    index->stamps = NULL;
+    index->stampCount = index->stampCapacity = 0;
+}
+
+void rove_track_picker(RoveIndex *index) {
+    struct statfs fs;
+    if (index->recursive && index->parent == ROOT && !index->count && !index->stamps &&
+        !fstatfs(index->rootFD, &fs) && (fs.f_flags & MNT_LOCAL)) rememberFolder(index);
+}
+
+uint32_t rove_picker_folders(const RoveIndex *index) {
+    if (!index->done || index->skipped || !index->stamps) return 0;
+    size_t bytes = sizeof(*index) + index->rowCapacity * sizeof(Row) + index->nameCapacity +
+                   index->stampCapacity * sizeof(FolderStamp);
+    return bytes <= 16 * 1024 * 1024 ? index->stampCount : 0;
+}
+
+// Check a short batch between cancellation points. A directory can be
+// replaced or renamed before the filesystem event reaches the browser.
+bool rove_picker_unchanged(const RoveIndex *index, uint32_t first, uint32_t limit) {
+    if (first >= limit || limit > rove_picker_folders(index)) return false;
+    int root = open(index->root, O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    if (root == -1) return false;
+    bool ok = true;
+    for (uint32_t i = first; i < limit && ok; ++i) {
+        const FolderStamp *stamp = &index->stamps[i];
+        int fd = root;
+        if (stamp->row != ROOT) {
+            char path[MAXPATHLEN];
+            relativePath(index, stamp->row, path);
+            fd = openat(root, path, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW_ANY);
+        }
+        struct stat s;
+        ok = fd != -1 && !fstat(fd, &s) && s.st_dev == stamp->device && s.st_ino == stamp->inode &&
+             s.st_mtimespec.tv_sec == stamp->modified.tv_sec && s.st_mtimespec.tv_nsec == stamp->modified.tv_nsec &&
+             s.st_ctimespec.tv_sec == stamp->changed.tv_sec && s.st_ctimespec.tv_nsec == stamp->changed.tv_nsec;
+        if (fd != -1 && fd != root) close(fd);
+    }
+    close(root);
+    return ok;
 }
 
 uint32_t rove_count(const RoveIndex *index) { return index->count; }
@@ -344,6 +415,7 @@ int rove_step(RoveIndex *index) {
         if (omitSubtree(index, path)) { index->skipped++; return 1; }
         index->fd = openat(index->rootFD, path, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW_ANY);
         if (index->fd == -1) { index->skipped++; return 1; }
+        if (index->stamps) rememberFolder(index);
     }
 
     struct attrlist attrs = {
@@ -685,24 +757,38 @@ static void evaluatePicker(RoveQuery *query, const RoveIndex *index, uint32_t be
     const char *prefix = leaf;
     uint32_t parent = ROOT;
     uint64_t parentMask = 0;
+    const Term *folder = query->terms;
+    bool trailingSlash = query->count && folder->length && folder->text[folder->length - 1] == '/';
+    int folderHit = -1;
     for (uint32_t i = begin; i < end; i++) {
         const Row *row = &index->rows[i];
         if (parent != row->parent) {
             parent = row->parent;
             prefix = pickerPrefix(index, parent, storage, leaf);
             parentMask = byteMask(prefix);
+            // A term ending in a slash has the same score for every sibling.
+            // Treat a matching prefix as the start of a path with a filename.
+            if (trailingSlash) {
+                leaf[0] = '.';
+                leaf[1] = 0;
+                folderHit = pickerScore(folder, leaf, leaf, 0, prefix, (size_t)(leaf - prefix) + 1);
+            }
         }
         if (query->requiredMask & ~(parentMask | row->nameMask)) continue;
+        // A width-folded slash can occur in an actual filename. In that case
+        // compare the entire path as usual. Mask collisions are safe.
+        bool shared = trailingSlash && !(row->nameMask & byteBit('/'));
+        if (shared && (folderHit >= 0) == folder->inverted) continue;
         const char *name = index->names + row->folded;
         const char *path = name;
         size_t length = strlen(name);
+        size_t t = shared ? 1 : 0;
         if (prefix != leaf) {
-            memcpy(leaf, name, length + 1);
+            if (t < query->count) memcpy(leaf, name, length + 1);
             path = prefix;
             length += (size_t)(leaf - prefix);
         }
-        int64_t score = 0;
-        size_t t = 0;
+        int64_t score = shared && !folder->inverted ? folderHit : 0;
         for (; t < query->count; t++) {
             const Term *term = &query->terms[t];
             int hit = pickerScore(term, name, caseName(index, row), row->initialsMask, path, length);

@@ -88,6 +88,13 @@ final class FileHeader: NSTableHeaderView {
 }
 
 final class HighlightRow: NSTableRowView {
+    static func reusable(in table: NSTableView) -> HighlightRow {
+        let id = NSUserInterfaceItemIdentifier("rove.fileRow")
+        let view = table.makeView(withIdentifier: id, owner: nil) as? HighlightRow ?? HighlightRow()
+        view.identifier = id
+        return view
+    }
+
     override func drawSelection(in dirtyRect: NSRect) {
         NSColor.selection.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6).fill()

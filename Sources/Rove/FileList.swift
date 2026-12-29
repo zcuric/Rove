@@ -554,10 +554,7 @@ struct FileList: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let id = NSUserInterfaceItemIdentifier("rove.fileRow")
-            let view = tableView.makeView(withIdentifier: id, owner: nil) as? HighlightRow ?? HighlightRow()
-            view.identifier = id
-            return view
+            HighlightRow.reusable(in: tableView)
         }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard rows.indices.contains(row) else { return nil }
@@ -592,9 +589,11 @@ struct FileList: NSViewRepresentable {
                 // A background refresh can publish between a mouse click and
                 // SwiftUI updating this table. Keep the click only if every
                 // selected position still refers to the same file.
-                guard !selected.isEmpty, selected.allSatisfy({
-                    rows.indices.contains($0) && pane.rows.indices.contains($0) && rows[$0].id == pane.rows[$0].id
-                }) else { return }
+                guard !selected.isEmpty,
+                    selected.allSatisfy({
+                        rows.indices.contains($0) && pane.rows.indices.contains($0) && rows[$0].id == pane.rows[$0].id
+                    })
+                else { return }
             }
             pane.selection = selected
         }

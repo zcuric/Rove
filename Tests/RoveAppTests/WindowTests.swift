@@ -343,6 +343,30 @@ final class WindowTests: XCTestCase {
         pickerEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
         try await eventually { w.palette.picker?.ready == true && w.palette.results.count == 12 }
         XCTAssertTrue(window.firstResponder === pickerEditor)
+        // Replacing a single result can leave the row count and selection
+        // unchanged. The actual visible cell must still show the new name.
+        func resultTable(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            for child in view.subviews {
+                if let table = resultTable(in: child) { return table }
+            }
+            return nil
+        }
+        let matches = try XCTUnwrap(resultTable(in: w.palette))
+        let targets = w.palette.results.prefix(2).map(\.title)
+        XCTAssertEqual(targets.count, 2)
+        for title in targets {
+            let previous = NSRange(location: 0, length: pickerEditor.string.utf16.count)
+            pickerEditor.insertText("\"Photos/\(title)\"", replacementRange: previous)
+            try await eventually {
+                w.palette.picker?.ready == true && w.palette.results.map(\.title) == [title]
+            }
+            window.displayIfNeeded()
+            XCTAssertEqual(matches.numberOfRows, 1)
+            XCTAssertEqual(matches.selectedRow, 0)
+            let cell = try XCTUnwrap(matches.view(atColumn: 0, row: 0, makeIfNecessary: true))
+            XCTAssertEqual(cell.accessibilityLabel(), "\(title) Photos")
+        }
         w.palette.dismiss()
         XCTAssertTrue(window.firstResponder === table)
         w.split(root.appendingPathComponent("Photos", isDirectory: true))

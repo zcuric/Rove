@@ -47,7 +47,12 @@ import RoveCore
         work?.cancel()
         work = nil
         pane.indexChanged = nil
-        if usedSubfolders && !pane.recursive { pane.index.invalidateSubfolders() }
+        guard usedSubfolders, !pane.recursive, pane.root == root else { return }
+        if pane.displayed && DirectoryMonitor.canCache(root.path) {
+            pane.index.finishQuickOpen()
+        } else {
+            pane.index.invalidateSubfolders()
+        }
     }
 
     @discardableResult
@@ -133,10 +138,11 @@ extension QuickOpenQuery {
                 .font: NSFont.systemFont(ofSize: size), .foregroundColor: secondary ? NSColor.muted : NSColor.ink,
                 .paragraphStyle: style,
             ])
-        for range in highlights {
-            label.addAttributes(
-                [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: NSColor.accent], range: range)
-        }
+        guard !highlights.isEmpty else { return label }
+        let emphasis: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: NSColor.accent,
+        ]
+        for range in highlights { label.addAttributes(emphasis, range: range) }
         return label
     }
 }

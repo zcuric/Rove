@@ -51,8 +51,10 @@ private struct FileStage: View {
             let value = displayed?.0 == entry ? displayed?.1 : Icons.cachedThumbnail(entry, size: side)
             VStack(spacing: 9) {
                 Image(
-                    nsImage: value ?? Icons.icon(
-                        entry.url, folder: entry.isDirectory, detailed: !Icons.isImage(entry), modified: entry.modified)
+                    nsImage: value
+                        ?? Icons.icon(
+                            entry.url, folder: entry.isDirectory, detailed: !Icons.isImage(entry),
+                            modified: entry.modified)
                 )
                 .resizable().interpolation(.high).scaledToFit()
                 .frame(maxWidth: value == nil && !Icons.isImage(entry) ? 160 : .infinity, maxHeight: .infinity)
@@ -292,7 +294,9 @@ private struct AdjacentTable: NSViewRepresentable {
         var folder: URL?
         weak var owner: Pane?
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { HighlightRow() }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            HighlightRow.reusable(in: tableView)
+        }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard rows.indices.contains(row) else { return nil }
             let identifier = NSUserInterfaceItemIdentifier("side.name")

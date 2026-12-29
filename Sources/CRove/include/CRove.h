@@ -33,6 +33,10 @@ void rove_destroy(RoveIndex *index);
 int rove_step(RoveIndex *index); // 1 more, 0 done, or negative errno
 uint32_t rove_count(const RoveIndex *index);
 uint32_t rove_skipped(const RoveIndex *index);
+// Optional directory identities for a short-lived, name-only picker index.
+void rove_track_picker(RoveIndex *index);
+uint32_t rove_picker_folders(const RoveIndex *index);
+bool rove_picker_unchanged(const RoveIndex *index, uint32_t first, uint32_t limit);
 typedef bool (*RoveCopyProgress)(void *context, uint64_t files, int64_t bytes);
 int rove_copy(const char *src, const char *dst, bool directory, RoveCopyProgress progress, void *context);
 typedef struct { uint64_t count; int64_t bytes; } RovePreview;
