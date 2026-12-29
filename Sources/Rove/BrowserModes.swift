@@ -215,9 +215,13 @@ private struct AdjacentDirectory: View {
                 }
             }
         }
-        .onAppear { watch = DirectoryWatch(folder) { revision &+= 1 } }
         .onDisappear { watch = nil }
         .task(id: Key(hidden: pane.hidden, first: pane.foldersFirst, revision: revision)) {
+            if watch == nil {
+                let ready = await DirectoryWatch.connect(folder.path) { revision &+= 1 }
+                guard !Task.isCancelled else { return }
+                watch = ready.watch
+            }
             let hidden = pane.hidden
             let first = pane.foldersFirst
             let work = Task.detached(priority: .userInitiated) { [folder] in
@@ -235,7 +239,7 @@ private struct AdjacentDirectory: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 rows = []
-                message = error.localizedDescription
+                message = Pane.folderError(error, at: folder)
             }
             version &+= 1
             loading = false

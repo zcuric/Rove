@@ -99,15 +99,14 @@ final class Workspace {
         }
         if preferences.startup != .restore {
             let folder = opening.first ?? preferences.initialFolder
-            tabs = [Page(folder.directory ? folder : home, owner: self)]
+            tabs = [Page(folder, owner: self)]
         } else if let data = defaults.data(forKey: "layouts"),
             let states = try? JSONDecoder().decode([TabState].self, from: data)
         {
             tabs = states.prefix(48).compactMap { $0.restore(in: self) }
         } else {
             for path in (defaults.stringArray(forKey: "tabs") ?? []).prefix(48) {
-                let url = URL.folder(path)
-                if url.directory { tabs.append(Page(url, owner: self)) }
+                if let url = TabState.savedFolder(path) { tabs.append(Page(url, owner: self)) }
             }
         }
         if tabs.isEmpty { tabs.append(Page(opening.first ?? home, owner: self)) }

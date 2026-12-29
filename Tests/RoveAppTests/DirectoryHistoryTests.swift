@@ -261,23 +261,113 @@ final class DirectoryHistoryTests: XCTestCase {
         XCTAssertFalse(DirectoryMonitor.canCache("/Volumes/Slow/Share"))
         XCTAssertFalse(DirectoryMonitor.canCache("/Users/example/Library/CloudStorage/Work"))
     }
+    @MainActor func testPendingFolderAccessLeavesAnotherPaneResponsive() async throws {
+        let queue = DispatchQueue(label: "rove.test.blocked-directory")
+        queue.suspend()
+        var suspended = true
+        defer { if suspended { queue.resume() } }
+        let pending = DirectoryMonitor(root, queue: queue)
+        let open = Task { await pending.beginScan() }
+        let w = Workspace(root: child)
+        let other = w.pane
+        other.start()
+        defer { other.leave() }
+        try await eventually { !other.loading && other.rows.contains { $0.name == "material.txt" } }
+        XCTAssertTrue(pending.needsWatch)
+        XCTAssertFalse(pending.reusable)
+        queue.resume()
+        suspended = false
+        await open.value
+        XCTAssertTrue(pending.reusable)
+    }
+
+    @MainActor func testRestoredSplitKeepsAnUnavailableFolderAndCanRetry() async throws {
+        let folder = root.appendingPathComponent("Disconnected", isDirectory: true)
+        let w = Workspace(root: child)
+        w.split(folder, stacked: true)
+        let saved = TabState(w.page)
+        let restored = try XCTUnwrap(saved.restore(in: w))
+        let missing = try XCTUnwrap(restored.right)
+        XCTAssertTrue(restored.stacked)
+        XCTAssertTrue(restored.active === missing)
+        XCTAssertEqual(missing.root, folder)
+        restored.left.start()
+        missing.start()
+        defer {
+            restored.left.leave()
+            missing.leave()
+        }
+        try await eventually {
+            missing.error != nil && !missing.loading && restored.left.rows.contains { $0.name == "material.txt" }
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data().write(to: folder.appendingPathComponent("Back.txt"))
+        missing.refresh()
+        try await eventually { missing.error == nil && missing.rows.first?.name == "Back.txt" }
+        XCTAssertNil(TabState.savedFolder("relative"))
+        XCTAssertNil(TabState.savedFolder("/tmp/missing\0file"))
+    }
+
+    @MainActor func testCancelledWatchCannotPublishAnUnverifiedSnapshot() async throws {
+        let queue = DispatchQueue(label: "rove.test.cancelled-directory")
+        let monitor = DirectoryMonitor(root, queue: queue)
+        queue.suspend()
+        let opening = Task { await monitor.beginScan() }
+        await Task.yield()
+        opening.cancel()
+        queue.resume()
+        await opening.value
+        XCTAssertFalse(monitor.reusable)
+        await monitor.beginScan()
+        XCTAssertTrue(monitor.reusable)
+        try Data().write(to: root.appendingPathComponent("New.txt"))
+        XCTAssertFalse(monitor.reusable)
+    }
+
+    @MainActor func testOverlappingReadsKeepTheLatestMonitor() async throws {
+        let queue = DispatchQueue(label: "rove.test.refresh-directory")
+        let monitor = DirectoryMonitor(root, queue: queue)
+        queue.suspend()
+        let first = Task { await monitor.beginScan() }
+        await Task.yield()
+        first.cancel()
+        let retry = Task { await monitor.beginScan() }
+        await Task.yield()
+        queue.resume()
+        await first.value
+        await retry.value
+        XCTAssertTrue(monitor.reusable)
+    }
+
+    @MainActor func testFolderErrorsExplainTheRecovery() {
+        for code in [EPERM, EACCES] {
+            let denied = NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+            XCTAssertTrue(Pane.folderError(denied, at: child).contains("Files & Folders"))
+        }
+        let missing = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+        XCTAssertTrue(Pane.folderError(missing, at: child).contains("Album"))
+        let other = NSError(domain: NSCocoaErrorDomain, code: Int(EPERM))
+        XCTAssertEqual(Pane.folderError(other, at: child), other.localizedDescription)
+    }
+
     @MainActor func testHistoryLimitsAndUnusedListingsAreEvicted() async throws {
         let w = try await ready()
         let p = w.pane
         defer { p.leave() }
         let cache = DirectoryHistory(itemLimit: 2, rowLimit: 2)
-        func snapshot(_ path: URL) -> DirectoryHistory.Snapshot {
+        func snapshot(_ path: URL) async -> DirectoryHistory.Snapshot {
             let monitor = DirectoryMonitor(path)
-            monitor.beginScan()
+            await monitor.beginScan()
             return .init(
                 key: .init(p, destination: path), rows: p.rows, index: FileIndex(), inventory: p.inventory,
                 monitor: monitor, selection: [])
         }
         let third = root.appendingPathComponent("New", isDirectory: true)
         try FileManager.default.createDirectory(at: third, withIntermediateDirectories: false)
-        XCTAssertTrue(cache.store(snapshot(root)))
-        XCTAssertTrue(cache.store(snapshot(child)))
-        XCTAssertTrue(cache.store(snapshot(third)))
+        for folder in [root, child, third] {
+            let listing = await snapshot(folder)
+            XCTAssertTrue(cache.store(listing))
+        }
         XCTAssertEqual(cache.count, 2)
         XCTAssertNil(cache.take(.init(p)))
         XCTAssertNotNil(cache.take(.init(p, destination: child)))

@@ -2,17 +2,40 @@ import Darwin
 import Foundation
 import RoveCore
 
-/// A change to a name normally reaches the directory descriptor first. A
-/// write to the contents of an existing file only reaches the tree stream.
-/// Keep both subscriptions live when a listing changes hands.
-@MainActor final class DirectoryMonitor {
-    let path: String
-    private var descriptor: DirectoryWatch?
-    private var events: TreeWatch?
-    private var stamp: Stamp?
-    var onChange: (([String]?) -> Void)?
+/// Only the immutable dispatch source crosses queues. macOS can hold open()
+/// until a folder permission prompt is answered. Use a concurrent I/O queue
+/// so neither the main actor nor a second pane waits for that decision.
+final class DirectoryWatch: @unchecked Sendable {
+    typealias Connection = (watch: DirectoryWatch?, stamp: Stamp?)
+    private let source: DispatchSourceFileSystemObject
 
-    private struct Stamp: Equatable {
+    private init?(_ path: String, onChange: @escaping @MainActor @Sendable () -> Void) {
+        let fd = open(path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY)
+        guard fd >= 0 else { return nil }
+        source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
+        source.setCancelHandler { close(fd) }
+        source.resume()
+    }
+
+    deinit { source.cancel() }
+
+    static func connect(
+        _ path: String, using current: DirectoryWatch? = nil, stamp: Bool = false,
+        on queue: DispatchQueue = .global(qos: .userInitiated),
+        onChange: @escaping @MainActor @Sendable () -> Void
+    ) async -> Connection {
+        if current != nil && !stamp { return (current, nil) }
+        return await withCheckedContinuation { result in
+            queue.async {
+                let watch = current ?? DirectoryWatch(path, onChange: onChange)
+                result.resume(returning: (watch, stamp && watch != nil ? Stamp(path) : nil))
+            }
+        }
+    }
+
+    struct Stamp: Equatable, Sendable {
         let device: dev_t
         let inode: ino_t
         let modified: Int
@@ -31,10 +54,25 @@ import RoveCore
             fraction = s.st_ctimespec.tv_nsec
         }
     }
+}
 
-    init(_ url: URL) {
+/// A change to a name normally reaches the directory descriptor first. A
+/// write to the contents of an existing file only reaches the tree stream.
+/// Keep both subscriptions live when a listing changes hands.
+@MainActor final class DirectoryMonitor {
+    let path: String
+    private var descriptor: DirectoryWatch?
+    private var events: TreeWatch?
+    private var stamp: DirectoryWatch.Stamp?
+    private var generation = 0
+    private var pending: Task<DirectoryWatch.Connection, Never>?
+    private let queue: DispatchQueue
+    var needsWatch: Bool { descriptor == nil }
+    var onChange: (([String]?) -> Void)?
+
+    init(_ url: URL, queue: DispatchQueue = .global(qos: .userInitiated)) {
+        self.queue = queue
         path = url.path
-        descriptor = DirectoryWatch(url) { [weak self] in self?.onChange?(nil) }
         events = TreeWatch(url) { [weak self] paths in self?.onChange?(paths) }
     }
     /// Mounted volumes and network providers can block on a synchronous
@@ -45,12 +83,31 @@ import RoveCore
             && !path.contains("/Library/CloudStorage/") && !path.contains("/Library/Mobile Documents/")
     }
 
-    func beginScan() {
-        stamp = Self.canCache(path) ? Stamp(path) : nil
+    func beginScan() async {
+        guard !Task.isCancelled else { return }
+        generation &+= 1
+        let current = generation
+        stamp = nil
+        // A refresh or a keystroke during a permission prompt can supersede
+        // a scan. Share the open and let only the latest scan publish it.
+        let opening =
+            pending
+            ?? Task { [path, descriptor, queue, weak self] in
+                await DirectoryWatch.connect(
+                    path, using: descriptor, stamp: Self.canCache(path), on: queue
+                ) { [weak self] in self?.onChange?(nil) }
+            }
+        pending = opening
+        let ready = await opening.value
+        guard generation == current else { return }
+        pending = nil
+        guard !Task.isCancelled else { return }
+        descriptor = ready.watch
+        stamp = ready.stamp
     }
     var reusable: Bool {
         guard descriptor != nil, events?.isValid == true, let stamp else { return false }
-        return Stamp(path) == stamp
+        return DirectoryWatch.Stamp(path) == stamp
     }
 }
 
@@ -153,8 +210,12 @@ import RoveCore
         }
         if !isLocal || preparation != nil { return await sample() }
         let monitor = DirectoryMonitor(url)
-        monitor.beginScan()
         preparation = monitor
+        defer {
+            if preparation === monitor { stopPreparation() }
+        }
+        await monitor.beginScan()
+        guard !Task.isCancelled, preparation === monitor else { return nil }
         let limit = min(rowLimit, 60_000)
         let index = FileIndex()
         let read = Task.detached(priority: .utility) { () throws -> (FolderPreview, [Entry]?, FolderInventory?) in
@@ -175,9 +236,6 @@ import RoveCore
         }
         monitor.onChange = { [weak self, weak monitor] _ in
             if let self, self.preparation === monitor { self.stopPreparation(changed: true) }
-        }
-        defer {
-            if preparation === monitor { stopPreparation() }
         }
         let result = await withTaskCancellationHandler(
             operation: { try? await read.value }, onCancel: { read.cancel() })

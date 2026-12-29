@@ -46,10 +46,12 @@ struct TabState: Codable {
         activeRight = page.right === page.active
     }
     @MainActor func restore(in w: Workspace) -> Page? {
-        let first = URL.folder(left.path)
-        let second = right.map { URL.folder($0.path) }
-        guard first.directory else {
-            if let right, let second, second.directory {
+        // A saved path may need user consent or a disconnected volume.
+        // Check the spelling here and let the visible pane read it off
+        // the main thread. Inactive tabs should do no I/O on startup.
+        let second = right.flatMap { Self.savedFolder($0.path) }
+        guard let first = Self.savedFolder(left.path) else {
+            if let right, let second {
                 let page = Page(second, owner: w, grid: right.grid, mode: right.mode)
                 right.apply(to: page.left)
                 return page
@@ -58,7 +60,7 @@ struct TabState: Codable {
         }
         let page = Page(first, owner: w, grid: left.grid, mode: left.mode)
         left.apply(to: page.left)
-        if let right, let second, second.directory {
+        if let right, let second {
             let pane = Pane(second, grid: right.grid, mode: right.mode)
             pane.owner = w
             right.apply(to: pane)
@@ -68,5 +70,10 @@ struct TabState: Codable {
             if activeRight { page.active = pane }
         }
         return page
+    }
+
+    static func savedFolder(_ path: String) -> URL? {
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
     }
 }

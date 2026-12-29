@@ -50,20 +50,6 @@ extension Entry {
     }
 }
 
-final class DirectoryWatch {
-    let source: DispatchSourceFileSystemObject
-    init?(_ url: URL, onChange: @escaping () -> Void) {
-        let fd = open(url.path, O_EVTONLY)
-        guard fd >= 0 else { return nil }
-        source = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main)
-        source.setEventHandler(handler: onChange)
-        source.setCancelHandler { close(fd) }
-        source.resume()
-    }
-    deinit { source.cancel() }
-}
-
 struct Location {
     var root: URL
     var query = ""
@@ -350,6 +336,20 @@ final class Pane: Identifiable {
     }
 
     func activate() { owner?.activate(self) }
+
+    static func folderError(_ error: Error, at folder: URL) -> String {
+        let issue = error as NSError
+        guard issue.domain == NSPOSIXErrorDomain else { return issue.localizedDescription }
+        if issue.code == ENOENT {
+            return "“\(folder.displayName)” is unavailable. Reconnect its drive or choose another folder."
+        }
+        if issue.code == EPERM || issue.code == EACCES {
+            return
+                "Access denied. Check folder permissions and Rove’s access in System Settings → Privacy & Security → Files & Folders."
+        }
+        return issue.localizedDescription
+    }
+
     func start() {
         displayed = true
         owner?.sizes.observe(id) { [weak self] path in
@@ -774,7 +774,7 @@ final class Pane: Identifiable {
             if sort.usesTotals { scheduleSizeSort() }
             return
         }
-        if !location.searching, cachedRoots == nil { watcher?.beginScan() }
+        let scan = cachedRoots == nil && (!location.searching || watcher?.needsWatch == true) ? watcher : nil
         let incremental = reset && typing && location.searching && !invalidate && !location.recursive
         if incremental {
             calculatingMatches = true
@@ -889,6 +889,10 @@ final class Pane: Identifiable {
         work = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try Task.checkCancellation()
+                if let scan {
+                    await scan.beginScan()
+                    try Task.checkCancellation()
+                }
                 if location.searching {
                     let result = try index.search(
                         location.root, query: location.query, hidden: showHidden,
@@ -919,7 +923,7 @@ final class Pane: Identifiable {
                     self.prepareSizing(FolderInventory(paths: []))
                     self.selection = []
                     self.revision &+= 1
-                    self.error = error.localizedDescription
+                    self.error = Self.folderError(error, at: location.root)
                     self.resetSearchIntent()
                     self.loading = false
                     if invalidate { self.indexChanged?(false) }
