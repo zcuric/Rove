@@ -74,13 +74,28 @@ import RoveCore
         }
     }
 
-    struct Snapshot {
+    // Identity belongs to one validated visit. A dormant list can recognize
+    // that exact visit without keeping its rows or file descriptors alive.
+    final class Snapshot {
         let key: Key
         let rows: [Entry]
         let index: FileIndex
         let inventory: FolderInventory
         let monitor: DirectoryMonitor
         let selection: IndexSet
+        let captured = Date()
+
+        init(
+            key: Key, rows: [Entry], index: FileIndex, inventory: FolderInventory,
+            monitor: DirectoryMonitor, selection: IndexSet
+        ) {
+            self.key = key
+            self.rows = rows
+            self.index = index
+            self.inventory = inventory
+            self.monitor = monitor
+            self.selection = selection
+        }
     }
 
     private var snapshots = [Snapshot]()

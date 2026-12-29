@@ -533,11 +533,12 @@ final class Pane: Identifiable {
         if changed, !target.searching, !Preferences.shared.rememberFolderViews {
             ready = owner?.library.history.take(DirectoryHistory.Key(self, destination: target.root))
         }
-        if changed { saveListing() }
+        let leaving = changed ? saveListing() : nil
         if let ready, displayed, !searching, !loading, expanded.isEmpty, outline == nil, displayMode == .list,
             let table = listView as? FileTable, let quick = quickSelection(ready, select: select)
         {
-            shown = table.transition?(ready.rows, quick) == true
+            if let leaving { shown = table.restore?(leaving, ready, quick) == true }
+            if !shown { shown = table.transition?(ready.rows, quick) == true }
         }
         spring = nil
         spot = target
@@ -566,15 +567,15 @@ final class Pane: Identifiable {
             && watcher?.path == root.path && unfiltered != nil
     }
 
-    private func saveListing() {
-        guard canKeepListing, let watcher, let owner, let unfiltered else { return }
+    private func saveListing() -> DirectoryHistory.Snapshot? {
+        guard canKeepListing, let watcher, let owner, let unfiltered else { return nil }
         let snapshot = DirectoryHistory.Snapshot(
             key: .init(self), rows: unfiltered, index: index, inventory: unfilteredInventory,
             monitor: watcher, selection: selection)
-        if owner.library.history.store(snapshot) {
-            index = FileIndex()
-            self.watcher = nil
-        }
+        guard owner.library.history.store(snapshot) else { return nil }
+        index = FileIndex()
+        self.watcher = nil
+        return snapshot
     }
 
     private func quickSelection(_ snapshot: DirectoryHistory.Snapshot, select: [URL]?) -> IndexSet? {

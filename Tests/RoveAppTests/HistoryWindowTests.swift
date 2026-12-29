@@ -1,0 +1,219 @@
+import AppKit
+import RoveCore
+import XCTest
+
+@testable import Rove
+
+/// Exercise the actual AppKit views. A correct index alone does not ensure
+/// that the visible rows, keyboard focus and accessible table match it.
+final class HistoryWindowTests: XCTestCase {
+    @MainActor private func withLists(
+        _ exercise: (Workspace, URL, RoveWindow) async throws -> Void
+    ) async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_UI_FIXTURE"] != nil)
+        _ = NSApplication.shared
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let child = root.appendingPathComponent("Album", isDirectory: true)
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        for i in 0..<72 {
+            try Data(count: 10).write(to: child.appendingPathComponent("Example-\(i).txt"))
+        }
+        let prefs = Preferences.shared
+        let preload = prefs.preloadFolders
+        let remember = prefs.rememberFolderViews
+        prefs.preloadFolders = true
+        prefs.rememberFolderViews = false
+        let w = Workspace(root: root)
+        let p = w.pane
+        let oldColumns = p.columns
+        let adaptive = p.adaptiveColumns
+        let sizes = p.autoSize
+        let inspector = w.inspector
+        w.inspector = false
+        p.mode = .list
+        if p.hidden { p.hidden = false }
+        p.columns = [.name, .size]
+        p.adaptiveColumns = false
+        p.autoSize = false
+        let size = NSSize(width: 1050, height: 630)
+        let window = RoveWindow(
+            contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.workspace = w
+        window.contentView = w.makeContent(size)
+        w.window = window
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            p.leave()
+            w.inspector = inspector
+            p.columns = oldColumns
+            p.adaptiveColumns = adaptive
+            p.autoSize = sizes
+            prefs.preloadFolders = preload
+            prefs.rememberFolderViews = remember
+        }
+        try await eventually(5) {
+            (p.listView as? FileTable)?.numberOfRows == 1 && p.canKeepListing
+        }
+        let parent = try XCTUnwrap(p.listView as? FileTable)
+        parent.selectRowIndexes([0], byExtendingSelection: false)
+        let item = try XCTUnwrap(p.firstSelected)
+        XCTAssertEqual(item.id, child.path)
+        let preview = await w.library.history.preview(item, pane: p)
+        XCTAssertEqual(preview?.count, 72)
+        XCTAssertEqual(w.library.history.count, 1)
+        XCTAssertTrue(window.makeFirstResponder(parent))
+        try await exercise(w, child, window)
+    }
+
+    @MainActor func testReturnRestoresLiveRowsFocusAndUpdatedSizes() async throws {
+        try await withLists { w, child, window in
+            let p = w.pane
+            let parent = try XCTUnwrap(p.listView as? FileTable)
+            let page = try XCTUnwrap(parent.enclosingScrollView as? FileList.Page)
+            let host = try XCTUnwrap(page.superview as? FileList.Host)
+            let cell = try XCTUnwrap(parent.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NameCell)
+            XCTAssertEqual(cell.name.stringValue, "Album")
+            let detail = try XCTUnwrap(parent.view(atColumn: 1, row: 0, makeIfNecessary: true) as? DetailCell)
+            XCTAssertEqual(detail.accessibilityValue() as? String, "—")
+            p.go(child)
+            let contents = try XCTUnwrap(p.listView as? FileTable)
+            XCTAssertFalse(contents === parent)
+            XCTAssertTrue(window.firstResponder === contents)
+            XCTAssertEqual(contents.numberOfRows, 72)
+            XCTAssertEqual(host.subviews.count, 2)
+            XCTAssertFalse(parent.acceptsFirstResponder)
+            XCTAssertNil(page.hitTest(NSPoint(x: 50, y: 80)))
+            XCTAssertTrue(host.accessibilityChildren()?.first as? NSView === contents.enclosingScrollView)
+            XCTAssertEqual(host.accessibilityChildren()?.count, 1)
+            let meter = w.sizes.meter(for: child)
+            await meter.update()
+            XCTAssertEqual(meter.result?.bytes, 720)
+            contents.selectRowIndexes([71], byExtendingSelection: false)
+            contents.scrollRowToVisible(71)
+            XCTAssertEqual(p.selection, [71])
+            XCTAssertGreaterThan(contents.visibleRect.minY, 0)
+            for _ in 0..<4 {
+                p.up()
+                XCTAssertTrue(p.listView === parent)
+                XCTAssertTrue(window.firstResponder === parent)
+                XCTAssertEqual(parent.selectedRowIndexes, [0])
+                XCTAssertEqual(p.firstSelected?.id, child.path)
+                XCTAssertTrue(parent.view(atColumn: 0, row: 0, makeIfNecessary: false) === cell)
+                XCTAssertEqual(detail.accessibilityValue() as? String, fileSize(720))
+                XCTAssertTrue(host.accessibilityChildrenInNavigationOrder()?.first as? NSView === page)
+                XCTAssertTrue(
+                    host.hitTest(NSPoint(x: host.frame.midX, y: host.frame.midY))?.isDescendant(of: page) == true)
+                p.go(child)
+                XCTAssertTrue(p.listView === contents)
+                XCTAssertTrue(window.firstResponder === contents)
+                XCTAssertTrue(contents.selectedRowIndexes.isEmpty)
+                XCTAssertLessThanOrEqual(contents.visibleRect.minY, 0)
+            }
+            XCTAssertEqual(host.subviews.count, 2)
+            w.library.history.purge()
+            XCTAssertTrue(page.owner.rows.isEmpty)
+            p.editedQuery("Example-61")
+            try await eventually { !p.loading && contents.numberOfRows == 1 }
+            XCTAssertEqual(p.firstSelected?.name, "Example-61.txt")
+            XCTAssertEqual(contents.selectedRowIndexes, [0])
+        }
+    }
+
+    @MainActor func testInactivePageDoesNotOverrideEditsOrColumnSettings() async throws {
+        try await withLists { w, child, window in
+            let p = w.pane
+            let parent = try XCTUnwrap(p.listView as? FileTable)
+            p.go(child)
+            let contents = try XCTUnwrap(p.listView as? FileTable)
+            XCTAssertFalse(contents === parent)
+            p.toggleColumn(.created)
+            window.setContentSize(NSSize(width: 936, height: 610))
+            try await eventually { contents.tableColumns.map(\.field) == [.name, .size, .created] }
+            p.up()
+            XCTAssertTrue(p.listView === parent)
+            XCTAssertEqual(parent.tableColumns.map(\.field), [.name, .size, .created])
+            let newFile = child.appendingPathComponent("A new file.md")
+            try Data(count: 257).write(to: newFile)
+            try await eventually(5) { w.library.history.count == 0 }
+            p.go(child)
+            try await eventually {
+                p.canKeepListing && p.rows.count == 73 && (p.listView as? FileTable)?.numberOfRows == 73
+            }
+            let visible = try XCTUnwrap(p.listView as? FileTable)
+            let row = try XCTUnwrap(p.rows.firstIndex(where: { $0.id == newFile.path }))
+            let cell = try XCTUnwrap(visible.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCell)
+            XCTAssertEqual(cell.name.stringValue, newFile.lastPathComponent)
+            XCTAssertEqual(p.rows[row].size, 257)
+            XCTAssertEqual(visible.tableColumns.map(\.field), [.name, .size, .created])
+        }
+    }
+
+    @MainActor func testSwitchingThreeFoldersReusesOnlyTwoTablesAndHonorsHiddenFiles() async throws {
+        try await withLists { w, child, _ in
+            let fm = FileManager.default
+            let other = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try fm.createDirectory(at: other, withIntermediateDirectories: false)
+            defer { try? fm.removeItem(at: other) }
+            try Data(count: 4).write(to: other.appendingPathComponent("Outside.txt"))
+            try Data(count: 7).write(to: other.appendingPathComponent(".hidden"))
+            let p = w.pane
+            let original = p.root
+            let hidden = p.hidden
+            defer { p.hidden = hidden }
+            let host = try XCTUnwrap(p.listView?.enclosingScrollView?.superview as? FileList.Host)
+            p.go(child)
+            let pages = Set(host.subviews.map(ObjectIdentifier.init))
+            XCTAssertEqual(pages.count, 2)
+            for url in [other, child, original, other, original, child, other] {
+                p.go(url)
+                try await eventually {
+                    p.canKeepListing && p.root == url && p.rows.count == (url == child ? 72 : 1)
+                        && (p.listView as? FileTable)?.numberOfRows == p.rows.count
+                }
+                let table = try XCTUnwrap(p.listView as? FileTable)
+                let cell = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NameCell)
+                XCTAssertEqual(cell.name.stringValue, p.rows[0].name)
+                XCTAssertEqual(Set(host.subviews.map(ObjectIdentifier.init)), pages)
+            }
+            p.go(original)
+            try await eventually { p.canKeepListing }
+            p.hidden = true
+            try await eventually { p.canKeepListing }
+            p.go(other)
+            try await eventually { p.canKeepListing && p.rows.count == 2 }
+            XCTAssertEqual(Set(p.rows.map(\.name)), Set(["Outside.txt", ".hidden"]))
+            XCTAssertEqual(host.active.files.numberOfRows, 2)
+        }
+    }
+
+    @MainActor func testReturnedFolderStillHasAccessibleExpandAndCollapseActions() async throws {
+        try await withLists { w, child, _ in
+            let p = w.pane
+            let old = try XCTUnwrap(p.listView as? FileTable)
+            p.go(child)
+            p.up()
+            XCTAssertTrue(p.listView === old)
+            @MainActor func disclosure() throws -> NSButton {
+                let name = try XCTUnwrap(old.view(atColumn: 0, row: 0, makeIfNecessary: true) as? NameCell)
+                return try XCTUnwrap(name.subviews.compactMap { $0 as? NSButton }.first)
+            }
+            let button = try disclosure()
+            XCTAssertEqual(button.accessibilityLabel(), "Expand Album")
+            let collapsed = try XCTUnwrap(button.image)
+            button.performClick(nil)
+            try await eventually { p.expanded.contains(child.path) && old.numberOfRows == 73 }
+            let expanded = try disclosure()
+            XCTAssertEqual(expanded.accessibilityLabel(), "Collapse Album")
+            XCTAssertFalse(expanded.image === collapsed)
+            expanded.performClick(nil)
+            try await eventually { p.expanded.isEmpty && old.numberOfRows == 1 }
+            XCTAssertEqual(try disclosure().accessibilityLabel(), "Expand Album")
+        }
+    }
+}

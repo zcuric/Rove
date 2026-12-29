@@ -67,6 +67,11 @@ import SwiftUI
 final class FileTable: NSTableView, NSSpringLoadingDestination {
     weak var pane: Pane?
     var presentRows: (() -> Void)?
+    var restore: ((DirectoryHistory.Snapshot, DirectoryHistory.Snapshot, IndexSet) -> Bool)?
+    override var acceptsFirstResponder: Bool {
+        guard let pane else { return super.acceptsFirstResponder }
+        return pane.listView === self && super.acceptsFirstResponder
+    }
     var transition: (([Entry], IndexSet) -> Bool)?
     let spring = FolderSpring()
 
@@ -145,13 +150,79 @@ struct FileList: NSViewRepresentable {
     var namesOnly = false
     func makeCoordinator() -> Coordinator { Coordinator(pane) }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+    /// One live list and at most one previous list per pane. The spare
+    /// keeps only its visible AppKit cells. History owns the listing itself.
+    @MainActor final class Page: NSScrollView {
+        let owner: Coordinator
+        let files = FileTable()
+
+        init(_ coordinator: Coordinator) {
+            owner = coordinator
+            super.init(frame: .zero)
+            wantsLayer = true
+            autoresizingMask = [.width, .height]
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            alphaValue > 0 ? super.hitTest(point) : nil
+        }
+    }
+
+    @MainActor final class Host: NSView {
+        private(set) var active: Page!
+        private(set) var spare: Page?
+
+        func show(_ page: Page) {
+            spare = active
+            active = page
+            spare?.alphaValue = 0
+            page.alphaValue = 1
+            page.owner.activate()
+            setAccessibilityChildren([page])
+            setAccessibilityChildrenInNavigationOrder([page])
+        }
+
+        func switchPage(
+            to next: Page, leaving: DirectoryHistory.Snapshot, entering: DirectoryHistory.Snapshot,
+            selection: IndexSet
+        ) -> Bool {
+            let from = active.owner
+            let to = next.owner
+            guard !to.syncing, !active.files.inLiveResize, !next.files.inLiveResize else { return false }
+            let focused = window?.firstResponder === active.files
+            from.syncing = true
+            to.syncing = true
+            defer {
+                from.syncing = false
+                to.syncing = false
+            }
+            let shown = next.files.present {
+                from.park(leaving)
+                show(next)
+                to.restore(entering, in: next.files, matching: from, selection: selection)
+            }
+            // Moving focus before the table commits redraws both selections.
+            // Still route the next key to the new table in this event.
+            if shown && focused { window?.makeFirstResponder(next.files) }
+            return shown
+        }
+    }
+
+    func makeNSView(context: Context) -> Host {
+        let host = Host(frame: .zero)
+        host.show(makePage(host, context.coordinator))
+        return host
+    }
+
+    private func makePage(_ host: Host, _ coordinator: Coordinator) -> Page {
+        let scroll = Page(coordinator)
+        scroll.alphaValue = 0
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
-        let table = FileTable()
+        let table = scroll.files
         // A multi-column list has dozens of small label views. Draw the
         // visible cells into the table's backing layer in one transaction.
         table.canDrawSubviewsIntoLayer = !namesOnly
@@ -169,34 +240,46 @@ struct FileList: NSViewRepresentable {
         table.backgroundColor = .clear
         table.headerView = namesOnly ? nil : FileHeader(frame: NSRect(x: 0, y: 0, width: 0, height: 30))
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.delegate = context.coordinator
-        table.dataSource = context.coordinator
-        table.target = context.coordinator
+        table.delegate = coordinator
+        table.dataSource = coordinator
+        table.target = coordinator
         table.doubleAction = #selector(Coordinator.openRow(_:))
         table.setDraggingSourceOperationMask([.copy, .move, .link], forLocal: true)
         table.setDraggingSourceOperationMask(.copy, forLocal: false)
         table.registerForDraggedTypes([.fileURL])
         scroll.documentView = table
         table.autoresizingMask = []
-        context.coordinator.attach(table, scroll)
+        coordinator.attach(table, scroll)
         if !namesOnly {
-            table.transition = { [weak coordinator = context.coordinator] rows, selection in
+            table.restore = { [weak host, weak scroll] source, destination, selection in
+                guard let host, let scroll, host.active === scroll,
+                    scroll.owner.canSwitch, let window = host.window, window.isVisible, !window.inLiveResize
+                else { return false }
+                let next = host.spare ?? makePage(host, Coordinator(pane))
+                let shown = host.switchPage(to: next, leaving: source, entering: destination, selection: selection)
+                if !shown && host.spare == nil { next.removeFromSuperview() }
+                return shown
+            }
+            table.transition = { [weak coordinator] rows, selection in
                 coordinator?.transition(to: rows, selection: selection) == true
             }
-            table.presentRows = { [weak table, weak coordinator = context.coordinator] in
+            table.presentRows = { [weak table, weak coordinator] in
                 guard let table, let coordinator, !coordinator.syncing else { return }
                 synchronize(table, coordinator)
             }
         }
-        pane.listView = table
+        scroll.frame = host.bounds
+        host.addSubview(scroll)
         return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let table = scroll.documentView as? FileTable else { return }
-        synchronize(table, context.coordinator)
+    func updateNSView(_ host: Host, context: Context) {
+        synchronize(host.active.files, host.active.owner)
     }
 
     private func synchronize(_ table: FileTable, _ c: Coordinator) {
+        // Committing native rows can reenter SwiftUI before the pane
+        // publishes its revision. Keep watching it even on that early pass.
+        let revision = pane.revision
         guard !c.syncing else { return }
         c.syncing = true
         defer { c.syncing = false }
@@ -214,13 +297,13 @@ struct FileList: NSViewRepresentable {
         let prefs = Preferences.shared
         let appearance = FileAppearance(prefs)
         let reload =
-            c.appearance != appearance || c.revision != pane.revision || c.autoSize != pane.autoSize
+            c.appearance != appearance || c.revision != revision || c.autoSize != pane.autoSize
             || c.previews != pane.listThumbnails || needsLayout
         if reload {
             c.appearance = appearance
             c.autoSize = pane.autoSize
             c.previews = pane.listThumbnails
-            c.revision = pane.revision
+            c.revision = revision
             table.spring.revision = c.revision
             c.install(pane.rows, in: table)
         }
@@ -243,7 +326,17 @@ struct FileList: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let pane: Pane
-        var rows = [Entry]()
+        private weak var parked: DirectoryHistory.Snapshot?
+        private var parkedWidth: CGFloat = 0
+        private var nameMinimum: Double = 0
+        private var liveRows = [Entry]()
+        var rows: [Entry] {
+            get { parked?.rows ?? liveRows }
+            set {
+                parked = nil
+                liveRows = newValue
+            }
+        }
         var revision = -1, reset = -1, reveal = -1
         var syncing = false, searching = false
         init(_ pane: Pane) { self.pane = pane }
@@ -256,6 +349,70 @@ struct FileList: NSViewRepresentable {
         private var fitting = false
         private var presentingRows = false
         private var visibleRows = [String: Int]()
+
+        var canSwitch: Bool {
+            !syncing && !fitting && !searching && revision == pane.revision && !columns.isEmpty
+                && appearance == FileAppearance(Preferences.shared) && autoSize == pane.autoSize
+                && previews == pane.listThumbnails && pane.columns == columns && pane.adaptiveColumns == adaptive
+        }
+
+        func park(_ snapshot: DirectoryHistory.Snapshot) {
+            parked = snapshot
+            parkedWidth = table?.enclosingScrollView?.contentView.bounds.width ?? 0
+            nameMinimum = defaults.double(forKey: "column.Name")
+            liveRows = []
+        }
+
+        private func matchesColumns(of current: Coordinator) -> Bool {
+            guard let table, let other = current.table,
+                columns == current.columns, adaptive == current.adaptive,
+                parkedWidth == table.enclosingScrollView?.contentView.bounds.width,
+                adaptive || nameMinimum == defaults.double(forKey: "column.Name"),
+                table.tableColumns.count == other.tableColumns.count
+            else { return false }
+            // Name fills the remaining width. A vertical scrollbar in only
+            // one of the two folders correctly makes that column narrower.
+            return zip(table.tableColumns, other.tableColumns).allSatisfy {
+                $0.field == $1.field && ($0.field == .name || $0.width == $1.width)
+            }
+        }
+
+        func restore(
+            _ snapshot: DirectoryHistory.Snapshot, in table: FileTable, matching current: Coordinator,
+            selection: IndexSet
+        ) {
+            presentingRows = true
+            defer { presentingRows = false }
+            let sameColumns = matchesColumns(of: current)
+            if sameColumns, parked === snapshot, !searching, appearance == current.appearance,
+                autoSize == current.autoSize, previews == current.previews,
+                Calendar.current.isDateInToday(snapshot.captured)
+            {
+                rows = snapshot.rows
+                // The shared size queue can finish without a filesystem change.
+                for path in visibleRows.keys { updateSize(path) }
+            } else {
+                columns = current.columns
+                adaptive = current.adaptive
+                appearance = current.appearance
+                autoSize = current.autoSize
+                previews = current.previews
+                if !sameColumns { fit(reset: true) }
+                install(snapshot.rows, in: table)
+            }
+            select(selection, in: table)
+        }
+
+        private func select(_ selection: IndexSet, in table: FileTable) {
+            revision = pane.revision &+ 1
+            table.spring.revision = revision
+            reset = pane.scrollReset &+ 1
+            table.scrollToStart()
+            if table.selectedRowIndexes != selection {
+                table.selectRowIndexes(selection, byExtendingSelection: false)
+            }
+            if let row = selection.first, row > 0 { table.scrollRowToVisible(row) }
+        }
 
         // Switch to the two-line search layout together with the first
         // matching rows. The next SwiftUI pass sees the same revision.
@@ -279,15 +436,8 @@ struct FileList: NSViewRepresentable {
                 syncing = false
             }
             return table.present {
-                revision = pane.revision &+ 1
-                table.spring.revision = revision
-                reset = pane.scrollReset &+ 1
                 install(entries, in: table)
-                table.scrollToStart()
-                if table.selectedRowIndexes != selection {
-                    table.selectRowIndexes(selection, byExtendingSelection: false)
-                }
-                if let row = selection.first, row > 0 { table.scrollRowToVisible(row) }
+                select(selection, in: table)
             }
         }
 
@@ -302,15 +452,20 @@ struct FileList: NSViewRepresentable {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(resized),
                 name: NSView.frameDidChangeNotification, object: clip)
+        }
+
+        func activate() {
+            pane.listView = table
             pane.refreshSize = { [weak self] key in self?.updateSize(key) }
         }
 
         @objc private func resized() {
+            guard pane.listView === table else { return }
             fit()
             viewportChanged()
         }
         @objc func viewportChanged() {
-            guard !presentingRows, let table else { return }
+            guard !presentingRows, let table, pane.listView === table else { return }
             let range = table.rows(in: table.visibleRect)
             guard range.location != NSNotFound else { return }
             visibleRows.removeAll(keepingCapacity: true)
@@ -372,7 +527,9 @@ struct FileList: NSViewRepresentable {
         }
 
         func tableViewColumnDidResize(_ notification: Notification) {
-            guard !fitting, !syncing, let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn else {
+            guard !fitting, !syncing, pane.listView === table,
+                let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn
+            else {
                 return
             }
             defaults.set(column.width, forKey: "column." + column.field.rawValue)
@@ -380,7 +537,7 @@ struct FileList: NSViewRepresentable {
         }
 
         func tableViewColumnDidMove(_ notification: Notification) {
-            guard !fitting, !syncing, let table else { return }
+            guard !fitting, !syncing, let table, pane.listView === table else { return }
             let next = table.tableColumns.map(\.field)
             if next != columns {
                 columns = next
@@ -427,7 +584,9 @@ struct FileList: NSViewRepresentable {
             rows.indices.contains(row) ? rows[row].name : nil
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !syncing, revision == pane.revision, let table = notification.object as? NSTableView else { return }
+            guard !syncing, revision == pane.revision, let table = notification.object as? NSTableView,
+                pane.listView === table
+            else { return }
             pane.selection = table.selectedRowIndexes
         }
         @objc func openRow(_ sender: NSTableView) {

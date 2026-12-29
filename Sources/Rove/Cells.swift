@@ -174,6 +174,13 @@ final class HighlightRow: NSTableRowView {
 }
 
 final class NameCell: NSTableCellView {
+    // Buttons keep per-folder labels and actions. Share just the two
+    // template images across visible rows, including the columns view.
+    private static let chevron = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+    private static let right = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
+        .withSymbolConfiguration(chevron)
+    private static let down = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+        .withSymbolConfiguration(chevron)
     private var icon: NSImage? { didSet { needsDisplay = true } }
     let name = FileLabel(.systemFont(ofSize: 13), .ink)
     private let path = FileLabel(.systemFont(ofSize: 11), .muted)
@@ -227,11 +234,13 @@ final class NameCell: NSTableCellView {
             }
             let expanded = outline.expanded.contains(item.id)
             let label = (expanded ? "Collapse " : "Expand ") + item.name
-            arrow.image = NSImage(
-                systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: label)?
-                .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
-            arrow.setAccessibilityLabel(label)
-            arrow.toolTip = label + (expanded ? "   ⌥←" : "   ⌥→")
+            let image = expanded ? Self.down : Self.right
+            if arrow.image !== image { arrow.image = image }
+            let hint = label + (expanded ? "   ⌥←" : "   ⌥→")
+            if arrow.toolTip != hint {
+                arrow.setAccessibilityLabel(label)
+                arrow.toolTip = hint
+            }
             arrow.isHidden = false
         } else {
             expandButton?.isHidden = true
@@ -239,8 +248,7 @@ final class NameCell: NSTableCellView {
         if browse && item.isDirectory {
             if disclosure == nil {
                 let arrow = NSImageView()
-                arrow.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+                arrow.image = Self.right
                 arrow.contentTintColor = .secondaryLabelColor
                 addSubview(arrow)
                 disclosure = arrow
@@ -366,9 +374,10 @@ final class DetailCell: NSTableCellView {
         case .name, .relevance: text = nil
         }
         let label = text.flatMap { $0.isEmpty ? nil : $0 } ?? "—"
+        let nextTip = hint ?? text
+        if value.stringValue == label && toolTip == nextTip { return }
         if value.stringValue != label { value.stringValue = label }
         setAccessibilityValue(label)
-        let nextTip = hint ?? text
         if toolTip != nextTip { toolTip = nextTip }
         needsDisplay = true
     }
