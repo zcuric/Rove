@@ -405,6 +405,21 @@ final class Pane: Identifiable {
         reload(invalidate: true, select: select)
     }
 
+    /// Showing hidden files or receiving a write can move a visible item by
+    /// hundreds of rows. Follow it only if the user was still looking at it.
+    private func selectionMovedOnScreen(to next: IndexSet) -> Bool {
+        guard selection.count == 1, next.count == 1, let old = selection.first, let new = next.first,
+            old != new, let view = listView
+        else { return false }
+        if let table = view as? NSTableView, old < table.numberOfRows {
+            return table.visibleRect.intersects(table.rect(ofRow: old))
+        }
+        if let grid = view as? NSCollectionView {
+            return grid.indexPathsForVisibleItems().contains(IndexPath(item: old, section: 0))
+        }
+        return false
+    }
+
     /// Keep a moved tab in place, without synthesizing a new history entry or
     /// stealing focus from the window that initiated the operation.
     func follow(_ moves: FileRelocations) -> [URL]? {
@@ -832,6 +847,8 @@ final class Pane: Identifiable {
                 } else {
                     nextSelection = IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
                 }
+                let keepInView =
+                    done && invalidate && !reset && select == nil && self.selectionMovedOnScreen(to: nextSelection)
                 // Refine a current-folder search in the existing table before the
                 // inspector and status bar observe a new selection. Excerpts
                 // and queued arrow keys need the normal layout.
@@ -873,7 +890,7 @@ final class Pane: Identifiable {
                 if done {
                     self.loading = false
                     if invalidate { self.indexChanged?(false) }
-                    if select != nil { self.reveal &+= 1 }
+                    if select != nil || keepInView { self.reveal &+= 1 }
                     if reset && !disclosure && !presented && !reuse { self.presentList() }
                     let opening = self.submit
                     self.submit = nil

@@ -80,6 +80,9 @@ final class HistoryWindowTests: XCTestCase {
             let upper = w.pane
             try Data(count: 12).write(to: upper.root.appendingPathComponent(".localized"))
             try Data(count: 34).write(to: child.appendingPathComponent(".DS_Store"))
+            let flagged = child.appendingPathComponent("Invisible")
+            try Data(count: 56).write(to: flagged)
+            XCTAssertEqual(chflags(flagged.path, UInt32(UF_HIDDEN)), 0)
             w.split(child, stacked: true)
             let lower = w.pane
             defer { lower.leave() }
@@ -87,9 +90,11 @@ final class HistoryWindowTests: XCTestCase {
             try await eventually(5) { lower.rows.count == 72 && !lower.loading }
             w.toggleHidden()
             try await eventually(5) {
-                upper.rows.count == 2 && lower.rows.count == 73
-                    && (lower.listView as? FileTable)?.numberOfRows == 73
+                upper.rows.count == 2 && lower.rows.count == 74
+                    && (lower.listView as? FileTable)?.numberOfRows == 74
             }
+            XCTAssertEqual(upper.rows.filter(\.isHidden).map(\.name), [".localized"])
+            XCTAssertEqual(Set(lower.rows.filter(\.isHidden).map(\.name)), [".DS_Store", "Invisible"])
             for pass in 0..<2 {
                 if pass == 1 {
                     w.swapPanes()
@@ -100,11 +105,13 @@ final class HistoryWindowTests: XCTestCase {
                     }
                     XCTAssertTrue(upper.displayed && lower.displayed)
                 }
-                for pane in [upper, lower] {
-                    let row = try XCTUnwrap(pane.rows.firstIndex { $0.name.hasPrefix(".") })
+                for (pane, filename) in [(upper, ".localized"), (lower, ".DS_Store"), (lower, "Invisible")] {
+                    let row = try XCTUnwrap(pane.rows.firstIndex { $0.name == filename })
                     let table = try XCTUnwrap(pane.listView as? FileTable)
+                    table.selectRowIndexes([row], byExtendingSelection: false)
                     table.scrollRowToVisible(row)
                     window.contentView?.layoutSubtreeIfNeeded()
+                    XCTAssertEqual(table.selectedRow, row)
                     XCTAssertTrue(table.canDrawSubviewsIntoLayer)
                     for column in table.tableColumns.indices {
                         let cell = try XCTUnwrap(table.view(atColumn: column, row: row, makeIfNecessary: true))
@@ -116,6 +123,56 @@ final class HistoryWindowTests: XCTestCase {
             }
             w.toggleHidden()
             try await eventually(5) { upper.rows.count == 1 && lower.rows.count == 72 }
+        }
+    }
+
+    @MainActor func testRevealingHiddenRowsKeepsTheVisibleSelectionInView() async throws {
+        try await withLists { w, child, window in
+            let p = w.pane
+            defer { p.mode = .list }
+            for i in 0..<48 {
+                try Data().write(to: child.appendingPathComponent(".before-\(i)"))
+            }
+            p.go(child)
+            try await eventually(5) { p.rows.count == 72 && !p.loading }
+            p.selection = [0]
+            let selected = try XCTUnwrap(p.firstSelected?.id)
+            @MainActor func isVisible(_ index: Int, mode: BrowserMode) -> Bool {
+                window.contentView?.layoutSubtreeIfNeeded()
+                if mode == .list, let table = p.listView as? NSTableView {
+                    return table.selectedRow == index && table.visibleRect.contains(table.rect(ofRow: index))
+                }
+                guard mode != .list, let view = p.listView as? NSCollectionView,
+                    (view.collectionViewLayout is NSCollectionViewFlowLayout) == (mode == .grid),
+                    let frame = view.collectionViewLayout?.layoutAttributesForItem(
+                        at: IndexPath(item: index, section: 0))?.frame
+                else { return false }
+                return view.selectionIndexes.contains(index) && view.visibleRect.contains(frame)
+            }
+            for mode in [BrowserMode.gallery, .grid, .list] {
+                p.mode = mode
+                p.reveal &+= 1
+                try await eventually(5) { isVisible(0, mode: mode) }
+                for show in [true, false] {
+                    p.hidden = show
+                    try await eventually(5) { !p.loading && p.rows.count == (show ? 120 : 72) }
+                    XCTAssertEqual(p.firstSelected?.id, selected)
+                    let row = try XCTUnwrap(p.selection.first)
+                    XCTAssertEqual(row, show ? 48 : 0)
+                    try await eventually(5) {
+                        if let table = p.listView as? NSTableView { return table.numberOfRows == p.rows.count }
+                        return (p.listView as? NSCollectionView)?.numberOfItems(inSection: 0) == p.rows.count
+                    }
+                    try await eventually(5) { isVisible(row, mode: mode) }
+                }
+            }
+            let list = try XCTUnwrap(p.listView as? NSTableView)
+            list.scrollRowToVisible(71)
+            XCTAssertFalse(isVisible(0, mode: .list))
+            let token = p.reveal
+            p.hidden = true
+            try await eventually(5) { !p.loading && p.selection.first == 48 }
+            XCTAssertEqual(p.reveal, token, "A user who scrolled away should not jump back to the selection")
         }
     }
 

@@ -8,6 +8,7 @@ public struct Entry: Identifiable, Hashable, Sendable {
     public let isLink: Bool
     public let isPackage: Bool
     public let dataless: Bool
+    public let isHidden: Bool
     public let size: Int64
     public let modified: Date
     public let created: Date?
@@ -28,7 +29,7 @@ public struct Entry: Identifiable, Hashable, Sendable {
     public init(
         url: URL, isDirectory: Bool, isLink: Bool, size: Int64, modified: Date,
         created: Date? = nil, accessed: Date? = nil, added: Date? = nil, owner: UInt32? = nil,
-        permissions: UInt16? = nil, isPackage: Bool = false, dataless: Bool = false
+        permissions: UInt16? = nil, isPackage: Bool = false, dataless: Bool = false, hidden: Bool = false
     ) {
         id = url.path
         name = url.lastPathComponent
@@ -36,6 +37,7 @@ public struct Entry: Identifiable, Hashable, Sendable {
         self.isLink = isLink
         self.isPackage = isPackage
         self.dataless = dataless
+        isHidden = hidden || name.utf8.first == 46
         self.size = size
         self.modified = modified
         self.created = created
@@ -52,6 +54,7 @@ public struct Entry: Identifiable, Hashable, Sendable {
         isLink = info.link
         isPackage = info.package
         dataless = info.dataless
+        isHidden = info.hidden
         size = info.size
         modified = Date(timeIntervalSince1970: info.modified)
         created = info.created == 0 ? nil : Date(timeIntervalSince1970: info.created)

@@ -17,7 +17,7 @@ typedef struct {
     uint16_t permissions;
     bool directory;
     bool link;
-    bool package, dataless;
+    bool package, dataless, hidden;
     const char *name; // Valid until the next index step.
 } RoveMetadata;
 

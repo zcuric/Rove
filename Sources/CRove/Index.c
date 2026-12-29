@@ -29,10 +29,11 @@ typedef struct {
     // names without enlarging the row. Zero means to use strlen instead.
     uint16_t length:10, foldedBytes:6;
     uint32_t parent, name, folded;
-    // Fit the initial-letter filter alongside the four flags, keeping each row at 72 bytes.
-    uint32_t directory:1, link:1, package:1, dataless:1;
+    // Keep the initial-letter filter and file flags in the same word.
+    uint32_t directory:1, link:1, package:1, dataless:1, hidden:1;
     uint32_t initialsMask:26, alignedCase:1;
 } Row;
+_Static_assert(sizeof(Row) == 72, "Keep index rows compact");
 
 typedef struct {
     uint32_t row;
@@ -178,7 +179,7 @@ RoveMetadata rove_read(const RoveIndex *index, uint32_t row, char path[MAXPATHLE
     relativePath(index, row, path + index->prefix);
     return (RoveMetadata){item->modified, item->size, item->created, item->accessed, item->added,
                           item->owner, item->permissions, item->directory, item->link, item->package, item->dataless,
-                          index->names + item->name};
+                          item->hidden, index->names + item->name};
 }
 
 // Every byte of a positive name term must occur in the folded filename.
@@ -315,8 +316,8 @@ static int append(RoveIndex *index, const Attributes *a) {
         index->skipped++;
         return 0;
     }
-    if (!index->hidden && (name[0] == '.' || (common & ATTR_CMN_FLAGS && a->flags & UF_HIDDEN)))
-        return 0;
+    bool hidden = name[0] == '.' || (common & ATTR_CMN_FLAGS && a->flags & UF_HIDDEN);
+    if (!index->hidden && hidden) return 0;
     size_t length = strlen(name);
     size_t pathLength = length + (index->parent == ROOT ? 0 : index->rows[index->parent].length + 1);
     if (!length || pathLength + index->prefix >= MAXPATHLEN) {
@@ -377,6 +378,7 @@ static int append(RoveIndex *index, const Attributes *a) {
     item->package = a->type == VDIR && !item->directory;
     item->link = a->type == VLNK;
     item->dataless = (common & ATTR_CMN_FLAGS) && (a->flags & SF_DATALESS);
+    item->hidden = hidden;
     item->size = 0;
     if (hasSize) memcpy(&item->size, (const char *)a + sizeof(*a), sizeof(off_t));
     item->modified = common & ATTR_CMN_MODTIME ? a->modified.tv_sec + a->modified.tv_nsec * 1e-9 : 0;

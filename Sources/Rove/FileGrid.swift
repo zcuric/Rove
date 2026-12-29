@@ -66,7 +66,9 @@ private final class GridItem: NSCollectionViewItem {
         textField?.stringValue = entry.label(hideExtensions: Preferences.shared.hideExtensions)
         highlight()
         cancel()
-        view.alphaValue = entry.name.hasPrefix(".") ? 0.62 : 1
+        // Keep the selection and drop highlight at full opacity.
+        imageView?.alphaValue = entry.isHidden ? 0.76 : 1
+        textField?.textColor = entry.isHidden ? NSColor.ink.withAlphaComponent(0.76) : .ink
         if entry.isApplication {
             request = ApplicationIcons.display(entry) { [weak self] in self?.imageView?.image = $0 }
             return
@@ -297,7 +299,15 @@ struct FileGrid: NSViewRepresentable {
                 if strip {
                     grid.scrollToVisible(FilmstripLayout.rect(index).insetBy(dx: -6, dy: 0))
                 } else {
-                    grid.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
+                    // reloadData can leave AppKit's item geometry pending.
+                    // Resolve the new frame before revealing a shifted icon.
+                    grid.layoutSubtreeIfNeeded()
+                    let path = IndexPath(item: index, section: 0)
+                    if let frame = grid.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame {
+                        grid.scrollToVisible(frame.insetBy(dx: 0, dy: -6))
+                    } else {
+                        grid.scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
+                    }
                 }
             }
         }
