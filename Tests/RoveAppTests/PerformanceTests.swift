@@ -79,9 +79,15 @@ final class PerformanceTests: XCTestCase {
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: root) }
         let folders = (0..<1_000).map { root.appendingPathComponent("folder-\($0)", isDirectory: true) }
+        let watched = try XCTUnwrap(folders.last)
         for folder in folders {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(count: 12).write(to: folder.appendingPathComponent("data"))
+            let file = folder.appendingPathComponent("data")
+            if folder == watched {
+                try await writeLastFixtureFile(Data(count: 12), to: file)
+            } else {
+                try Data(count: 12).write(to: file)
+            }
         }
         let cache = FolderSizeCache()
         let id = UUID()
@@ -92,7 +98,6 @@ final class PerformanceTests: XCTestCase {
         var first24 = 0.0
         var complete = 0.0
         var waiting = Set(visible)
-        let watched = try XCTUnwrap(folders.last)
         let keyToWatch = watched.path
         var expected: Int64 = 0
         var observed: ContinuousClock.Instant?

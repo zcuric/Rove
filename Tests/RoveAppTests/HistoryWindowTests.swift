@@ -17,9 +17,11 @@ final class HistoryWindowTests: XCTestCase {
         let child = root.appendingPathComponent("Album", isDirectory: true)
         try fm.createDirectory(at: child, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        for i in 0..<72 {
-            try Data(count: 10).write(to: child.appendingPathComponent("Example-\(i).txt"))
+        let payload = Data(count: 10)
+        for i in 0..<71 {
+            try payload.write(to: child.appendingPathComponent("Example-\(i).txt"))
         }
+        try await writeLastFixtureFile(payload, to: child.appendingPathComponent("Example-71.txt"))
         let prefs = Preferences.shared
         let preload = prefs.preloadFolders
         let remember = prefs.rememberFolderViews

@@ -11,12 +11,12 @@ final class DirectoryHistoryTests: XCTestCase {
     override func setUpWithError() throws {
         try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
         try Data(count: 31).write(to: file)
-        try Data(count: 11).write(to: child.appendingPathComponent(".secret"))
     }
     override func tearDownWithError() throws {
         try FileManager.default.removeItem(at: root)
     }
     @MainActor private func ready() async throws -> Workspace {
+        try await writeLastFixtureFile(Data(count: 11), to: child.appendingPathComponent(".secret"))
         let w = Workspace(root: root)
         let p = w.pane
         if p.hidden { p.hidden = false }
@@ -158,7 +158,7 @@ final class DirectoryHistoryTests: XCTestCase {
         XCTAssertEqual(fresh?.directBytes, 245)
     }
 
-    @MainActor func testRepeatedEditsUseAnUncachedSampleAndStopAfterSelectionMoves() async throws {
+    @MainActor func testRepeatedEditsUseAnUncachedSample() async throws {
         let w = try await ready()
         let p = w.pane
         defer { p.leave() }
@@ -178,6 +178,14 @@ final class DirectoryHistoryTests: XCTestCase {
         }
         XCTAssertEqual(sample?.directBytes, 33)
         XCTAssertEqual(history.count, 0)
+    }
+
+    @MainActor func testInvalidatedPreviewStopsWhenSelectionMoves() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let history = w.library.history
+        let entry = try XCTUnwrap(p.firstSelected)
         let cancelled = await history.preview(entry, pane: p) { index, url, hidden, limit in
             let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
             await MainActor.run {
@@ -186,6 +194,7 @@ final class DirectoryHistoryTests: XCTestCase {
             }
             return snapshot
         }
+        XCTAssertNil(p.firstSelected)
         XCTAssertNil(cancelled)
         XCTAssertEqual(history.count, 0)
     }
