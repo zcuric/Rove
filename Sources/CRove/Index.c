@@ -14,6 +14,8 @@
 #include <sys/vnode.h>
 #include <unistd.h>
 
+_Static_assert(MAXPATHLEN <= 1024, "Row length requires a 10-bit relative path");
+
 // Keep names once per component. Full paths and Foundation objects are only
 // assembled for rows displayed by the caller.
 typedef struct {
@@ -23,7 +25,9 @@ typedef struct {
     double created, accessed, added;
     uint32_t owner;
     uint16_t permissions;
-    uint16_t length; // total relative path length in bytes
+    // The relative path fits in 10 bits. Cache the length of short folded
+    // names without enlarging the row. Zero means to use strlen instead.
+    uint16_t length:10, foldedBytes:6;
     uint32_t parent, name, folded;
     // Fit the initial-letter filter alongside the four flags, keeping each row at 72 bytes.
     uint32_t directory:1, link:1, package:1, dataless:1;
@@ -282,6 +286,10 @@ static bool alignCase(const char *text, char *out, size_t capacity) {
     return *p && foldUnicode(text, out, capacity, 0) > 0 && strlen(out) + 1 == capacity;
 }
 
+static size_t foldedLength(const Row *row, const char *name) {
+    return row->foldedBytes ? row->foldedBytes : strlen(name);
+}
+
 static const char *caseName(const RoveIndex *index, const Row *row) {
     const char *name = index->names + row->name;
     return row->alignedCase ? name + strlen(name) + 1 : name;
@@ -352,6 +360,8 @@ static int append(RoveIndex *index, const Attributes *a) {
     index->count++;
     item->parent = index->parent;
     item->length = (uint16_t)pathLength;
+    size_t foldedBytes = extra ? extra - 1 : length;
+    item->foldedBytes = foldedBytes < 64 ? (uint16_t)foldedBytes : 0;
     item->name = item->folded = (uint32_t)index->nameCount;
     memcpy(index->names + item->name, name, length + 1);
     if (extra) {
@@ -626,18 +636,28 @@ static bool initials(const char *name, const char *original, const char *query) 
 
 // Prefer exact names, prefixes and contiguous words. Subsequence matching
 // advances a full UTF-8 scalar so bytes from separate characters can't combine.
-static int scoreName(const char *name, const char *original, const Term *term, uint32_t initialsMask) {
-    // Locate the first possible match once. A failed substring search can
-    // restart the fuzzy pass there, skipping the earlier bytes entirely.
-    const char *start = (!term->length || *name == *term->text) ? name : strchr(name, *term->text);
-    if (!start) return -1;
+static int scoreName(const char *name, size_t length, const char *original,
+                     const Term *term, uint32_t initialsMask) {
+    // The last possible start is the same for contiguous and fuzzy matches.
+    const size_t n = term->length;
+    if (n > length) return -1;
+    const char *limit = name + length - n;
+    const char *start = (!n || *name == *term->text) ? name : strchr(name, *term->text);
+    if (!start || start > limit) return -1;
     const char *p = start;
-    if (term->length > 1 && (p[1] != term->text[1] || strncmp(p, term->text, term->length))) {
-        p = strchr(p + 1, *term->text);
-        if (p) p = strstr(p, term->text);
+    if (n > 1) {
+        while (p && (p[1] != term->text[1] || memcmp(p, term->text, n))) {
+            // Search only positions that leave space for the entire query.
+            // Keep repeated long prefixes on the library substring path.
+            p = memchr(p + 1, *term->text, (size_t)(limit - p));
+            if (p && n > 8) {
+                p = strstr(p, term->text);
+                break;
+            }
+        }
     }
     if (p) {
-        if (p == name) return name[term->length] ? 10000 : 12000;
+        if (p == name) return n == length ? 12000 : 10000;
         int position = (int)(p - name);
         return (wordStart(name, original, position) ? 8000 : 6000) - position;
     }
@@ -659,7 +679,7 @@ static int scoreName(const char *name, const char *original, const Term *term, u
             q += width;
         }
     }
-    int gap = (int)((size_t)(p - name) - term->length);
+    int gap = (int)((size_t)(p - name) - n);
     int bonus = *name == *term->text ? 300 : 0;
     if (term->initialsMask && !(term->initialsMask & ~initialsMask) &&
         initials(name, original, term->text)) bonus += 1000;
@@ -715,6 +735,7 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
         if (query->dateMask && !dateMatches(query, row)) continue;
         const char *name = index->names + row->folded;
         int64_t score = 0;
+        const size_t length = foldedLength(row, name);
         size_t t = 0;
         for (; t < query->count; t++) {
             const Term *term = &query->terms[t];
@@ -725,7 +746,7 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
             } else if (term->type == RoveGlob || term->type == RoveExcludeGlob) {
                 if (globMatches(name, term->text) != (term->type == RoveGlob)) break;
             } else {
-                int value = scoreName(name, caseName(index, row), term, row->initialsMask);
+                int value = scoreName(name, length, caseName(index, row), term, row->initialsMask);
                 if (value < 0) break;
                 score += value;
             }
@@ -735,7 +756,7 @@ void rove_evaluate_filtered(RoveQuery *query, const RoveIndex *index, uint32_t b
             continue;
         }
         if (!predicate || predicate(i, context)) {
-            if (score) score -= strlen(name);
+            if (score) score -= length;
             retainHit(query, (RoveHit){i, score > INT32_MAX ? INT32_MAX : (int32_t)score});
         }
     }
@@ -747,8 +768,9 @@ static const char *pickerPrefix(const RoveIndex *index, uint32_t parent, char *s
     char *start = leaf;
     *leaf = 0;
     for (uint32_t i = parent; i != ROOT; i = index->rows[i].parent) {
-        const char *name = index->names + index->rows[i].folded;
-        size_t length = strlen(name);
+        const Row *row = &index->rows[i];
+        const char *name = index->names + row->folded;
+        size_t length = foldedLength(row, name);
         if (length + 1 > (size_t)(start - storage)) return leaf;
         *--start = '/';
         start -= length;
@@ -757,10 +779,10 @@ static const char *pickerPrefix(const RoveIndex *index, uint32_t parent, char *s
     return start;
 }
 
-static int pickerScore(const Term *term, const char *name, const char *original, uint32_t starts,
-                       const char *path, size_t length) {
+static int pickerScore(const Term *term, const char *name, size_t nameLength,
+                       const char *original, uint32_t starts, const char *path, size_t length) {
     switch (term->type) {
-        case RovePrefix: return !strncmp(path, term->text, term->length) ? 10000 : -1;
+        case RovePrefix: return length >= term->length && !memcmp(path, term->text, term->length) ? 10000 : -1;
         case RoveSuffix:
             return length >= term->length && !memcmp(path + length - term->length, term->text, term->length)
                 ? 8000 : -1;
@@ -768,9 +790,9 @@ static int pickerScore(const Term *term, const char *name, const char *original,
         default: break;
     }
     // A filename hit outranks a hit that only appears in a parent folder.
-    int direct = scoreName(name, original, term, starts);
+    int direct = scoreName(name, nameLength, original, term, starts);
     if (direct >= 0 || path == name) return direct;
-    int relative = scoreName(path, path, term, UINT32_MAX);
+    int relative = scoreName(path, length, path, term, UINT32_MAX);
     return relative < 0 ? -1 : relative / 4;
 }
 
@@ -796,7 +818,7 @@ static void evaluatePicker(RoveQuery *query, const RoveIndex *index, uint32_t be
             if (trailingSlash) {
                 leaf[0] = '.';
                 leaf[1] = 0;
-                folderHit = pickerScore(folder, leaf, leaf, 0, prefix, (size_t)(leaf - prefix) + 1);
+                folderHit = pickerScore(folder, leaf, 1, leaf, 0, prefix, (size_t)(leaf - prefix) + 1);
             }
         }
         if (query->requiredMask & ~(parentMask | row->nameMask)) continue;
@@ -806,7 +828,8 @@ static void evaluatePicker(RoveQuery *query, const RoveIndex *index, uint32_t be
         if (shared && (folderHit >= 0) == folder->inverted) continue;
         const char *name = index->names + row->folded;
         const char *path = name;
-        size_t length = strlen(name);
+        size_t nameLength = foldedLength(row, name);
+        size_t length = nameLength;
         size_t t = shared ? 1 : 0;
         if (prefix != leaf) {
             if (t < query->count) memcpy(leaf, name, length + 1);
@@ -816,7 +839,8 @@ static void evaluatePicker(RoveQuery *query, const RoveIndex *index, uint32_t be
         int64_t score = shared && !folder->inverted ? folderHit : 0;
         for (; t < query->count; t++) {
             const Term *term = &query->terms[t];
-            int hit = pickerScore(term, name, caseName(index, row), row->initialsMask, path, length);
+            int hit = pickerScore(term, name, nameLength, caseName(index, row),
+                                  row->initialsMask, path, length);
             if ((hit >= 0) == term->inverted) {
                 // Leave a shared directory term in slot zero.
                 size_t first = trailingSlash ? 1 : 0;

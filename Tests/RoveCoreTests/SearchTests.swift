@@ -40,6 +40,17 @@ final class SearchTests: XCTestCase {
         try search(query, recursive: recursive, hidden: hidden).entries.map(\.name)
     }
 
+    func testFoldedSuffixIsFoundOnlyWhenItFits() throws {
+        let short = String(repeating: "Z", count: 54) + "Café.swift"
+        let long = String(repeating: "Q", count: 150) + "Café.swift"
+        try file(short)
+        try file(long)
+        _ = try index.list(root, hidden: false)
+        XCTAssertEqual(Set(try names("cafeswift", recursive: false)), Set([short, long]))
+        XCTAssertEqual(try names("qcafe.swift", recursive: false), [long])
+        XCTAssertTrue(try names("cafe.swiftt", recursive: false).isEmpty)
+    }
+
     func testRefiningFoldedNamesMatchesIndependentSearchAndReranksTies() throws {
         for i in 0..<160 { try file("Document \(i).md") }
         for name in [
