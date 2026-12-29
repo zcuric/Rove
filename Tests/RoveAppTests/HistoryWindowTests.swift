@@ -73,6 +73,79 @@ final class HistoryWindowTests: XCTestCase {
         try await exercise(w, child, window)
     }
 
+    @MainActor func testSearchTypingUsesTheActiveFieldEditorAndPreservesNativeCommands() async throws {
+        try await withLists { w, _, window in
+            @MainActor func key(
+                _ text: String, _ code: UInt16 = 0, flags: NSEvent.ModifierFlags = [], repeating: Bool = false
+            ) throws -> NSEvent {
+                try XCTUnwrap(
+                    NSEvent.keyEvent(
+                        with: .keyDown, location: .zero, modifierFlags: flags,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: repeating,
+                        keyCode: code))
+            }
+            let caret = NSRange(location: NSNotFound, length: 0)
+            let search = try XCTUnwrap(w.searchField)
+            search.begin()
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            XCTAssertTrue(editor.delegate === search)
+            let letter = try key("l", 37)
+            XCTAssertFalse(SearchInput.interpretTyping(letter, in: editor))
+            editor.insertText("A", replacementRange: caret)
+            XCTAssertTrue(SearchInput.interpretTyping(letter, in: editor))
+            XCTAssertEqual(w.pane.query, "Al")
+            editor.setSelectedRange(NSRange(location: 1, length: 1))
+            XCTAssertTrue(SearchInput.interpretTyping(try key("B", 11, flags: .shift), in: editor))
+            XCTAssertEqual(editor.string, "AB")
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 2, length: 0))
+            for other in [
+                try key("k", 40, flags: .command), try key("p", 35, flags: .control), try key("´", 14, flags: .option),
+                try key("", 14), try key("\u{F701}", 125), try key("\r", 36), try key("\t", 48),
+                try key("\u{7F}", 51), try key("a", repeating: true), try key("c\u{30C}", 8),
+            ] {
+                XCTAssertFalse(SearchInput.interpretTyping(other, in: editor))
+            }
+            XCTAssertEqual(w.pane.query, "AB")
+            editor.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: caret)
+            XCTAssertTrue(editor.hasMarkedText())
+            XCTAssertFalse(SearchInput.interpretTyping(letter, in: editor))
+            editor.insertText("č", replacementRange: caret)
+            XCTAssertEqual(w.pane.query, "ABč")
+            XCTAssertTrue(SearchInput.interpretTyping(try key(" ", 49), in: editor))
+            XCTAssertEqual(w.pane.query, "ABč ")
+            try await Task.sleep(for: .milliseconds(185))
+            XCTAssertFalse(SearchInput.interpretTyping(letter, in: editor))
+            w.palette.show(.quickOpen)
+            let picker = try XCTUnwrap(window.firstResponder as? NSTextView)
+            XCTAssertFalse(picker.delegate === search)
+            XCTAssertFalse(SearchInput.interpretTyping(letter, in: picker))
+            picker.insertText("A", replacementRange: caret)
+            XCTAssertTrue(SearchInput.interpretTyping(letter, in: picker))
+            XCTAssertEqual(picker.string, "Al")
+            XCTAssertEqual(w.pane.query, "ABč ")
+            w.palette.dismiss()
+            XCTAssertTrue(window.firstResponder === search.currentEditor())
+            XCTAssertFalse(SearchInput.interpretTyping(letter, in: editor))
+        }
+    }
+
+    @MainActor func testWindowUpdateCanDeliverAFinishedSearchBeforeTheNextMainQueueTurn() async throws {
+        try await withLists { _, _, window in
+            let result = SearchDelivery()
+            window.pendingSearch = result
+            window.update()
+            var applied = 0
+            result.post { applied += 1 }
+            XCTAssertEqual(applied, 0)
+            window.update()
+            XCTAssertEqual(applied, 1)
+            window.update()
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            XCTAssertEqual(applied, 1)
+        }
+    }
+
     @MainActor func testHiddenFilesInStackedPanesAndAfterSwapping() async throws {
         try await withLists { w, child, window in
             let stored = defaults.object(forKey: "hidden")

@@ -79,7 +79,7 @@ extension Action {
     enum Mode { case command, jump, quickOpen }
     private unowned let w: Workspace
     private let card = PaletteCard()
-    private let input = NSTextField()
+    private let input = SearchInput()
     private let glyph = NSImageView()
     private let scroll = NSScrollView()
     private let list = NSTableView()

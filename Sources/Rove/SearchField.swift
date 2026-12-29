@@ -2,8 +2,8 @@ import SwiftUI
 import os
 
 /// A fast indexed search can finish while AppKit is still handling the key.
-/// Offer that result once, at the end of the event or on the main queue.
-/// Both paths run the same request and selection checks in Pane.
+/// Offer that result once at the end of the event, before window layout
+/// or on the main queue. Pane checks the request and selection in all cases.
 final class SearchDelivery: Sendable {
     typealias Update = @MainActor @Sendable () -> Void
     private let ready = OSAllocatedUnfairLock<Update?>(initialState: nil)
@@ -32,10 +32,30 @@ final class SearchInput: NSTextField {
     var onFocus: ((Bool) -> Void)?
     private var lastEdit: ContinuousClock.Instant?
     private(set) var previewAfter: ContinuousClock.Instant?
+    private static let typingInterval = Duration.milliseconds(150)
+
+    /// AppKit already hid the pointer on the first key. Asking the window
+    /// server again on each letter can stall input for a display frame.
+    /// Keep using the real field editor and system text input manager.
+    static func interpretTyping(_ event: NSEvent, in responder: NSResponder?) -> Bool {
+        guard let editor = responder as? NSTextView, editor.isFieldEditor else { return false }
+        // NSTextField acts as its field editor's delegate without publicly
+        // declaring NSTextViewDelegate conformance.
+        let host: AnyObject? = editor.delegate
+        guard let input = host as? SearchInput, let lastEdit = input.lastEdit,
+            ContinuousClock.now - lastEdit < typingInterval,
+            !event.isARepeat, event.modifierFlags.intersection([.command, .control, .option, .function]).isEmpty,
+            editor === input.currentEditor(), editor.isEditable, !editor.hasMarkedText(),
+            let text = event.characters, let scalar = text.unicodeScalars.first, text.unicodeScalars.count == 1,
+            !CharacterSet.controlCharacters.contains(scalar), !(0xF700...0xF8FF).contains(scalar.value)
+        else { return false }
+        editor.interpretKeyEvents([event])
+        return true
+    }
 
     override func textDidChange(_ notification: Notification) {
         let now = ContinuousClock.now
-        let typing = lastEdit.map { now - $0 < .milliseconds(150) } ?? false
+        let typing = lastEdit.map { now - $0 < Self.typingInterval } ?? false
         previewAfter = typing ? now.advanced(by: .milliseconds(85)) : nil
         lastEdit = now
         super.textDidChange(notification)

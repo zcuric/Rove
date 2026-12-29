@@ -13,10 +13,18 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        super.sendEvent(event)
-        guard event.type == .keyDown, let delivery = pendingSearch else { return }
-        pendingSearch = nil
-        delivery.deliverIfReady()
+        guard event.type == .keyDown else { return super.sendEvent(event) }
+        if !isKeyWindow || attachedSheet != nil || !SearchInput.interpretTyping(event, in: firstResponder) {
+            super.sendEvent(event)
+        }
+        pendingSearch?.deliverIfReady()
+    }
+
+    override func update() {
+        // A first query often finishes between key handling and the next
+        // window update. Install it before AppKit lays out the old rows.
+        pendingSearch?.deliverIfReady()
+        super.update()
     }
 
     override func validRequestor(
