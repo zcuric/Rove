@@ -205,6 +205,41 @@ final class FolderCacheTests: XCTestCase {
         XCTAssertEqual(store.totals.count, 2)
     }
 
+    @MainActor func testChildInvalidationReachesCachedAncestorsAcrossWatches() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let parent = root.appendingPathComponent("Album", isDirectory: true)
+        let child = parent.appendingPathComponent("Export", isDirectory: true)
+        try fm.createDirectory(at: child, withIntermediateDirectories: true)
+        let written = expectation(description: "fixture creation delivered")
+        written.assertForOverFulfill = false
+        let watch = try XCTUnwrap(
+            TreeWatch(child) { paths in
+                if paths?.contains(where: { $0.hasSuffix("/track") }) == true { written.fulfill() }
+            })
+        try Data(count: 55).write(to: child.appendingPathComponent("track"))
+        await fulfillment(of: [written], timeout: 5)
+        XCTAssertTrue(watch.isValid)
+
+        // Inspect the deepest folder first, as when another pane is already
+        // open there. Each ancestor then has its own event stream.
+        let cache = FolderSizeCache()
+        let leaf = cache.meter(for: child)
+        let album = cache.meter(for: parent)
+        let tree = cache.meter(for: root)
+        for meter in [leaf, album, tree] {
+            await meter.update()
+            XCTAssertEqual(meter.result?.bytes, 55)
+        }
+        leaf.invalidate()
+        XCTAssertNil(album.result)
+        XCTAssertNil(tree.result)
+        XCTAssertEqual(album.completedChildBytes, 0)
+        XCTAssertEqual(tree.completedChildBytes, 0)
+        XCTAssertTrue(cache.totals.isEmpty)
+    }
+
     @MainActor func testInspectorOnListedParentDoesNotStarve() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -228,10 +263,16 @@ final class FolderCacheTests: XCTestCase {
         XCTAssertEqual(parent.result?.bytes, 2200)
         XCTAssertEqual(parent.completedChildBytes, 2200)
         XCTAssertEqual(store.totals.count, 41)
+        // A late creation event for a sibling can also expire the parent.
+        // Wait for this child's own invalidation before reading its new size.
+        let target = store.meter(for: folders[2])
+        let version = target.version
         try Data(count: 9).write(to: folders[2].appendingPathComponent("value"))
-        for _ in 0..<100 where parent.result != nil { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<100 where target.version == version { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThan(target.version, version)
         XCTAssertNil(parent.result)
         await parent.update()
+        XCTAssertEqual(target.result?.bytes, 9)
         XCTAssertEqual(parent.result?.bytes, 2154)
         for _ in 0..<90 where parent.completedChildBytes != 2154 { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(parent.completedChildBytes, 2154)

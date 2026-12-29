@@ -215,7 +215,7 @@ public struct FolderInventory: Sendable {
         scopes[key] = scope
         guard scope.watch?.isValid != true else { return }
         // Don't reuse an unmonitored answer across visits.
-        if !scope.keys.isEmpty { for path in scope.keys { invalidate(path) } }
+        invalidateBatch(scope.keys)
         let url = URL(fileURLWithPath: key, isDirectory: true)
         scope.watch = TreeWatch(url) { [weak self] changes in
             self?.changed(root: key, paths: changes)
@@ -247,7 +247,7 @@ public struct FolderInventory: Sendable {
     private func changed(root: String, paths: [String]?) {
         guard let scope = scopes[root], !scope.keys.isEmpty else { return }
         guard let paths, paths.count < 4096 else {
-            for path in scope.keys { invalidate(path) }
+            invalidateBatch(scope.keys)
             return
         }
         var affected = Set<String>()
@@ -270,15 +270,15 @@ public struct FolderInventory: Sendable {
             }
             if affected.count == scope.keys.count { break }
         }
-        for path in affected { invalidate(path) }
+        invalidateBatch(affected)
     }
 
     /// An incremental sum avoids folding a very large directory on each
     /// inspector redraw. Count only immediate children to prevent double counting.
-    private func store(_ result: FolderSize?, for path: String) {
+    @discardableResult private func store(_ result: FolderSize?, for path: String) -> String? {
         let prior = totals[path]
         totals[path] = result
-        guard prior != nil || result != nil, path != "/", let slash = path.utf8.lastIndex(of: 47) else { return }
+        guard prior != nil || result != nil, path != "/", let slash = path.utf8.lastIndex(of: 47) else { return nil }
         let parent = slash == path.startIndex ? "/" : String(path[..<slash])
         var sum = children[parent] ?? Subtotal()
         if let prior {
@@ -293,16 +293,31 @@ public struct FolderInventory: Sendable {
         if let meter = records[parent]?.meter, meter.completedChildBytes != sum.bytes {
             meter.completedChildBytes = sum.bytes
         }
+        return parent
+    }
+
+    private func invalidateBatch(_ paths: Set<String>) {
+        for path in paths { invalidate(path, alongside: paths) }
     }
 
     public func invalidate(_ path: String) {
+        invalidate(path, alongside: [])
+    }
+
+    private func invalidate(_ path: String, alongside batch: Set<String>) {
         guard let item = records[path] else { return }
         let wasBusy = jobs[path] != nil
         jobs.removeValue(forKey: path)?.task.cancel()
-        store(nil, for: path)
+        let parent = store(nil, for: path)
         item.progress = nil
         item.error = nil
         item.meter?.expire()
+        // A parent may have reused this total from a different pane's
+        // watch. Expire that result or in-flight walk too. A single event
+        // batch must only advance each meter and its retry delay once.
+        if let parent, !batch.contains(parent), totals[parent] != nil || jobs[parent] != nil {
+            invalidate(parent, alongside: batch)
+        }
         notify(path)
         // An isolated save can refresh on the next queue turn. Debounce
         // repeated writes and back off if they interrupt an active walk.
