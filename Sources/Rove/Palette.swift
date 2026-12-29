@@ -240,10 +240,6 @@ extension Action {
     func prepare() {
         guard !warm, !visible else { return }
         warm = true
-        if let editor = window?.fieldEditor(true, for: input) as? NSTextView {
-            _ = editor.inputContext
-            _ = editor.layoutManager
-        }
         configureField()
         needsLayout = true
         layoutSubtreeIfNeeded()
@@ -259,6 +255,16 @@ extension Action {
         // Let AppKit prepare the layers during its normal launch transaction.
         // Never delay an opening to wait for this pass, or take the user's focus.
         guard let window, window.isVisible, !window.inLiveResize else { return }
+        // The field's frame is now final. Prepare text input for this layout
+        // without changing first responder. The field editor is shared with
+        // search and rename, so leave a live editing session untouched.
+        if window.isKeyWindow, window.attachedSheet == nil, !(window.firstResponder is NSTextView),
+            let editor = window.fieldEditor(true, for: input) as? NSTextView,
+            editor !== window.firstResponder, !editor.hasMarkedText()
+        {
+            _ = editor.layoutManager
+            editor.inputContext?.invalidateCharacterCoordinates()
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { [weak self] in

@@ -172,6 +172,36 @@ final class StartupTests: XCTestCase {
         XCTAssertEqual(palette.frame, newHost.bounds)
     }
 
+    @MainActor func testPreparingPaletteLeavesSearchEditorAndSelectedTextAlone() throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: child)
+        let rect = NSRect(x: -6000, y: -6000, width: 900, height: 580)
+        let window = RoveWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = try XCTUnwrap(window.contentView)
+        let field = SearchInput(frame: NSRect(x: 0, y: 0, width: 240, height: 30))
+        host.addSubview(field)
+        w.searchField = field
+        w.paletteHost = host
+        window.orderBack(nil)
+        defer { window.close() }
+        field.stringValue = "Rove Č 📁"
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let selection = NSRange(location: 5, length: 1)
+        editor.setSelectedRange(selection)
+        w.palette.prepare()
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.string, "Rove Č 📁")
+        XCTAssertEqual(editor.selectedRange(), selection)
+        XCTAssertFalse(w.paletteVisible)
+        w.palette.show(.command)
+        XCTAssertTrue(w.paletteVisible)
+        w.palette.dismiss()
+        XCTAssertTrue(window.firstResponder === field.currentEditor())
+        XCTAssertEqual(field.currentEditor()?.selectedRange, selection)
+    }
+
     @MainActor func testNativeToolbarKeepsSearchAndFrameDuringCustomizationAndPreview() throws {
         _ = NSApplication.shared
         let w = Workspace(root: child)
