@@ -128,10 +128,12 @@ final class TerminalTests: XCTestCase {
                 \.processIdentifier))
         config.activates = true
         config.createsNewApplicationInstance = true
+        // The probe can write its result just before its shell exits.
+        // Never ask for quit confirmation in this isolated test instance.
         config.arguments =
             [
                 "--config-default-files=false", "--abnormal-command-exit-runtime=0",
-                "--quit-after-last-window-closed=true",
+                "--quit-after-last-window-closed=true", "--confirm-close-surface=false",
             ]
             + ExternalLaunch(spec: probe).ghosttyArguments.filter {
                 $0 != "--wait-after-command=true"
