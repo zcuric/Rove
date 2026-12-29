@@ -134,6 +134,62 @@ final class DirectoryHistoryTests: XCTestCase {
         XCTAssertEqual(p.firstSelected?.id, child.path)
     }
 
+    @MainActor func testInvalidationDuringPreloadRechecksTheStillSelectedFolder() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let history = w.library.history
+        let entry = try XCTUnwrap(p.firstSelected)
+        let file = self.file
+        let result = await history.preview(entry, pane: p) { index, url, hidden, limit in
+            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
+            if snapshot.preview.directBytes == 31 {
+                // Invalidate after the read but before its original result
+                // can be installed, without depending on FSEvents timing.
+                try Data(count: 245).write(to: file)
+                await history.invalidate(url.path)
+            }
+            return snapshot
+        }
+        XCTAssertEqual(p.firstSelected?.id, entry.id)
+        XCTAssertEqual(result?.directBytes, 245)
+        XCTAssertEqual(result?.sample.first?.size, 245)
+        let fresh = await history.preview(entry, pane: p)
+        XCTAssertEqual(fresh?.directBytes, 245)
+    }
+
+    @MainActor func testRepeatedEditsUseAnUncachedSampleAndStopAfterSelectionMoves() async throws {
+        let w = try await ready()
+        let p = w.pane
+        defer { p.leave() }
+        let history = w.library.history
+        let entry = try XCTUnwrap(p.firstSelected)
+        let file = self.file
+        let sample = await history.preview(entry, pane: p) { index, url, hidden, limit in
+            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
+            let count = Int(snapshot.preview.directBytes)
+            // Change the contents during both attempts. A third preload
+            // would install an unverified snapshot in directory history.
+            if count < 33 {
+                try Data(count: count + 1).write(to: file)
+                await history.invalidate(url.path)
+            }
+            return snapshot
+        }
+        XCTAssertEqual(sample?.directBytes, 33)
+        XCTAssertEqual(history.count, 0)
+        let cancelled = await history.preview(entry, pane: p) { index, url, hidden, limit in
+            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
+            await MainActor.run {
+                p.selection = []
+                history.invalidate(url.path)
+            }
+            return snapshot
+        }
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(history.count, 0)
+    }
+
     @MainActor func testParentRefreshDropsChildPreviewBeforeWatchDelivery() async throws {
         let w = try await ready()
         let p = w.pane

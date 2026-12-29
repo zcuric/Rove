@@ -146,6 +146,37 @@ final class FolderCacheTests: XCTestCase {
         XCTAssertEqual(Set(cache.totals.keys), [dirs[4].path])
     }
 
+    @MainActor func testSubtotalExcludesInvalidatedSiblingsUntilTheyFinish() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let folders = (0..<3).map { root.appendingPathComponent("folder\($0)", isDirectory: true) }
+        for (i, url) in folders.enumerated() {
+            try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data(count: i + 2).write(to: url.appendingPathComponent("data"))
+        }
+        let cache = FolderSizeCache(parallelism: 1)
+        let client = UUID()
+        defer { cache.untrack(client) }
+        let parent = cache.meter(for: root)
+        let paths = folders.map(\.path)
+        let all = FolderInventory(paths: paths)
+        cache.track(client, root: root, inventory: all, visible: paths, background: false) { _ in }
+        for _ in 0..<100 where parent.completedChildBytes != 9 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(parent.completedChildBytes, 9)
+        cache.setVisible([paths[2]], for: client)
+        cache.invalidate(paths[0])
+        cache.invalidate(paths[2])
+        XCTAssertEqual(parent.completedChildBytes, 3)
+        for _ in 0..<100 where cache.totals[paths[2]] == nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(parent.completedChildBytes, 7)
+        XCTAssertNil(cache.totals[paths[0]])
+        cache.setVisible(paths, for: client)
+        for _ in 0..<100 where parent.completedChildBytes != 9 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(parent.completedChildBytes, 9)
+        XCTAssertEqual(cache.totals.count, 3)
+    }
+
     @MainActor func testInspectorWaitsForPendingChildRetryBeforePublishing() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

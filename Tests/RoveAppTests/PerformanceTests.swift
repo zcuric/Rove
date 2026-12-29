@@ -133,6 +133,11 @@ final class PerformanceTests: XCTestCase {
             let elapsed = save.duration(to: try XCTUnwrap(observed)).components
             samples.append(Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15)
             XCTAssertEqual(inspector.result?.bytes, expected)
+            // The visible folder can finish first when FSEvents coalesces
+            // changes. Check the live subtotal immediately, then require
+            // every sibling and the final subtotal. Timing stops above.
+            XCTAssertEqual(parent.completedChildBytes, cache.totals.values.reduce(0) { $0 + $1.bytes })
+            try await eventually(5) { cache.totals.count == folders.count }
             XCTAssertEqual(parent.completedChildBytes, 999 * 12 + expected)
         }
         print("Five isolated saves to visible folder. Cache refresh median \(samples.sorted()[2]) ms")

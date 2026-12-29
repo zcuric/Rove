@@ -100,7 +100,7 @@ import RoveCore
 
     private var snapshots = [Snapshot]()
     private var preparation: DirectoryMonitor?
-    private var cancelPreparation: (() -> Void)?
+    private var cancelPreparation: ((_ changed: Bool) -> Void)?
     private var pressure: DispatchSourceMemoryPressure?
     private let itemLimit: Int
     private let rowLimit: Int
@@ -118,10 +118,15 @@ import RoveCore
     }
     deinit { pressure?.cancel() }
 
+    typealias ReadPreview =
+        @Sendable (FileIndex, URL, Bool, Int) async throws -> (preview: FolderPreview, listing: [Entry]?)
+
     /// Reuse a single direct scan for the inspector and a subsequent open.
-    /// No recursive indexing, network traversal, or resolving file providers.
     /// Any change during the read disqualifies it from history.
-    func preview(_ entry: Entry, pane: Pane) async -> FolderPreview? {
+    func preview(
+        _ entry: Entry, pane: Pane, retry: Bool = true,
+        using load: @escaping ReadPreview = { try $0.preparePreview($1, hidden: $2, limit: $3) }
+    ) async -> FolderPreview? {
         let url = entry.url
         let key = Key(pane, destination: url)
         guard !entry.dataless, entry.isDirectory else { return nil }
@@ -142,17 +147,18 @@ import RoveCore
         }
         let isLocal = await local.value
         guard !Task.isCancelled else { return nil }
-        if !isLocal || preparation != nil {
+        func sample() async -> FolderPreview? {
             let read = Task.detached(priority: .utility) { try FileIndex.preview(url, hidden: key.hidden) }
             return await withTaskCancellationHandler(operation: { try? await read.value }, onCancel: { read.cancel() })
         }
+        if !isLocal || preparation != nil { return await sample() }
         let monitor = DirectoryMonitor(url)
         monitor.beginScan()
         preparation = monitor
         let limit = min(rowLimit, 60_000)
         let index = FileIndex()
         let read = Task.detached(priority: .utility) { () throws -> (FolderPreview, [Entry]?, FolderInventory?) in
-            let result = try index.preparePreview(url, hidden: key.hidden, limit: limit)
+            let result = try await load(index, url, key.hidden, limit)
             guard let entries = result.listing else { return (result.preview, nil, nil) }
             try Task.checkCancellation()
             let sorted = key.order.sorted(entries, ascending: key.ascending, foldersFirst: key.foldersFirst)
@@ -162,17 +168,30 @@ import RoveCore
                 count: sorted.count, directBytes: result.preview.directBytes, sample: Array(sorted.prefix(8)))
             return (preview, sorted, inventory)
         }
-        cancelPreparation = { read.cancel() }
+        var changed = false
+        cancelPreparation = { invalidated in
+            changed = invalidated
+            read.cancel()
+        }
         monitor.onChange = { [weak self, weak monitor] _ in
-            if let self, self.preparation === monitor { self.stopPreparation() }
+            if let self, self.preparation === monitor { self.stopPreparation(changed: true) }
         }
         defer {
             if preparation === monitor { stopPreparation() }
         }
         let result = await withTaskCancellationHandler(
             operation: { try? await read.value }, onCancel: { read.cancel() })
-        guard let (preview, rows, inventory) = result, !Task.isCancelled else { return nil }
-        if preparation === monitor, let rows, let inventory, pane.firstSelected?.id == entry.id,
+        guard !Task.isCancelled else { return nil }
+        if changed {
+            // A write can arrive between reading the last row and returning
+            // to the main actor. Only restart for the same selected folder.
+            // Under steady edits, fall back to a single uncached sample.
+            guard pane.firstSelected?.id == entry.id, key == Key(pane, destination: url) else { return nil }
+            if retry { return await preview(entry, pane: pane, retry: false, using: load) }
+            return await sample()
+        }
+        guard preparation === monitor, let (preview, rows, inventory) = result else { return nil }
+        if let rows, let inventory, pane.firstSelected?.id == entry.id,
             Preferences.shared.preloadFolders
         {
             preparation = nil
@@ -183,8 +202,8 @@ import RoveCore
         return preview
     }
 
-    private func stopPreparation() {
-        cancelPreparation?()
+    private func stopPreparation(changed: Bool = false) {
+        cancelPreparation?(changed)
         cancelPreparation = nil
         preparation?.onChange = nil
         preparation = nil
@@ -216,7 +235,7 @@ import RoveCore
     }
 
     func invalidate(_ path: String) {
-        if preparation?.path == path { stopPreparation() }
+        if preparation?.path == path { stopPreparation(changed: true) }
         if let i = snapshots.firstIndex(where: { $0.key.path == path }) { discard(at: i) }
     }
     func purge() {
