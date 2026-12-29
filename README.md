@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.23/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.23/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.23/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.24/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.24/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.24/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 23** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 24** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing a landscape photo, a second folder pane with file sizes and the inspector](docs/images/split.png)
 
@@ -21,7 +21,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.23 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.24 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -117,9 +117,9 @@ Fresh subfolder scans can show partial results while the rest of the tree is ind
 
 For repeated project searches, Rove can keep one local subfolder index per visible pane for up to 30 seconds. On reopening, it checks each directory’s identity and timestamps in the background. A change or a failed check triggers a fresh scan. This reuse is limited to complete indexes up to 16 MiB and 4,096 directories. File metadata and content searches use a fresh scan after the picker closes.
 
-In a folder with **50,000 filenames**, the median time from the final key to a stable selected row was **19.19 ms in Rove** and **19.25 ms in fzf** running in Ghostty. Both pickers were open. Rove led the first session and fzf led the second. The medians were effectively tied. At the 95th percentile, fzf was quicker (23.5 ms versus 28.1 ms). Rove’s matcher was faster on all six in-memory queries.
+With **50,000 filenames**, [build 24’s matcher](benchmarks/archive/build-24/matcher-only.csv) took 1.08 ms for `ldgr` and fzf took 2.87 ms. Both matched all 50,000 names. The on-screen test was interrupted, so these figures cover in-memory matching only. In the [earlier complete picker test](benchmarks/QUICK_OPEN.md), build 20 and fzf in Ghostty were effectively tied at 19.19 and 19.25 ms for the median visible result.
 
-[Compare Quick Open with fzf in Ghostty](benchmarks/QUICK_OPEN.md) · [fzf syntax reference](https://github.com/junegunn/fzf#search-syntax)
+[Quick Open test method](benchmarks/QUICK_OPEN.md) · [fzf syntax reference](https://github.com/junegunn/fzf#search-syntax)
 
 ## Search
 
@@ -318,21 +318,21 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 
 ### Folder navigation and filename lookup
 
-Build 23 took less time than Finder in **26 of 27 comparisons**. It was at least **3× faster in 21**, including all measured opens and returns with the inspector enabled. Finder led the first 1,000-file lookup by 0.395 ms. The two smaller lookup tests were below the 3× goal across all three measures.
+Build 24 was faster than Finder in **27 of 27 main comparisons** on this Mac. Rove reached **3× in 21**, including all measured opens and returns with the inspector enabled. At 1,000 and 10,000 files, name lookup improved by 1.08× to 2.92× depending on the measure. In two extra 1,000-file lookup sessions, Rove won two of six measures. Finder won both initial lookups.
 
-Each cell shows the **median of 20 repeats in milliseconds**. Timing runs from the keypress through the visible result in a 1,200 × 720 point window on one M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
+These are **median milliseconds across 20 repeats**. Timing runs from the keypress through the visible result in a 1,200 × 720 point window on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
 
 | Files | Reopen in Rove | Finder | Return in Rove | Finder | Find in Rove | Finder |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 13.41 | 151.42 | 16.35 | 87.98 | 22.87 | 29.24 |
-| 10,000 | 12.64 | 153.06 | 9.69 | 86.86 | 23.30 | 51.47 |
-| 50,000 | 13.83 | 265.07 | 16.31 | 91.83 | 26.73 | 832.85 |
+| 1,000 | 22.04 | 160.26 | 17.08 | 118.16 | 28.56 | 35.90 |
+| 10,000 | 18.70 | 198.00 | 23.63 | 129.11 | 22.01 | 53.59 |
+| 50,000 | 15.74 | 341.25 | 19.94 | 125.70 | 29.92 | 891.87 |
 
-Rove can prepare a selected folder in the inspector and reuse a previous visit. With preloading disabled, the first 50,000-file open took **193.65 ms** in a separate run. Filename lookup compares Rove’s current-folder filter and Finder’s type-to-select. We timed the last character of a unique prefix through the first stable frame showing the verified selection. Earlier characters can still be processing.
+Rove can prepare a selected folder in the inspector and reuse a previous visit. With preloading disabled, the first 50,000-file open took **214.24 ms** in a separate run. Finder’s first open took 343.62 ms. Filename lookup compares Rove’s current-folder filter and Finder’s type-to-select. We timed the last character of a unique prefix through the first stable frame showing the verified selection. Earlier characters can still be processing.
 
-[Build 23 results and samples](benchmarks/archive/build-23) · [Interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.23/Rove-0.1.0-beta-23-Benchmarks.html) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
+Rove also led on 18 of 18 navigation measures against ForkLift and 17 of 18 against Marta. Marta’s first return from 10,000 files took 11.50 ms versus Rove’s 27.17 ms. Short timings vary across runs. You can compare Rove with Finder on your own Mac after building Rove by running `python3 -B benchmarks/compare.py`.
 
-The [build 20 comparison](benchmarks/RESULTS.md) also includes ForkLift and Marta. In that run Rove led all 18 navigation comparisons with each app and all 27 main comparisons with Finder. Short timings vary across runs. You can compare on your own Mac after building Rove by running `python3 -B benchmarks/compare.py`.
+[Build 24 results and samples](benchmarks/archive/build-24) · [Interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.24/Rove-0.1.0-beta-24-Benchmarks.html) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
 
 ### Inside Rove
 
@@ -361,7 +361,7 @@ The Quick Open test starts with a new index on a tree the regular search test ju
 
 For the refinement check, the test looks up each full filename stem, removes the final digit, then adds it again. It checks that both searches return the same file and total match count. The folder queue figure is a single run. The refresh test times five isolated saves 500 ms apart, including the write, macOS file notification and a new total in the shared cache. It checks the inspector and parent subtotal each time. The photo test requests a 1,280-point preview with a fresh cache key per picture, leaving the macOS disk cache intact. All 12 immediate repeats reused their original images.
 
-For a separate ⌘K test through the first visible frame, run `swift script/measure_palette.swift` after packaging. This check needs Screen Recording and event-posting permissions. It launches an isolated copy with a throwaway folder, targets that window and records timings without storing images. Across [three new launches](benchmarks/results/palette.csv), the first visible frame took 49.98–54.66 ms for the first press and a median of 18.65 ms for 33 more presses (p95 of 32.98 ms). The palette has no opening animation.
+For a separate ⌘K test through the first visible frame, run `swift script/measure_palette.swift` after packaging. This check needs Screen Recording and event-posting permissions. It launches an isolated copy with a throwaway folder, targets that window and records timings without storing images. Across [three build 24 launches](benchmarks/archive/build-24/palette.csv), the first visible frame took 71.79–88.79 ms for the first press and a median of 37.32 ms for 33 more presses (p95 of 43.87 ms). The palette has no opening animation. The [build 20 run](benchmarks/results/palette.csv) recorded 18.65 ms on repeats. These sessions ran at different times.
 
 ### Credits
 

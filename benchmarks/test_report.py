@@ -197,7 +197,10 @@ class MeasurementTests(unittest.TestCase):
         for fingerprint in archives:
             folder = fingerprint.parent
             with self.subTest(build=folder.name):
-                generated = render("--finder-only", "--results", str(folder))
+                with (folder / "navigation.csv").open(newline="") as stream:
+                    apps = {row["app"] for row in csv.DictReader(stream)}
+                flags = ["--finder-only"] if apps == {"rove", "finder"} else []
+                generated = render("--results", str(folder), *flags)
                 published = (folder / "README.md").read_text()
                 self.assertIn(heading, published)
                 self.assertIn(heading, generated)

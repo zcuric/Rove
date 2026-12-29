@@ -143,9 +143,19 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 1)
     try await pause(1800)
-    guard let element = read(app, kAXFocusedWindowAttribute) else { throw Failure.wrongWindow }
+    guard let client = NSRunningApplication(processIdentifier: pid),
+        let element = read(app, kAXFocusedWindowAttribute) else { throw Failure.wrongWindow }
     let focus = element as! AXUIElement
+    // A background app can still expose its last focused window. It can
+    // receive Delete while missing the menu shortcut for Select All.
+    func checkActive() throws {
+        guard client.isActive else {
+            print("Picker lost foreground focus. Session interrupted.")
+            throw Failure.wrongWindow
+        }
+    }
     func check() throws {
+        try checkActive()
         guard (test?.isRunning ?? false) || terminal?.isTerminated == false,
             let current = read(app, kAXFocusedWindowAttribute), CFEqual(current, focus)
         else {
@@ -224,6 +234,7 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
             for char in query {
                 guard let key = code[char] else { throw Failure.usage }
                 if submitted > 0 { try await pause(55) }
+                try checkActive()
                 submitted = post(pid, key: key, text: String(char))
             }
             try await pause(650)
@@ -250,11 +261,21 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
             if rove {
                 _ = post(pid, key: 0, flags: .maskCommand)
                 try await pause(55)
+                try checkActive()
                 _ = post(pid, key: 51)
             } else {
                 _ = post(pid, key: 32, flags: .maskControl)
             }
             try await pause(350)
+            try check()
+            if rove {
+                guard let focused = read(app, kAXFocusedUIElementAttribute),
+                    read(focused as! AXUIElement, kAXValueAttribute) as? String == ""
+                else {
+                    print("Query did not clear after trial", iteration)
+                    throw Failure.invalidTransition
+                }
+            }
         }
     } catch {
         try? await stream.stopCapture()
