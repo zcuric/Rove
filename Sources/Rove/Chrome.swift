@@ -1,80 +1,125 @@
 import RoveCore
 import SwiftUI
 
+extension Page {
+    fileprivate var showsBothFolders: Bool { right != nil && left.root != right?.root }
+}
+
 struct TabStrip: View {
     let w: Workspace
-    let width: CGFloat
-    @Environment(\.roveGlass) private var glass
+    let placement: BrowserToolbar.Placement
+    private var glass: Bool { placement.glass }
     @State private var searchFocused = false
     @State private var filters = false
     var body: some View {
-        HStack(spacing: 6) {
-            if !w.sidebar {
-                Color.clear.frame(width: 73)
-                Tool("sidebar.left", "Show sidebar   " + Action.sidebar.hint, size: 15) { w.sidebar = true }
+        GeometryReader { geo in
+            bar(width: geo.size.width)
+        }
+        .environment(\.roveGlass, glass)
+        .foregroundStyle(Color.ink).tint(Color.tint)
+        .ignoresSafeArea()
+    }
+
+    private func bar(width: CGFloat) -> some View {
+        let lead = placement.leading
+        let searchWidth = min(260, max(188, width - lead - 216))
+        return HStack(spacing: 6) {
+            Tool(
+                "sidebar.left", w.label(.sidebar), detail: w.toolDetail(.sidebar), shortcut: Action.sidebar.hint,
+                size: 15
+            ) {
+                w.sidebar.toggle()
             }
+            .padding(.trailing, w.sidebar ? 24 : 0)
+            .frame(width: lead, alignment: .trailing)
             if !w.preferences.showTabBar || (w.verticalTabs && w.sidebar) {
                 Text(w.page.tabTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .padding(.leading, 7)
                 Spacer(minLength: 4)
             } else {
+                tabs
+            }
+            searchBox(width: searchWidth).padding(.trailing, 6)
+        }.frame(height: 42)
+            .contextMenu {
+                Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }
+                Button(w.label(.tabBar)) { w.perform(.tabBar) }
+                Button(w.label(.toolBar)) { w.perform(.toolBar) }
+                Button("Customize Toolbar…") { w.showSettings(.toolbar) }
+            }
+    }
+
+    private var tabs: some View {
+        GeometryReader { area in
+            let available = max(0, area.size.width - 34)
+            let normal = min(available, 168)
+            let wide = min(available, 252)
+            let total = w.tabs.reduce(CGFloat.zero) { length, tab in
+                length + (length == 0 ? 0 : 4) + (tab.showsBothFolders ? wide : normal)
+            }
+            HStack(spacing: 4) {
                 ScrollViewReader { reader in
                     ScrollView(.horizontal) {
-                        HStack(spacing: 4) {
-                            ForEach(w.tabs) { tab in
-                                TabChip(w: w, tab: tab).frame(width: 177).id(tab.id)
-                            }
-                            Tool("plus", "New tab   ⌘T", size: 14) { w.newTab() }
-                        }.frame(height: 42)
-                    }.scrollIndicators(.never).onChange(of: w.currentID, initial: true) { _, id in
+                        GlassGroup {
+                            HStack(spacing: 4) {
+                                ForEach(w.tabs) { tab in
+                                    TabChip(w: w, tab: tab)
+                                        .frame(width: tab.showsBothFolders ? wide : normal).id(tab.id)
+                                }
+                            }.frame(height: 42)
+                        }
+                    }
+                    .frame(width: min(available, total), height: 42)
+                    .clipped()
+                    .scrollIndicators(.never).onChange(of: w.currentID, initial: true) { _, id in
                         if let id { reader.scrollTo(id) }
                     }
                 }
-            }
-            GlassGroup {
-                HStack(spacing: 10) {
-                    searchBox
-                    if w.preferences.showTools && !w.preferences.toolbar.isEmpty {
-                        TabTools(w: w, width: max(66, width - (w.sidebar ? 487 : 601)))
-                            .padding(.horizontal, glass ? 6 : 0).frame(height: 32)
-                            .navigationSurface(radius: 12)
-                    }
+                Tool("plus", "New Tab", detail: "Open a new tab", shortcut: Action.tab.hint, size: 14) {
+                    w.newTab()
                 }
-            }.fixedSize()
-        }
-        .padding(.horizontal, 12).frame(height: 50).background(glass ? Color.clear : Color.rail)
-        .contextMenu {
-            Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }
-            Button(w.label(.tabBar)) { w.perform(.tabBar) }
-            Button(w.label(.toolBar)) { w.perform(.toolBar) }
-            Button("Customize Toolbar…") { w.showSettings(.toolbar) }
+            }.frame(maxHeight: .infinity)
         }
     }
 
-    private var searchBox: some View {
+    private func searchBox(width: CGFloat) -> some View {
         let p = w.pane
-        return HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Color.muted).font(.system(size: 13, weight: .medium))
+        let radius: CGFloat = glass ? 16 : 9
+        return HStack(spacing: 5) {
+            Button {
+                w.searchField?.begin()
+            } label: {
+                Image(systemName: "magnifyingglass").foregroundStyle(searchFocused ? Color.tint : Color.muted)
+                    .font(.system(size: 13, weight: .medium)).frame(width: 21, height: 28)
+            }.buttonStyle(Press(radius: 9)).toolHelp(
+                "Search Current Folder", detail: "Search this folder", shortcut: Action.search.hint)
             SearchField(w: w, focused: $searchFocused).frame(maxWidth: .infinity).frame(height: 17)
             Group {
                 if p.searching || !p.query.isEmpty {
-                    Tool("xmark.circle.fill", "Clear search", size: 13, width: 28) { p.clearSearch() }
+                    Tool("xmark.circle.fill", "Clear Search", size: 13, width: 28) { p.clearSearch() }
                 } else {
-                    KeyCap("⌘F").onTapGesture { w.searchField?.begin() }
+                    KeyCap(Action.search.hint)
+                        .onTapGesture { w.searchField?.begin() }
+                        .toolHelp("Search Current Folder", detail: "Search this folder", shortcut: Action.search.hint)
+                        .accessibilityHidden(true)
                 }
             }.frame(width: 28)
-            Tool("slider.horizontal.3", "Search filters", size: 13, width: 22) { filters.toggle() }
-                .popover(isPresented: $filters, arrowEdge: .bottom) {
-                    FilterPanel(p: p) {
-                        filters = false
-                        w.searchField?.begin()
-                    }
+            Tool(
+                "slider.horizontal.3", "Search Filters", detail: "Filter results by kind, date, size or content",
+                active: filters, size: 13, width: 24
+            ) { filters.toggle() }
+            .popover(isPresented: $filters, arrowEdge: .bottom) {
+                FilterPanel(p: p) {
+                    filters = false
+                    w.searchField?.begin()
                 }
-        }.padding(.leading, 10).padding(.trailing, 6).frame(width: 260, height: 31)
-            .navigationSurface(.primary.opacity(0.055), radius: 9)
+            }
+        }.padding(.horizontal, 8).frame(width: width, height: 32)
+            .navigationSurface(.primary.opacity(0.055), radius: radius)
             .overlay(
-                RoundedRectangle(cornerRadius: 8).strokeBorder(
-                    searchFocused ? Color.tint.opacity(0.74) : .primary.opacity(0.09), lineWidth: 1
+                RoundedRectangle(cornerRadius: radius, style: .circular).strokeBorder(
+                    searchFocused ? Color.tint.opacity(0.84) : .primary.opacity(glass ? 0 : 0.09),
+                    lineWidth: searchFocused ? 2 : 1
                 )
                 .allowsHitTesting(false)
             )
@@ -231,67 +276,9 @@ struct PathBar: View {
     }
     var body: some View {
         if w.preferences.pathBar {
-            HStack(spacing: 2) {
-                Tool("chevron.left", "Back   ⌘[", size: 13, width: 26) {
-                    pane.activate()
-                    pane.back()
-                }.disabled(pane.past.isEmpty).contextMenu { history(forward: false) }
-                Tool("chevron.right", "Forward   ⌘]", size: 13, width: 26) {
-                    pane.activate()
-                    pane.forward()
-                }.disabled(pane.future.isEmpty).contextMenu { history(forward: true) }
-                if !split {
-                    Tool("arrow.up", "Enclosing folder   ⌘↑", size: 14) { pane.up() }.disabled(
-                        pane.root.path == "/" && !pane.searching)
-                }
-                Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
-                breadcrumbs
-                Spacer(minLength: 2)
-                Tool(pane.hidden ? "eye.fill" : "eye.slash", "Show hidden files   ⇧⌘.", active: pane.hidden, size: 14) {
-                    pane.activate()
-                    w.toggleHidden()
-                }
-                if inlineSearch {
-                    ViewThatFits(in: .horizontal) {
-                        scopePicker.fixedSize()
-                        Menu {
-                            Picker("Scope", selection: scope) {
-                                Text("This folder").tag(false)
-                                Text("Subfolders").tag(true)
-                            }.pickerStyle(.inline)
-                        } label: {
-                            Image(systemName: pane.recursive ? "square.stack.3d.down.right" : "folder")
-                                .frame(width: 20, height: 24)
-                        }
-                        .menuStyle(.borderlessButton).fixedSize()
-                        .accessibilityLabel("Search scope")
-                        .accessibilityValue(pane.recursive ? "Subfolders" : "This folder")
-                        .help(pane.recursive ? "Searching subfolders" : "Searching this folder")
-                    }
-                    .font(.system(size: 12)).padding(.horizontal, 4)
-                    saveSearch
-                    sortMenu
-                } else if !split {
-                    Tool("folder.badge.plus", "New folder   ⇧⌘N", size: 15) { w.present(.newFolder) }
-                    sortMenu
-                    Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
-                    HStack(spacing: 2) {
-                        ForEach(BrowserMode.allCases, id: \.self) { mode in
-                            let action = mode.action
-                            Tool(
-                                action.symbol, action.rawValue + "   " + action.hint, active: pane.mode == mode,
-                                size: 14, width: 26
-                            ) { pane.mode = mode }
-                        }
-                    }
-                }
-                if split && w.page.stacked { sortMenu }
-                moreMenu.padding(.leading, 4)
-            }.padding(.horizontal, 12).frame(height: 47)
-                .background(Color.canvas)
-                .overlay(alignment: .bottom) {
-                    if split && w.pane === pane { Color.tint.frame(height: 2) } else { Rule() }
-                }.simultaneousGesture(TapGesture().onEnded { pane.activate() })
+            GeometryReader { bounds in
+                controls(compact: bounds.size.width < 540)
+            }.frame(height: 47)
         } else if split {
             (w.pane === pane ? Color.tint : Color.line).frame(height: 2)
         }
@@ -311,8 +298,113 @@ struct PathBar: View {
         }
     }
 
+    private func controls(compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            Tool(
+                "chevron.left", "Back", detail: "Go back to the previous folder", shortcut: Action.back.hint,
+                size: 13, width: 26
+            ) {
+                pane.activate()
+                pane.back()
+            }.disabled(pane.past.isEmpty).contextMenu { history(forward: false) }
+            Tool(
+                "chevron.right", "Forward", detail: "Go forward to the next folder", shortcut: Action.forward.hint,
+                size: 13, width: 26
+            ) {
+                pane.activate()
+                pane.forward()
+            }.disabled(pane.future.isEmpty).contextMenu { history(forward: true) }
+            if !split {
+                Tool("arrow.up", "Enclosing Folder", detail: "Go up one folder", shortcut: Action.up.hint, size: 14) {
+                    pane.up()
+                }.disabled(
+                    pane.root.path == "/" && !pane.searching)
+            }
+            Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
+            GeometryReader { box in
+                let count = split || inlineSearch ? 1 : max(1, min(4, Int((box.size.width - 24) / 88)))
+                breadcrumbs(count).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }.frame(minWidth: 48)
+            Tool(
+                pane.hidden ? "eye.fill" : "eye.slash", pane.hidden ? "Hide Hidden Files" : "Show Hidden Files",
+                detail: pane.hidden ? "Hide hidden files" : "Show hidden files", shortcut: Action.hidden.hint,
+                active: pane.hidden, size: 14
+            ) {
+                pane.activate()
+                w.toggleHidden()
+            }
+            if inlineSearch {
+                ViewThatFits(in: .horizontal) {
+                    scopePicker.fixedSize()
+                    Menu {
+                        Picker("Scope", selection: scope) {
+                            Text("This folder").tag(false)
+                            Text("Subfolders").tag(true)
+                        }.pickerStyle(.inline)
+                    } label: {
+                        Image(systemName: pane.recursive ? "square.stack.3d.down.right" : "folder")
+                            .frame(width: 20, height: 24)
+                    }
+                    .menuStyle(.borderlessButton).fixedSize()
+                    .accessibilityLabel("Search scope")
+                    .accessibilityValue(pane.recursive ? "Subfolders" : "This folder")
+                    .help(pane.recursive ? "Searching subfolders" : "Searching this folder")
+                }
+                .font(.system(size: 12)).padding(.horizontal, 4)
+                saveSearch
+                sortMenu
+            } else if !split {
+                Tool(
+                    "folder.badge.plus", "New Folder", detail: "Create a folder", shortcut: Action.folder.hint,
+                    size: 15
+                ) {
+                    w.present(.newFolder)
+                }
+                sortMenu
+                Rule(vertical: true).frame(height: 17).padding(.horizontal, 7)
+                if compact {
+                    modeMenu
+                } else {
+                    HStack(spacing: 2) {
+                        ForEach(BrowserMode.allCases, id: \.self) { mode in
+                            let action = mode.action
+                            Tool(
+                                action.symbol, action.rawValue, detail: w.toolDetail(action), shortcut: action.hint,
+                                active: pane.mode == mode,
+                                size: 14, width: 26
+                            ) { pane.mode = mode }
+                        }
+                    }
+                }
+            }
+            if split && w.page.stacked { sortMenu }
+            moreMenu.padding(.leading, 4)
+        }.padding(.horizontal, 12).frame(height: 47)
+            .background(Color.canvas, ignoresSafeAreaEdges: [])
+            .overlay(alignment: .bottom) {
+                if split && w.pane === pane { Color.tint.frame(height: 2) } else { Rule() }
+            }.simultaneousGesture(TapGesture().onEnded { pane.activate() })
+    }
+
+    // Leave the current folder legible when both side panels are open.
+    // Use the selected mode as the button and keep all four shortcuts.
+    private var modeMenu: some View {
+        Menu {
+            Picker("View", selection: Binding(get: { pane.mode }, set: { pane.mode = $0 })) {
+                ForEach(BrowserMode.allCases, id: \.self) { mode in
+                    Label(mode.action.rawValue, systemImage: mode.action.symbol).tag(mode)
+                }
+            }.pickerStyle(.inline)
+        } label: {
+            MenuSymbol(pane.mode.action.symbol, title: "View Mode", size: 14).frame(width: 26, height: 28)
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .toolHelp("View Mode", detail: "Choose how to display files")
+        .accessibilityValue(pane.mode.action.rawValue)
+    }
+
     private var saveSearch: some View {
-        Tool("bookmark", "Save search   ⌘S", size: 13, width: 24) {
+        Tool("bookmark", "Save Search", shortcut: Action.save.hint, size: 13, width: 24) {
             pane.activate()
             w.saveSearch()
         }
@@ -350,10 +442,9 @@ struct PathBar: View {
         }
         return result
     }
-    private var breadcrumbs: some View {
+    private func breadcrumbs(_ count: Int) -> some View {
         let parts = ancestors
         return HStack(spacing: 3) {
-            let count = split || inlineSearch ? 1 : 4
             if parts.count > count || split {
                 Menu {
                     ForEach(parts.reversed(), id: \.path) { url in
@@ -363,13 +454,14 @@ struct PathBar: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 20, height: 24)
+                    MenuSymbol("ellipsis", title: "Enclosing Folders", size: 12).frame(width: 20, height: 24)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .toolHelp("Enclosing Folders", detail: "Go to an enclosing folder")
             }
             ForEach(parts.suffix(count), id: \.path) { url in
                 let here = url.path == pane.root.path
-                if url.path != "/" && !split {
+                if url.path != "/" && !split && count > 1 {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(
                         Color.muted.opacity(0.65))
                 }
@@ -391,7 +483,7 @@ struct PathBar: View {
                             .system(size: 13, weight: here ? .semibold : .regular))
                     }.foregroundStyle(here ? Color.ink : Color.muted).padding(.horizontal, 4).frame(height: 26)
                 }.buttonStyle(Press()).layoutPriority(here ? 2 : 1)
-                    .help(here ? "Go to folder   ⇧⌘G" : url.path)
+                    .help(here ? "Go to Folder (⇧⌘G)" : url.path)
                     .contextMenu {
                         Button("Open in New Tab") { w.newTab(url) }
                         Button("Open in New Window") { w.newWindow(url) }
@@ -436,10 +528,11 @@ struct PathBar: View {
             Toggle("Calculate Folder Sizes", isOn: Binding(get: { pane.autoSize }, set: { pane.autoSize = $0 }))
             Toggle("Folders First", isOn: Binding(get: { pane.foldersFirst }, set: { pane.foldersFirst = $0 }))
         } label: {
-            Image(systemName: "arrow.up.arrow.down").font(.system(size: 14)).frame(width: 28, height: 28)
+            MenuSymbol("arrow.up.arrow.down", title: "Sort and Columns", size: 14).frame(width: 28, height: 28)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help(pane.searching ? "Sorted by " + pane.sort.rawValue.lowercased() : "Sort items")
+        .toolHelp("Sort and Columns", detail: "Change sorting and visible columns")
+        .accessibilityValue(pane.sort.rawValue + (pane.asc ? ", ascending" : ", descending"))
     }
     private var moreMenu: some View {
         Menu {
@@ -458,13 +551,21 @@ struct PathBar: View {
             Divider()
             actions([.flat, .hidden, .viewOptions, .reload, .palette])
         } label: {
-            Image(systemName: "ellipsis.circle").font(.system(size: 16)).frame(width: 26, height: 28)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More actions")
+            MenuSymbol("ellipsis.circle", title: "More Actions", size: 16).frame(width: 26, height: 28)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().toolHelp(
+            "More Actions", detail: "Show more folder actions")
     }
     private func actions(_ list: [Action]) -> some View {
         ForEach(list, id: \.self) { action in
             if action == .hidden {
-                Toggle("Show Hidden Files", isOn: Binding(get: { pane.hidden }, set: { _ in w.toggleHidden() }))
+                Toggle(
+                    "Show Hidden Files",
+                    isOn: Binding(
+                        get: { pane.hidden },
+                        set: { _ in
+                            pane.activate()
+                            w.toggleHidden()
+                        }))
             } else {
                 Button {
                     pane.activate()
@@ -483,6 +584,7 @@ struct TabChip: View {
     let tab: Page
     @Environment(\.roveGlass) private var glass
     @State private var target = false
+    @State private var hovered = false
     private var position: Int { w.tabs.firstIndex { $0 === tab } ?? 0 }
     var body: some View {
         let active = tab === w.page
@@ -493,8 +595,7 @@ struct TabChip: View {
                 HStack(spacing: 8) {
                     if w.preferences.tabIcons != .none {
                         if w.preferences.tabIcons == .folders && tab.right == nil {
-                            Image(nsImage: Icons.icon(tab.active.root, folder: true))
-                                .resizable().scaledToFit().frame(width: 19, height: 19)
+                            FileArtwork(tab.active.root, folder: true).scaledToFit().frame(width: 19, height: 19)
                         } else {
                             Image(systemName: tab.right == nil ? "folder.fill" : tab.splitIcon + ".fill")
                                 .font(.system(size: 14)).foregroundStyle(Color.tint)
@@ -505,18 +606,18 @@ struct TabChip: View {
                     Spacer(minLength: 0)
                 }.padding(.leading, 11).frame(height: 32).contentShape(Rectangle())
             }.buttonStyle(.plain)
-            Tool("xmark", "Close tab   ⌘W", size: 10, width: 22) { w.close(tab) }
-        }.padding(.trailing, 4)
-            .background {
-                if active {
-                    if w.verticalTabs && w.sidebar && glass {
-                        RoundedRectangle(cornerRadius: 8).fill(Color.chosen)
-                    } else {
-                        Color.clear.navigationSurface(
-                            Color(nsColor: .pair(0xffffff, 0x303238)), radius: 9, interactive: true)
-                    }
-                }
+                .help(tab.panes.map { $0.root.path }.joined(separator: "\n"))
+                .accessibilityAddTraits(active ? .isSelected : [])
+            Tool(
+                "xmark", "Close Tab", detail: "Close this tab", shortcut: active ? Action.close.hint : "", size: 10,
+                width: 22
+            ) {
+                w.close(tab)
             }
+        }.padding(.trailing, 4)
+            .background(hovered && !active ? Color.hover : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .onHover { hovered = $0 }
+            .modifier(TabSurface(selected: active, inSidebar: w.verticalTabs && w.sidebar))
             .overlay(
                 RoundedRectangle(cornerRadius: 9)
                     .strokeBorder(
@@ -524,7 +625,6 @@ struct TabChip: View {
                     )
                     .allowsHitTesting(false)
             )
-            .help(tab.active.root.path)
             .draggable(DraggedTab(id: tab.id)) {
                 Label(tab.tabTitle, systemImage: "folder").padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))

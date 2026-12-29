@@ -487,9 +487,18 @@ func matches(_ title: String, _ expected: String) -> Bool {
         }
     }
     try await pause(1250)
-    try check(false)
-    guard let focus = focused() else { throw Failure.wrongWindow }
+    // The test launches a fresh, uniquely signed Rove process for every
+    // session. AppKit can take longer to publish its first focused window.
+    // Wait only before setup, for this process. Never retry a timed action.
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    var initial = focused()
+    while initial == nil, test?.isRunning == true, ContinuousClock.now < deadline {
+        try await pause(75)
+        initial = focused()
+    }
+    guard let focus = initial else { throw Failure.wrongWindow }
     tracked = focus
+    try check(false)
     var targetOrigin = CGPoint(x: 80, y: 58)
     if let requested = AXValueCreate(.cgPoint, &targetOrigin) {
         _ = AXUIElementSetAttributeValue(focus, kAXPositionAttribute as CFString, requested)
@@ -623,9 +632,9 @@ NSApp.setActivationPolicy(.prohibited)
 Task { @MainActor in
     do {
         #if QUICK_OPEN
-        try await quickOpenRun()
+            try await quickOpenRun()
         #else
-        try await run()
+            try await run()
         #endif
         exit(0)
     } catch {

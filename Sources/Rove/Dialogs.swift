@@ -160,8 +160,7 @@ struct DialogView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(items.prefix(4)) { item in
                 HStack(spacing: 8) {
-                    Image(nsImage: Icons.icon(item.url, folder: item.isDirectory))
-                        .resizable().frame(width: 18, height: 18)
+                    FileArtwork(item).frame(width: 18, height: 18)
                     Text(item.name).lineLimit(1).truncationMode(.middle).help(item.url.path)
                 }
             }

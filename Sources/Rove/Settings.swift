@@ -13,6 +13,18 @@ enum SettingsPage: String, CaseIterable {
     case advanced = "Advanced"
 
     var id: NSToolbarItem.Identifier { .init(rawValue) }
+    var help: String {
+        switch self {
+        case .general: "Choose startup, folder opening and shelf behavior"
+        case .appearance: "Choose Liquid Glass, Classic and window appearance"
+        case .sidebar: "Choose which folders and sections appear"
+        case .toolbar: "Arrange toolbar buttons and set tooltip timing"
+        case .browsing: "Change previews, icons and file list settings"
+        case .terminal: "Choose a terminal and manage AI assistants"
+        case .shortcuts: "See keyboard shortcuts and switch to Finder keys"
+        case .advanced: "Manage folder preferences and other advanced settings"
+        }
+    }
     var symbol: String {
         switch self {
         case .general: "gearshape"
@@ -47,6 +59,12 @@ extension Workspace {
         if changed || page != nil { controller.select(page ?? controller.page) }
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
+    }
+
+    static func replaceBrowser(_ previous: Workspace, with next: Workspace) {
+        guard let current, current.browser === previous else { return }
+        current.browser = next
+        current.select(current.page)
     }
 
     private init() {
@@ -91,6 +109,7 @@ extension Workspace {
         let item = NSToolbarItem(itemIdentifier: id)
         item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.rawValue)
         item.label = pane.rawValue
+        item.toolTip = pane.help
         item.target = self
         item.action = #selector(choose(_:))
         return item
@@ -185,6 +204,8 @@ struct SettingsView: View {
                         Button("Choose…") { chooseFolder() }
                     }
                 }
+                Toggle("Keep Rove ready after closing the last window", isOn: $prefs.keepReady)
+                    .help("Reopen quickly from the Dock. Press ⌘Q to quit completely.")
             }
             FolderHandlerSettings(prefs: prefs)
             Section("Transfer shelf") {
@@ -327,6 +348,7 @@ private struct BrowsingSettings: View {
                 Toggle("Open images in Rove’s photo viewer", isOn: $prefs.openPhotos)
                 Toggle("Use system Quick Look for images on Space", isOn: $prefs.systemQuickLook)
                 Toggle("Preview text, code and PDFs in Rove on Space", isOn: $prefs.previewDocuments)
+                MarkdownPicker(prefs: prefs)
                 Toggle("Show previews in icon view", isOn: $prefs.iconPreviews)
             }
             Section("Active pane and new tabs") {

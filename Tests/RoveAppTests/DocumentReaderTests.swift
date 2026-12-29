@@ -92,17 +92,48 @@ final class DocumentReaderTests: XCTestCase {
         XCTAssertNil(result)
     }
 
+    func testBoundedExcerptsOnlyTrimAnIncompleteScalar() throws {
+        func partial(_ suffix: [UInt8]) -> ReadableText? {
+            let bytes = Data("Start ".utf8) + Data(suffix)
+            return ReadableText(bytes, size: Int64(bytes.count + 3), format: .markdown)
+        }
+        for suffix: [UInt8] in [[0xc2], [0xe2, 0x82], [0xf0, 0x9f, 0x98]] {
+            XCTAssertEqual(partial(suffix)?.text, "Start ")
+        }
+        for suffix: [UInt8] in [[0xff], [0x80], [0xc1], [0xe0, 0x88], [0xed, 0xa1], [0xf4, 0xa0], [0x81, 0xc3]] {
+            XCTAssertNil(partial(suffix))
+        }
+        let text = try XCTUnwrap("Start 😀".data(using: .utf16))
+        for count in 1...3 {
+            let result = ReadableText(text.dropLast(count), size: Int64(text.count), format: .text)
+            XCTAssertEqual(result?.text, "Start ")
+        }
+    }
+
+    func testColumnLimitBeforeWindowsAndMacLineEndings() throws {
+        let line = String(repeating: "a", count: ReadableText.columnLimit)
+        for ending in ["\r", "\r\n", "\n"] {
+            let input = line + ending + "End"
+            let bytes = Data(input.utf8)
+            let result = try XCTUnwrap(ReadableText(bytes, size: Int64(bytes.count), format: .text))
+            XCTAssertEqual(result.text, input)
+            XCTAssertFalse(result.truncated)
+        }
+        let lines = Array(repeating: "A", count: ReadableText.lineLimit).joined(separator: "\r\n")
+        XCTAssertEqual(ReadableText(Data(lines.utf8), size: Int64(lines.utf8.count), format: .text)?.text, lines)
+    }
+
     func testInspectorExcerptDoesNotTruncateTheFullReaderCache() async throws {
         let file = try entry("large.txt", data: Data(String(repeating: "A readable line\n", count: 800).utf8))
         let excerpt = await DocumentReader.excerpt(file)
-        XCTAssertEqual(excerpt?.utf8.count, 2048)
+        XCTAssertEqual(excerpt?.text.utf8.count, 2048)
         guard case .text(let full) = await DocumentReader.load(file)?.content else {
             return XCTFail("Missing text")
         }
         XCTAssertEqual(full.text.utf8.count, Int(file.size))
         XCTAssertFalse(full.truncated)
         let next = await DocumentReader.excerpt(file)
-        XCTAssertEqual(next, excerpt)
+        XCTAssertEqual(next?.text, excerpt?.text)
     }
 
     func testSkipsLinksPlaceholdersPipesAndUnknownFormats() async throws {

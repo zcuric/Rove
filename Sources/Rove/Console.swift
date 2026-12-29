@@ -1,56 +1,6 @@
 import GhosttyTerminal
 import SwiftUI
 
-struct TerminalTools: View {
-    let w: Workspace
-    var body: some View {
-        HStack(spacing: 0) {
-            let primary = w.preferences.externalByDefault ? Action.terminal : Action.console
-            Tool(
-                "terminal", w.label(primary) + "   " + primary.hint, active: w.page.consoleVisible,
-                size: 15, width: 28
-            ) { w.perform(primary) }
-            Menu {
-                Button(w.label(.console)) { w.toggleConsole() }
-                Button("New Terminal Tab Here") { w.startShell() }
-                Button(w.label(.terminal)) { w.openTerminal(at: w.pane.root) }
-                Divider()
-                Button("Inspect Folder with AI…") { w.inspect() }
-                ForEach(w.catalog.agents) { tool in
-                    Button(tool.name + "…") { w.inspect(tool) }
-                }
-                Divider()
-                Menu("Open Folder Externally") {
-                    ForEach(w.catalog.available) { app in
-                        Button(app.name) { w.openTerminal(at: w.pane.root, using: app) }
-                    }
-                }
-                Menu("Default External Terminal") {
-                    Picker(
-                        "Terminal",
-                        selection: Binding(get: { w.catalog.preference }, set: { w.catalog.preference = $0 })
-                    ) {
-                        Text("Automatic").tag("")
-                        ForEach(w.catalog.available) { app in Text(app.name).tag(app.id) }
-                    }.labelsHidden().pickerStyle(.inline)
-                }
-                Divider()
-                Button("Add CLI…") { w.catalog.addTool(w.window) }
-                if !w.catalog.custom.isEmpty {
-                    Menu("Remove CLI") {
-                        ForEach(w.catalog.custom, id: \.self) { path in
-                            Button(URL(fileURLWithPath: path).lastPathComponent) { w.catalog.remove(path) }
-                        }
-                    }
-                }
-                Button("Rescan for Tools") { w.catalog.refresh() }
-            } label: {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 17, height: 28)
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("AI assistants and terminals")
-        }
-    }
-}
-
 /// Keep inactive surfaces attached to the window so libghostty can drain
 /// process notifications. Only the selected tab gets a display link or resize.
 private struct SessionSurface: NSViewRepresentable {
@@ -92,7 +42,7 @@ private struct SessionSurface: NSViewRepresentable {
                 self.layoutSubtreeIfNeeded()
                 active.start()
                 active.view.setSurfaceVisible(true)
-                if workspace.assistant == nil && !workspace.palette.visible && workspace.gallery == nil
+                if workspace.assistant == nil && !workspace.paletteVisible && workspace.gallery == nil
                     && workspace.reader == nil
                 {
                     active.focus()
@@ -143,7 +93,10 @@ struct Console: View {
                         ForEach(page.sessions) { item in
                             SessionTab(w: w, item: item, selected: item === session).id(item.id)
                         }
-                        Tool("plus", "New terminal tab in " + w.pane.root.displayName + "   ⌃⌘J", size: 13, width: 26) {
+                        Tool(
+                            "plus", "New Terminal in " + w.pane.root.displayName, shortcut: Action.newConsole.hint,
+                            size: 13, width: 26
+                        ) {
                             w.startShell()
                         }
                     }.frame(height: 37)
@@ -163,13 +116,15 @@ struct Console: View {
             Tool("folder", "Browse " + session.location.compactPath, size: 14, width: 27) {
                 w.pane.go(session.location)
             }
-            Tool("sparkles", "Inspect active folder   ⇧⌘J", size: 14, width: 27) { w.inspect() }
+            Tool("sparkles", "Inspect Folder with AI", shortcut: Action.ai.hint, size: 14, width: 27) { w.inspect() }
             Tool(
                 "arrow.up.right.square", "Open this directory in " + w.catalog.preferredTerminal.name,
                 size: 14, width: 27
             ) { w.openTerminal(at: session.location) }
             Rule(vertical: true).frame(height: 16)
-            Tool("chevron.down", "Hide panel and keep sessions running   ⌘J", size: 12, width: 27) { w.toggleConsole() }
+            Tool("chevron.down", "Hide Terminal Panel", shortcut: Action.console.hint, size: 12, width: 27) {
+                w.toggleConsole()
+            }
         }.font(.system(size: 12)).lineLimit(1).padding(.horizontal, 9).frame(height: 37)
             .windowSurface(Color.chrome)
     }

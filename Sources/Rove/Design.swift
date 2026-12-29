@@ -57,31 +57,47 @@ struct Press: ButtonStyle {
         let active: Bool
         let pressed: Bool
         let radius: CGFloat
-        @State var hovered = false
+        @Environment(\.isEnabled) private var enabled
+        @State private var hovered = false
         var body: some View {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             content.contentShape(Rectangle())
                 .background(
-                    active ? Color.chosen : pressed ? Color.primary.opacity(0.13) : hovered ? Color.hover : .clear,
-                    in: RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    enabled && pressed ? Color.primary.opacity(0.13) : enabled && hovered ? Color.hover : .clear,
+                    in: shape
                 )
+                .background(active ? Color.chosen : .clear, in: shape)
                 .onHover { hovered = $0 }
         }
+    }
+}
+
+extension View {
+    /// VoiceOver announces the action. The pointer hint also includes the
+    /// live shortcut, which may change when Finder shortcuts are enabled.
+    func toolHelp(_ title: String, detail: String? = nil, shortcut: String = "") -> some View {
+        modifier(ToolHelp(title: title, detail: detail ?? title, shortcut: shortcut))
     }
 }
 
 struct Tool: View {
     let symbol: String
     let label: String
+    let shortcut: String
+    let detail: String?
     var active: Bool
     var size: CGFloat
     var width: CGFloat
     let perform: () -> Void
     init(
-        _ symbol: String, _ label: String, active: Bool = false, size: CGFloat = 14, width: CGFloat = 30,
+        _ symbol: String, _ label: String, detail: String? = nil, shortcut: String = "", active: Bool = false,
+        size: CGFloat = 14, width: CGFloat = 30,
         action: @escaping () -> Void
     ) {
         self.symbol = symbol
         self.label = label
+        self.detail = detail
+        self.shortcut = shortcut
         self.active = active
         self.size = size
         self.width = width
@@ -90,8 +106,11 @@ struct Tool: View {
     var body: some View {
         Button(action: perform) {
             Image(systemName: symbol).font(.system(size: size, weight: .medium))
-                .foregroundStyle(active ? Color.tint : Color.ink.opacity(0.88)).frame(width: width, height: 28)
-        }.buttonStyle(Press(active: active)).help(label).accessibilityLabel(label)
+                .foregroundStyle(active ? Color.tint : Color.ink.opacity(0.88)).frame(
+                    width: width, height: 28)
+        }.buttonStyle(Press(active: active, radius: 7))
+            .toolHelp(label, detail: detail, shortcut: shortcut)
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 struct KeyCap: View {
@@ -115,24 +134,48 @@ struct KeyCap: View {
         return cache
     }()
     static func icon(_ url: URL, folder: Bool, detailed: Bool = false, modified: Date? = nil) -> NSImage {
+        availableIcon(url, folder: folder, detailed: detailed, modified: modified)
+            ?? ApplicationIcons.icon(url.path, modified: modified)
+    }
+
+    /// Reused list and grid cells cancel the returned request on reuse.
+    /// Always supply the best immediately available icon first.
+    static func display(_ entry: Entry, update: @escaping (NSImage?) -> Void) -> Task<Void, Never>? {
+        if entry.isApplication { return ApplicationIcons.display(entry, update: update) }
+        if let image = availableIcon(entry.url, folder: entry.isDirectory, detailed: false, modified: entry.modified) {
+            update(image)
+            return nil
+        }
+        update(typeIcon(entry.fileExtension.lowercased(), folder: entry.isDirectory))
+        guard !entry.dataless else { return nil }
+        return Task {
+            guard !Task.isCancelled,
+                let image = await ApplicationIcons.load(entry.id, modified: entry.modified), !Task.isCancelled
+            else { return }
+            update(image)
+        }
+    }
+
+    /// Return theme artwork, a type icon, or a cached native icon. A miss
+    /// means the precise artwork needs an Icon Services lookup by path.
+    static func availableIcon(_ url: URL, folder: Bool, detailed: Bool, modified: Date?) -> NSImage? {
         let ext = url.pathExtension.lowercased()
-        // The bundled file theme maps .app to a generic binary. Ask macOS
-        // for the icon of this exact bundle, even outside /Applications.
-        if ext == "app" { return ApplicationIcons.icon(url.path, modified: modified) }
+        if ext == "app" { return ApplicationIcons.cached(url.path, modified: modified) }
         let applications = folder && applicationDirectories.contains(url.path)
         if !applications && Preferences.shared.themedIcons {
             if !folder, let format = AudioFormat.identify(ext) { return AudioIcons.image(for: format) }
             if let styled = CodeIcons.icon(url, folder: folder) { return styled }
         }
-        let unique = applications || detailed || folder && url.deletingLastPathComponent().path == home.path
-        let key = (unique ? url.path : folder ? "<folder>" : ext) as NSString
-        if let icon = small.object(forKey: key) { return icon }
-        let icon: NSImage
-        if unique {
-            icon = NSWorkspace.shared.icon(forFile: url.path)
-        } else {
-            icon = NSWorkspace.shared.icon(for: folder ? .folder : (UTType(filenameExtension: ext) ?? .data))
+        if applications || detailed || folder && url.deletingLastPathComponent().path == home.path {
+            return ApplicationIcons.cached(url.path, modified: modified)
         }
+        return typeIcon(ext, folder: folder)
+    }
+
+    static func typeIcon(_ ext: String, folder: Bool) -> NSImage {
+        let key = (folder ? "<folder>" : ext) as NSString
+        if let icon = small.object(forKey: key) { return icon }
+        let icon = NSWorkspace.shared.icon(for: folder ? .folder : (UTType(filenameExtension: ext) ?? .data))
         small.setObject(icon, forKey: key)
         return icon
     }

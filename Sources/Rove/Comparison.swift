@@ -93,7 +93,9 @@ struct ComparisonBar: View {
                 Text("Comparing…")
             }
             Spacer(minLength: 0)
-            Tool("arrow.left.arrow.right", "Switch pane   ⌥⌘P", size: 12, width: 23) { w.perform(.switchPane) }
+            Tool("arrow.left.arrow.right", "Switch Pane", shortcut: Action.switchPane.hint, size: 12, width: 23) {
+                w.perform(.switchPane)
+            }
             Tool("xmark", "End comparison", size: 11, width: 23) { page.comparing = false }
         }
         .font(.system(size: 12)).lineLimit(1)

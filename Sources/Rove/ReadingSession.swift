@@ -27,8 +27,11 @@ final class ReadingSession {
     }
 
     func systemPreview() {
+        guard let w = source.owner, w.reader === self, w.pane === source else { return }
         close()
-        source.owner?.preview.showSelection(in: source)
+        // A late selection update must not open the shared panel for a
+        // browser that was closed or parked in the meantime.
+        if w.window?.isVisible == true { w.preview.showSelection(in: source) }
     }
 
     func step(_ delta: Int) {
@@ -45,6 +48,11 @@ final class ReadingSession {
         pages = 1
         pendingFind = false
         textView = nil
+        // Keep images and cloud status inline. Hand other formats to their
+        // native preview when an arrow crosses the reader's format boundary.
+        if let item, !item.dataless, !item.isLink, !Icons.isImage(item), DocumentFormat(item) == nil {
+            systemPreview()
+        }
     }
 
     func showPage(_ number: Int, of count: Int) {
@@ -91,7 +99,7 @@ final class ReadingSession {
         if editor?.isEditable == true { return false }
         guard flags.isEmpty else { return false }
         switch event.keyCode {
-        case 53, 49: close()
+        case 53: close()
         case 126: step(-1)
         case 125: step(1)
         case 123: if pages > 1 { showPage(page - 1, of: pages) } else { step(-1) }

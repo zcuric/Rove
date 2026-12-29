@@ -5,12 +5,14 @@ import SwiftUI
 struct PreviewText: NSViewRepresentable {
     let snapshot: DocumentSnapshot
     let reader: ReadingSession?
+    let formatted: Bool
     @Environment(\.colorScheme) private var scheme
 
     final class Coordinator {
         weak var snapshot: DocumentSnapshot?
         var pointSize: CGFloat = 0
         var scheme: ColorScheme?
+        var formatted = false
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -26,7 +28,6 @@ struct PreviewText: NSViewRepresentable {
         view.isSelectable = reader != nil
         view.isAutomaticLinkDetectionEnabled = false
         view.drawsBackground = false
-        view.textContainerInset = NSSize(width: reader == nil ? 9 : 18, height: reader == nil ? 13 : 18)
         view.usesFindBar = reader != nil
         view.isHorizontallyResizable = false
         view.textContainer?.widthTracksTextView = true
@@ -38,11 +39,28 @@ struct PreviewText: NSViewRepresentable {
         guard case .text(let copy) = snapshot.content, let text = scroll.documentView as? NSTextView else { return }
         let current = context.coordinator
         let size = reader?.textSize ?? 12
-        let changed = current.snapshot !== snapshot
+        let markdown = formatted ? copy.markdown : nil
+        let changed = current.snapshot !== snapshot || current.formatted != (markdown != nil)
         guard changed || current.pointSize != size || current.scheme != scheme else { return }
         current.snapshot = snapshot
         current.pointSize = size
         current.scheme = scheme
+        current.formatted = markdown != nil
+        let inset = markdown == nil ? 18.0 : 28.0
+        text.textContainerInset = reader == nil ? NSSize(width: 9, height: 13) : NSSize(width: inset, height: inset)
+        let content = markdown?.attributedString(size: size) ?? Self.source(copy, size: size)
+        let range = text.selectedRange()
+        text.textStorage?.setAttributedString(content)
+        if changed {
+            text.setSelectedRange(NSRange(location: 0, length: 0))
+            text.scrollToBeginningOfDocument(nil)
+        } else if NSMaxRange(range) <= content.length {
+            text.setSelectedRange(range)
+        }
+        reader?.connect(text)
+    }
+
+    private static func source(_ copy: ReadableText, size: CGFloat) -> NSAttributedString {
         let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 2
@@ -67,15 +85,7 @@ struct PreviewText: NSViewRepresentable {
             content.addAttribute(.foregroundColor, value: color, range: token.range)
         }
         content.endEditing()
-        let range = text.selectedRange()
-        text.textStorage?.setAttributedString(content)
-        if changed {
-            text.setSelectedRange(NSRange(location: 0, length: 0))
-            text.scrollToBeginningOfDocument(nil)
-        } else if NSMaxRange(range) <= content.length {
-            text.setSelectedRange(range)
-        }
-        reader?.connect(text)
+        return content
     }
 
     private static let keyword = NSColor.pair(0x812598, 0xd7a4ff)

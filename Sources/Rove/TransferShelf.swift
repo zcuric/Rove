@@ -128,8 +128,8 @@ struct TransferShelf: View {
                             LazyHStack(spacing: 6) {
                                 ForEach(w.shelf, id: \.path) { url in
                                     HStack(spacing: 5) {
-                                        Image(nsImage: Icons.icon(url, folder: url.hasDirectoryPath))
-                                            .resizable().scaledToFit().frame(width: 19, height: 19)
+                                        FileArtwork(url, folder: url.hasDirectoryPath).scaledToFit().frame(
+                                            width: 19, height: 19)
                                         Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle).frame(
                                             maxWidth: 130)
                                         Tool("xmark", "Remove from shelf", size: 9, width: 18) {
@@ -155,15 +155,19 @@ struct TransferShelf: View {
                         }
                     }
                     Button("Copy Here") { w.transferShelf(move: false) }
-                        .help("Copy to \(w.pane.root.compactPath)   ⌥⌘B")
+                        .toolHelp(
+                            "Copy Here", detail: "Copy to \(w.pane.root.compactPath)", shortcut: Action.copyShelf.hint
+                        )
                         .disabled(w.activity != nil)
                     Button("Move Here") { w.transferShelf(move: true) }
-                        .help("Move to \(w.pane.root.compactPath)")
+                        .toolHelp("Move Here", detail: "Move to \(w.pane.root.compactPath)")
                         .disabled(w.activity != nil)
                     Button("Clear") { w.shelf.removeAll() }.buttonStyle(.plain)
-                        .foregroundStyle(Color.muted).help("Remove all paths from the shelf")
+                        .foregroundStyle(Color.muted).toolHelp("Clear Shelf", detail: "Remove all paths from the shelf")
                 }
-                Tool("chevron.down", "Hide shelf   ⇧⌘B", size: 11, width: 22) { w.shelfVisible = false }
+                Tool("chevron.down", "Hide Shelf", shortcut: Action.shelf.hint, size: 11, width: 22) {
+                    w.shelfVisible = false
+                }
             }.font(.system(size: 12.5)).padding(.horizontal, 14).frame(height: 45)
                 .windowSurface(Color.chrome).background(hovering ? Color.chosen : .clear)
                 .dropDestination(for: URL.self) { urls, _ in

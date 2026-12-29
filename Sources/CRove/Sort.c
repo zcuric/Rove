@@ -2,8 +2,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The Swift side packs the folded UTF-8 once. Sorting moves small offsets,
-// keeping URL construction and string allocation out of the comparison loop.
+// Both the index and Swift's standalone sort provide offsets into packed UTF-8.
+// Sorting moves those offsets instead of entire file records.
 typedef struct {
     const unsigned char *names;
     bool ascending, group;
@@ -89,10 +89,80 @@ static int compareNames(void *context, const void *left, const void *right) {
     return sort->ascending ? order : -order;
 }
 
+// Directory grouping precedes the name and stays ascending in both directions.
+static inline uint8_t prefixByte(const SortContext *sort, const RoveNameRow *row, int depth) {
+    if (depth < 0) return !row->directory;
+    return sort->ascending ? row->key[depth] : (uint8_t)~row->key[depth];
+}
+
+// Most-significant-byte radix sort over the existing natural keys. Each
+// level partitions one differing byte. All groups share a single scratch
+// buffer, and recursion is bounded by the key length plus the folder flag.
+static void orderBuckets(RoveNameRow *rows, size_t count, SortContext *sort, int depth, RoveNameRow *spare) {
+    if (count < 2) return;
+    if (count < 20) {
+        for (size_t i = 1; i < count; ++i) {
+            RoveNameRow moving = rows[i];
+            size_t j = i;
+            while (j && compareNames(sort, &moving, &rows[j - 1]) < 0) {
+                rows[j] = rows[j - 1];
+                --j;
+            }
+            rows[j] = moving;
+        }
+        return;
+    }
+    for (; depth < (int)sizeof(rows->key); ++depth) {
+        uint8_t firstByte = prefixByte(sort, rows, depth);
+        size_t same = 1;
+        while (same < count && prefixByte(sort, &rows[same], depth) == firstByte) ++same;
+        if (same == count) continue;
+        uint32_t end[256] = {0}, next[256];
+        end[firstByte] = (uint32_t)same;
+        for (size_t i = same; i < count; ++i) ++end[prefixByte(sort, &rows[i], depth)];
+        uint32_t total = 0;
+        for (unsigned i = 0; i < 256; ++i) {
+            next[i] = total;
+            total += end[i];
+            end[i] = total;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            uint8_t byte = prefixByte(sort, &rows[i], depth);
+            spare[next[byte]++] = rows[i];
+        }
+        memcpy(rows, spare, count * sizeof(*rows));
+        for (unsigned i = 0; i < 256; ++i) {
+            uint32_t first = i ? end[i - 1] : 0;
+            size_t length = end[i] - first;
+            if (length > 1) orderBuckets(rows + first, length, sort, depth + 1, spare);
+        }
+        return;
+    }
+    // A series can share all 20 key bytes even when another series in the
+    // same folder has a different prefix. Build one local key before falling
+    // back to the full comparator for long numbers, case and padding.
+    size_t shared = commonStart(rows, count, sort->names);
+    if (shared) {
+        for (size_t i = 0; i < count; ++i) nameKey(&rows[i], sort->names + rows[i].name + shared);
+    }
+    qsort_r(rows, count, sizeof(*rows), sort, compareNames);
+}
+
 void rove_name_order(RoveNameRow *rows, size_t count, const uint8_t *names, bool ascending, bool foldersFirst) {
     if (count < 2) return;
     size_t start = commonStart(rows, count, names);
     for (size_t i = 0; i < count; ++i) nameKey(&rows[i], names + rows[i].name + start);
     SortContext context = {names, ascending, foldersFirst};
-    qsort_r(rows, count, sizeof(RoveNameRow), &context, compareNames);
+    // Bound temporary memory even for very large flat folders. The original
+    // comparator also handles small lists and allocation failure.
+    RoveNameRow *spare = NULL;
+    if (count >= 512 && count <= (8 * 1024 * 1024) / sizeof(*rows)) {
+        spare = malloc(count * sizeof(*rows));
+    }
+    if (!spare) {
+        qsort_r(rows, count, sizeof(*rows), &context, compareNames);
+        return;
+    }
+    orderBuckets(rows, count, &context, foldersFirst ? -1 : 0, spare);
+    free(spare);
 }

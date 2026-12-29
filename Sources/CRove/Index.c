@@ -168,6 +168,28 @@ bool rove_picker_unchanged(const RoveIndex *index, uint32_t first, uint32_t limi
 
 uint32_t rove_count(const RoveIndex *index) { return index->count; }
 uint32_t rove_skipped(const RoveIndex *index) { return index->skipped; }
+
+const uint8_t *rove_name_keys(const RoveIndex *index, RoveNameRow *rows, uint32_t count) {
+    if (!index->done || index->recursive || count != index->count || !rows) return NULL;
+    const uint8_t *bytes = (const uint8_t *)index->names;
+    for (uint32_t i = 0; i < count; ++i) {
+        const Row *item = &index->rows[i];
+        // Natural order uses original case to break ASCII ties. Unicode
+        // uses the same case, width and diacritic fold as the index.
+        uint32_t name = item->name;
+        for (const uint8_t *p = bytes + name; *p; ++p) {
+            if (*p < 128) continue;
+            if (item->folded == name) return NULL; // Empty or oversized fold.
+            name = item->folded;
+            break;
+        }
+        rows[i].index = i;
+        rows[i].name = name;
+        rows[i].directory = item->directory;
+    }
+    return bytes;
+}
+
 void rove_limit_preview(RoveIndex *index, uint32_t rows) {
     if (!index->recursive && !index->count) index->previewLimit = rows;
 }

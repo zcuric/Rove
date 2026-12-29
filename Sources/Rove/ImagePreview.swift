@@ -18,8 +18,16 @@ extension Icons {
 
     /// The best image already available, including a grid-sized placeholder while zooming in.
     static func cachedThumbnail(_ entry: Entry, size: CGFloat) -> NSImage? {
-        guard !entry.isDirectory, !entry.isLink else { return nil }
-        return ImageLoad.cached(ImageLoad.key(entry), pixels: ImageLoad.resolution(size))?.image
+        thumbnailStatus(entry, size: size).image
+    }
+
+    /// Smaller cached previews can be displayed immediately while a larger
+    /// rendition is decoded. Only skip the request for a sufficient hit.
+    static func thumbnailStatus(_ entry: Entry, size: CGFloat) -> (image: NSImage?, ready: Bool) {
+        guard !entry.isDirectory, !entry.isLink else { return (nil, false) }
+        let pixels = ImageLoad.resolution(size)
+        guard let hit = ImageLoad.cached(ImageLoad.key(entry), pixels: pixels) else { return (nil, false) }
+        return (hit.image, hit.pixels >= pixels)
     }
 
     static func originalSize(_ entry: Entry) -> CGSize? {

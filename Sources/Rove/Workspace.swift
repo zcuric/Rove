@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import QuickLookUI
 import RoveCore
 
 enum Dialog: String, Identifiable {
@@ -56,7 +55,26 @@ final class Workspace {
         get { library.recent }
         set { library.recent = newValue }
     }
-    @ObservationIgnored lazy var palette = CommandPalette(self)
+    @ObservationIgnored private var commandPalette: CommandPalette?
+    @ObservationIgnored weak var paletteHost: NSView? {
+        didSet {
+            if let commandPalette { attach(commandPalette) }
+        }
+    }
+    var paletteVisible: Bool { commandPalette?.visible == true }
+    var palette: CommandPalette {
+        if let commandPalette { return commandPalette }
+        let view = CommandPalette(self)
+        commandPalette = view
+        attach(view)
+        return view
+    }
+    private func attach(_ view: CommandPalette) {
+        guard let paletteHost else { return }
+        view.frame = paletteHost.bounds
+        paletteHost.addSubview(view)
+    }
+
     var dialog: Dialog?
     var dialogSelection: [Entry] = []
     var target: URL = home
@@ -114,6 +132,29 @@ final class Workspace {
         for folder in opening { showFolder(folder) }
         record(pane.root)
         shelfVisible = !shelf.isEmpty
+    }
+
+    func suspendForReopen() {
+        preview.dismiss()
+        if paletteVisible { palette.dismiss() }
+        window?.makeFirstResponder(nil)
+        paneGuide = false
+        galleryWork?.cancel()
+        gallery = nil
+        reader = nil
+        assistant = nil
+        dialog = nil
+        dialogSelection = []
+        noticeTimer?.cancel()
+        notice = nil
+        error = nil
+        library.history.purge()
+        for tab in tabs {
+            tab.consoleVisible = false
+            tab.consoleID = nil
+            tab.comparing = false
+            for pane in tab.panes { pane.suspendForReopen() }
+        }
     }
 
     func save() {
@@ -322,16 +363,20 @@ final class Workspace {
             gallery.close()
             return
         }
+        if preview.isVisible {
+            preview.dismiss()
+            return
+        }
         if !preferences.systemQuickLook && photoSelection {
             showPhotos()
-        } else if preferences.previewDocuments, pane.selection.count == 1, let item = pane.firstSelected,
-            DocumentFormat(item) != nil
+        } else if pane.selection.count == 1, let item = pane.firstSelected,
+            item.dataless || (preferences.previewDocuments && DocumentFormat(item) != nil)
         {
             paneGuide = false
             window?.makeFirstResponder(nil)
             reader = ReadingSession(pane)
         } else {
-            preview.showSelection(in: pane)
+            preview.showSelection(in: pane, localOnly: true)
         }
     }
 
@@ -511,58 +556,4 @@ struct ClipboardVersion: Equatable {
 
 func fileURLs(_ board: NSPasteboard) -> [URL]? {
     board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
-}
-
-@MainActor
-final class Preview: NSObject, @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
-    private var urls = [URL]()
-    private weak var browser: Pane?
-
-    func showSelection(in pane: Pane) {
-        let files = pane.selection.isEmpty ? [pane.root] : pane.selected.map(\.url)
-        show(files, browsing: pane.selection.count == 1 ? pane : nil)
-    }
-
-    func show(_ files: [URL], browsing pane: Pane? = nil) {
-        guard let panel = QLPreviewPanel.shared() else { return }
-        if panel.isVisible && panel.dataSource === self && files == urls {
-            panel.orderOut(nil)
-            return
-        }
-        guard !files.isEmpty else { return }
-        browser = pane
-        urls = files
-        panel.dataSource = self
-        panel.delegate = self
-        panel.currentPreviewItemIndex = 0
-        panel.reloadData()
-        panel.makeKeyAndOrderFront(nil)
-    }
-    /// Only single-item previews follow a browser. Shelves and multi-item
-    /// previews own an explicit list which Quick Look can navigate itself.
-    static func step(_ delta: Int, in pane: Pane, from item: URL) -> URL? {
-        guard pane.owner?.pane === pane, pane.selection.count == 1, pane.firstSelected?.id == item.path else {
-            return nil
-        }
-        pane.moveResult(delta)
-        return pane.firstSelected?.url
-    }
-
-    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard let event, event.type == .keyDown, event.keyCode == 125 || event.keyCode == 126,
-            event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty,
-            let pane = browser, urls.count == 1, let current = urls.first,
-            let next = Self.step(event.keyCode == 125 ? 1 : -1, in: pane, from: current)
-        else { return false }
-        if next != current {
-            urls = [next]
-            panel.reloadData()
-        }
-        return true
-    }
-
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { urls.count }
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        urls.indices.contains(index) ? urls[index] as NSURL : nil
-    }
 }

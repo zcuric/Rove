@@ -19,17 +19,17 @@ struct ReaderView: View {
                         if let index = reader.source.selection.first {
                             Text("\(index + 1) of \(reader.source.rows.count)").monospacedDigit()
                         }
-                        Tool("chevron.up", "Previous file   K", size: 12, width: 23) { reader.step(-1) }
+                        Tool("chevron.up", "Previous file", shortcut: "K", size: 12, width: 23) { reader.step(-1) }
                             .disabled(reader.source.selection.first == 0)
-                        Tool("chevron.down", "Next file   J", size: 12, width: 23) { reader.step(1) }
+                        Tool("chevron.down", "Next file", shortcut: "J", size: 12, width: 23) { reader.step(1) }
                             .disabled(reader.source.selection.first == reader.source.rows.count - 1)
                         if reader.pages > 1 {
                             Divider().frame(height: 15)
-                            Tool("chevron.left", "Previous page   ←", size: 12, width: 23) {
+                            Tool("chevron.left", "Previous page", shortcut: "←", size: 12, width: 23) {
                                 reader.showPage(reader.page - 1, of: reader.pages)
                             }.disabled(reader.page == 1)
                             Text("Page \(reader.page) of \(reader.pages)").monospacedDigit()
-                            Tool("chevron.right", "Next page   →", size: 12, width: 23) {
+                            Tool("chevron.right", "Next page", shortcut: "→", size: 12, width: 23) {
                                 reader.showPage(reader.page + 1, of: reader.pages)
                             }.disabled(reader.page == reader.pages)
                         }
@@ -60,23 +60,43 @@ struct ReaderView: View {
 
     private func header(_ item: Entry) -> some View {
         HStack(spacing: 9) {
-            Tool("xmark", "Close preview   Space", size: 12, width: 23) { reader.close() }
-            Image(nsImage: Icons.icon(item.url, folder: item.isDirectory)).resizable().frame(width: 19, height: 19)
+            Tool("xmark", "Close preview", shortcut: "Space", size: 12, width: 23) { reader.close() }
+            FileArtwork(item).frame(width: 19, height: 19)
             Text(item.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
             if !item.needsTotal {
                 Text(fileSize(item.size)).font(.system(size: 12)).foregroundStyle(Color.muted)
             }
             Spacer()
             if let format = DocumentFormat(item), format != .pdf {
-                Tool("textformat.size.smaller", "Smaller text   ⌘−", size: 14, width: 24) { reader.changeSize(-1) }
-                Tool("textformat.size.larger", "Larger text   ⌘+", size: 14, width: 24) { reader.changeSize(1) }
-                Tool("magnifyingglass", "Find in preview   ⌘F", size: 14, width: 26) { reader.find() }
+                if format == .markdown {
+                    MarkdownPicker(prefs: .shared)
+                        .labelsHidden().controlSize(.small).fixedSize()
+                        .toolHelp("Markdown previews", detail: "Switch between formatted Markdown and source")
+                }
+                Tool("textformat.size.smaller", "Smaller text", shortcut: "⌘−", size: 14, width: 24) {
+                    reader.changeSize(-1)
+                }
+                Tool("textformat.size.larger", "Larger text", shortcut: "⌘+", size: 14, width: 24) {
+                    reader.changeSize(1)
+                }
+                Tool("magnifyingglass", "Find in preview", shortcut: "⌘F", size: 14, width: 26) { reader.find() }
             }
             Tool("arrow.up.right.square", "Open file", size: 15, width: 26) {
                 reader.close()
                 reader.source.owner?.open(item)
             }
         }.padding(.horizontal, 14).frame(height: 46)
+    }
+}
+
+struct MarkdownPicker: View {
+    @Bindable var prefs: Preferences
+
+    var body: some View {
+        Picker("Markdown previews", selection: $prefs.formatMarkdown) {
+            Text("Formatted").tag(true)
+            Text("Source").tag(false)
+        }.pickerStyle(.segmented)
     }
 }
 
@@ -105,8 +125,14 @@ struct DocumentCanvas: View {
                     if copy.text.isEmpty {
                         Text("Empty file").foregroundStyle(Color.muted)
                     } else {
+                        let formatted = DocumentFormat(file) == .markdown && Preferences.shared.formatMarkdown
                         VStack(spacing: 0) {
-                            PreviewText(snapshot: result, reader: reader)
+                            PreviewText(snapshot: result, reader: reader, formatted: formatted)
+                            if formatted && copy.markdown == nil {
+                                Rule()
+                                Text("Formatting unavailable. Showing Markdown source.").font(.callout)
+                                    .foregroundStyle(Color.muted).padding(.vertical, 6)
+                            }
                             if copy.truncated {
                                 Rule()
                                 Text("Showing the beginning of this file").font(.callout)
@@ -122,8 +148,7 @@ struct DocumentCanvas: View {
                 Image(nsImage: image).resizable().interpolation(.high).scaledToFit().padding(12)
             } else if loaded {
                 VStack(spacing: 12) {
-                    Image(nsImage: Icons.icon(file.url, folder: file.isDirectory))
-                        .resizable().scaledToFit().frame(width: 88, height: 88)
+                    FileArtwork(file).scaledToFit().frame(width: 88, height: 88)
                     Text(file.dataless ? "Stored in the cloud" : file.kind).foregroundStyle(Color.muted)
                     if let reader {
                         Button("Show in Quick Look") { reader.systemPreview() }

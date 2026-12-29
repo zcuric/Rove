@@ -1,4 +1,5 @@
 // Run from the project root after ./script/build_and_run.sh --build-only.
+// Optionally pass the path to another local build of Rove to compare it.
 // ScreenCaptureKit samples only the dedicated sample window. The script
 // keeps a few timing and color counters per frame and discards pixel data.
 import AppKit
@@ -53,13 +54,20 @@ final class Observer: NSObject, SCStreamOutput {
     }
 }
 enum Stop: Error {
-    case invalidBundle, missingWindow
+    case invalidBundle, missingWindow, lostFocus
     case unverifiedTransition(Int)
 }
 @MainActor func run() async throws {
     let fm = FileManager.default
     let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-    let original = cwd.appendingPathComponent("dist/Rove.app")
+    let original =
+        CommandLine.arguments.dropFirst().first.map { URL(fileURLWithPath: $0) }
+        ?? cwd.appendingPathComponent("dist/Rove.app")
+    guard CommandLine.arguments.count <= 2, let app = Bundle(url: original),
+        app.object(forInfoDictionaryKey: "CFBundleExecutable") as? String == "Rove",
+        let build = app.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    else { throw Stop.invalidBundle }
+    print("Rove build", build)
     let scratch = fm.temporaryDirectory.appendingPathComponent("RoveMeasure-" + UUID().uuidString)
     let bundle = scratch.appendingPathComponent("RoveMeasure.app")
     let fixture = scratch.appendingPathComponent("Sample")
@@ -133,8 +141,10 @@ enum Stop: Error {
     try stream.addStreamOutput(observer, type: .screen, sampleHandlerQueue: observer.events)
     try await stream.startCapture()
     try await Task.sleep(nanoseconds: 450_000_000)
-    func key(_ key: CGKeyCode) -> Double {
-        guard test.isRunning else { return 0 }
+    func key(_ key: CGKeyCode) throws -> Double {
+        guard test.isRunning, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            throw Stop.lostFocus
+        }
         var time: Double = 0
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
@@ -146,9 +156,9 @@ enum Stop: Error {
     }
     var samples = [(Double, Double)]()
     for _ in 0..<12 {
-        let start = key(40)
+        let start = try key(40)
         try await Task.sleep(nanoseconds: 240_000_000)
-        let end = key(53)
+        let end = try key(53)
         samples.append((start, end))
         try await Task.sleep(nanoseconds: 150_000_000)
     }

@@ -191,9 +191,9 @@ final class Gallery {
     }
 
     func key(_ event: NSEvent) -> Bool {
-        if event.modifierFlags.contains(.command) { return false }
+        if event.modifierFlags.contains(.command) || event.keyCode == 49 { return false }
         switch event.keyCode {
-        case 53, 49: close()
+        case 53: close()
         case 123, 126: step(-1)
         case 124, 125: step(1)
         case 115: show(0)

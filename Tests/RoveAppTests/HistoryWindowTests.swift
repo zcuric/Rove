@@ -42,11 +42,10 @@ final class HistoryWindowTests: XCTestCase {
         let size = NSSize(width: 1050, height: 630)
         let window = RoveWindow(
             contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
-            styleMask: [.borderless], backing: .buffered, defer: false)
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.workspace = w
+        window.attach(w)
         window.contentView = w.makeContent(size)
-        w.window = window
         window.orderBack(nil)
         defer {
             window.orderOut(nil)

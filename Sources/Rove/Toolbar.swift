@@ -2,11 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The payload has no file access and is only exchanged within Rove.
-private struct BarItem: Codable, Transferable {
-    let value: String
-    init(_ action: Action) { value = action.rawValue }
+struct BarItem: Transferable {
+    static let type = UTType(exportedAs: "local.rove.bar-item")
+    let action: Action
+    init(_ action: Action) { self.action = action }
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "local.rove.bar-item")).visibility(.ownProcess)
+        DataRepresentation(contentType: type) { item in
+            Data(item.action.rawValue.utf8)
+        } importing: { data in
+            guard let action = Action(rawValue: String(decoding: data, as: UTF8.self)) else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            return Self(action)
+        }.visibility(.ownProcess)
     }
 }
 
@@ -25,7 +33,7 @@ private struct MovableTool: ViewModifier {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
             .dropDestination(for: BarItem.self) { payload, _ in
-                guard let token = payload.first, let item = Action(rawValue: token.value),
+                guard let item = payload.first?.action,
                     let slot = prefs.toolbar.firstIndex(of: action)
                 else { return false }
                 prefs.place(item, at: slot)
@@ -36,129 +44,15 @@ private struct MovableTool: ViewModifier {
     }
 }
 
-struct TabTools: View {
-    let w: Workspace
-    let width: CGFloat
-    private var prefs: Preferences { w.preferences }
-    private func cost(_ action: Action) -> CGFloat { action == .console || action == .split ? 51 : 36 }
-    private var visibleCount: Int {
-        let items = prefs.toolbar
-        guard items.reduce(CGFloat.zero, { $0 + cost($1) }) > width else { return items.count }
-        var space = width - 34
-        for (index, item) in items.enumerated() {
-            space -= cost(item)
-            if space < 0 { return index }
-        }
-        return items.count
-    }
-
-    var body: some View {
-        let count = visibleCount
-        HStack(spacing: 5) {
-            ForEach(prefs.toolbar.prefix(count), id: \.self) { action in
-                control(action)
-                    .modifier(MovableTool(prefs: prefs, action: action))
-                    .contextMenu { customize(action) }
-            }
-            if count < prefs.toolbar.count {
-                Menu {
-                    actions(Array(prefs.toolbar.dropFirst(count)))
-                    Divider()
-                    Button("Customize Toolbar…") { w.showSettings(.toolbar) }
-                } label: {
-                    Image(systemName: "ellipsis.circle").frame(width: 26, height: 28)
-                }
-                .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help("More tools")
-            }
-        }.fixedSize()
-    }
-
-    @ViewBuilder private func control(_ action: Action) -> some View {
-        switch action {
-        case .console: TerminalTools(w: w)
-        case .split:
-            HStack(spacing: 0) {
-                Tool(
-                    w.page.right == nil ? "rectangle.split.2x1" : w.page.splitIcon,
-                    w.page.right == nil ? "Split right   ⌘\\   ·   Pane commands   ⌃W" : "Close split",
-                    active: w.page.right != nil,
-                    size: 15, width: 28
-                ) { if w.page.right == nil { w.performPaneCommand(.vertical) } else { w.split() } }
-                Menu {
-                    if w.enabled(.openSide) {
-                        actions([.openSide, .openBelow])
-                        Divider()
-                    }
-                    actions([.split, .stack, .paneCommands])
-                    if w.page.right != nil {
-                        actions([.swap, .switchPane, .compare])
-                        Divider()
-                        actions([.copyAcross, .moveAcross])
-                    }
-                    Divider()
-                    actions([.verticalTabs, .duplicateTab, .reopen, .newWindow])
-                } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 17, height: 28)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Panes and tabs")
-            }
-        case .shelf:
-            Tool(
-                w.shelf.isEmpty ? "tray" : "tray.full", w.label(.shelf) + "   " + action.hint,
-                active: w.shelfVisible, size: 15
-            ) { w.perform(.shelf) }
-            .dropDestination(for: URL.self) { urls, _ in
-                guard urls.contains(where: \.isFileURL) else { return false }
-                w.collect(urls)
-                return true
-            }
-        default:
-            Tool(action.symbol, w.label(action) + "   " + action.hint, active: selected(action), size: 15) {
-                w.perform(action)
-            }.disabled(!w.enabled(action))
-        }
-    }
-
-    private func selected(_ action: Action) -> Bool {
-        switch action {
-        case .inspector: w.inspector
-        case .hidden: w.pane.hidden
-        case .pin: w.pinned(w.pinURL)
-        case .stack: w.page.stacked && w.page.right != nil
-        case .verticalTabs: w.verticalTabs
-        case .list: w.pane.mode == .list
-        case .columnsView: w.pane.mode == .columns
-        case .galleryView: w.pane.mode == .gallery
-        case .grid: w.pane.grid
-        case .flat: w.pane.flat
-        case .compare: w.page.comparing
-        default: false
-        }
-    }
-
-    private func actions(_ list: [Action]) -> some View {
-        ForEach(list, id: \.self) { action in
-            Button {
-                w.perform(action)
-            } label: {
-                Label(w.label(action), systemImage: action.symbol)
-            }.disabled(!w.enabled(action))
-        }
-    }
-    @ViewBuilder private func customize(_ action: Action) -> some View {
-        let slot = prefs.toolbar.firstIndex(of: action) ?? 0
-        Button("Move Left") { prefs.place(action, at: slot - 1) }.disabled(slot == 0)
-        Button("Move Right") { prefs.place(action, at: slot + 1) }.disabled(slot + 1 == prefs.toolbar.count)
-        Button("Remove from Toolbar") { prefs.hide(action) }
-        Divider()
-        Button("Customize Toolbar…") { w.showSettings(.toolbar) }
-    }
-}
-
 struct ToolbarSettings: View {
     let w: Workspace
     @Bindable var prefs: Preferences
     var body: some View {
         Form {
+            Section {
+                Toggle("Show tooltips sooner", isOn: $prefs.quickTooltips)
+                    .help("Turn off to use the standard macOS help tags and timing")
+            }
             Section {
                 if prefs.toolbar.isEmpty { Text("No buttons on the tab bar").foregroundStyle(.secondary) }
                 ForEach(prefs.toolbar, id: \.self) { action in
@@ -173,7 +67,7 @@ struct ToolbarSettings: View {
                 }
             } footer: {
                 Text(
-                    "Drag buttons here or on the tab bar to reorder them. Buttons that don’t fit appear in the More menu."
+                    "Drag buttons here or on the tab bar to reorder them. macOS puts extra buttons in the overflow menu."
                 )
             }
             Section("Add a button") {
@@ -208,5 +102,44 @@ struct ToolbarSettings: View {
                 .disabled(slot + 1 >= prefs.toolbar.count)
             Tool("minus.circle", "Remove " + action.rawValue, size: 14, width: 23) { prefs.hide(action) }
         }
+    }
+}
+
+extension Workspace {
+    func toolDetail(_ action: Action) -> String? {
+        switch action {
+        case .sidebar: sidebar ? "Hide the sidebar" : "Show the sidebar"
+        case .terminal: "Open this folder in " + catalog.preferredTerminal.name
+        case .console: page.consoleVisible ? "Hide terminal panel" : "Show terminal panel"
+        case .inspector: inspector ? "Hide inspector" : "Show inspector"
+        case .hidden: pane.hidden ? "Hide hidden files" : "Show hidden files"
+        case .list: "Show files as a list"
+        case .grid: "Show files as icons"
+        case .columnsView: "Browse folders in columns"
+        case .galleryView: "Show files in a gallery"
+        case .quickOpen: "Find and open files in this folder"
+        case .palette: "Search commands"
+        case .verticalTabs: verticalTabs ? "Move tabs to the top" : "Move tabs to the sidebar"
+        case .pin: pinned(pinURL) ? "Unpin this folder" : "Pin this folder"
+        case .folder: "Create a folder"
+        case .file: "Create a file"
+        case .reload: "Refresh this folder"
+        default: nil
+        }
+    }
+}
+
+/// AppKit uses the image description for an icon-only menu's accessible
+/// name. A SwiftUI label outside the menu can leave it as “go down”.
+struct MenuSymbol: View {
+    private let image: NSImage?
+
+    init(_ symbol: String, title: String, size: CGFloat, weight: NSFont.Weight = .regular) {
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: weight))
+    }
+
+    var body: some View {
+        if let image { Image(nsImage: image) }
     }
 }

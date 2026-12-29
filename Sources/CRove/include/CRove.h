@@ -33,6 +33,9 @@ void rove_destroy(RoveIndex *index);
 int rove_step(RoveIndex *index); // 1 more, 0 done, or negative errno
 uint32_t rove_count(const RoveIndex *index);
 uint32_t rove_skipped(const RoveIndex *index);
+// Borrow name bytes from a finished direct listing until the cursor is destroyed.
+// Returns NULL if the stored bytes cannot reproduce the standalone name sort.
+const uint8_t *rove_name_keys(const RoveIndex *index, RoveNameRow *rows, uint32_t count);
 // Optional directory identities for a short-lived, name-only picker index.
 void rove_track_picker(RoveIndex *index);
 uint32_t rove_picker_folders(const RoveIndex *index);

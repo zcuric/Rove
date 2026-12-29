@@ -77,6 +77,8 @@ struct ExternalLaunch {
 @MainActor
 extension Workspace {
     func openTerminal(at folder: URL, using selection: ExternalTerminal? = nil) {
+        // The first user action can precede background tool discovery.
+        if selection == nil, catalog.terminals.isEmpty { catalog.refreshTerminals() }
         let selected = selection ?? catalog.preferredTerminal
         guard
             let app = catalog.terminals[selected]

@@ -7,10 +7,13 @@ struct Shell: View {
     @State private var sidebarWidth = CGFloat(defaults.double(forKey: "sidebarWidth"))
     @State private var inspectorWidth = CGFloat(defaults.double(forKey: "inspectorWidth"))
     private var glass: Bool { w.preferences.glass && !reduceTransparency }
+    static func sideWidth(_ saved: CGFloat, width: CGFloat) -> CGFloat {
+        min(max(188, min(360, width - 674)), saved == 0 ? (width < 1050 ? 190 : 214) : saved)
+    }
     var body: some View {
         GeometryReader { geo in
             let sideLimit = max(188, min(360, geo.size.width - 674))
-            let side = min(sideLimit, sidebarWidth == 0 ? (geo.size.width < 1050 ? 190 : 214) : sidebarWidth)
+            let side = Self.sideWidth(sidebarWidth, width: geo.size.width)
             let browserWidth = geo.size.width - (w.sidebar ? side : 0)
             let split = w.page.right != nil && !w.page.stacked
             let showInspector = w.inspector && (!split || browserWidth > 810)
@@ -28,7 +31,7 @@ struct Shell: View {
                     if !glass { Rule(vertical: true) }
                 }
                 VStack(spacing: 0) {
-                    TabStrip(w: w, width: browserWidth)
+                    (glass ? Color.clear : Color.rail).frame(height: 52)
                     Rule()
                     if w.page.comparing, let right = w.page.right { ComparisonBar(w: w, right: right) }
                     HStack(spacing: 0) {
@@ -55,6 +58,10 @@ struct Shell: View {
                         Footer(w: w)
                     }
                 }
+            }
+            .onChange(of: BrowserToolbar.Layout(w, sidebar: w.sidebar ? side : 0, glass: glass), initial: true) {
+                _, layout in
+                (w.window as? RoveWindow)?.browserToolbar?.update(layout)
             }
         }
         .foregroundStyle(Color.ink).tint(Color.tint).background {
@@ -167,7 +174,7 @@ struct Browser: View {
                     ProgressView().controlSize(.small)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-        }.background(Color.canvas).onAppear { p.start() }.onDisappear { p.leave() }
+        }.background(Color.canvas, ignoresSafeAreaEdges: []).onAppear { p.start() }.onDisappear { p.leave() }
     }
 }
 
@@ -272,7 +279,7 @@ struct Footer: View {
             }
             HStack(spacing: 3) {
                 Tool(
-                    w.shelf.isEmpty ? "tray" : "tray.full", "Toggle transfer shelf   ⇧⌘B",
+                    w.shelf.isEmpty ? "tray" : "tray.full", w.label(.shelf), shortcut: Action.shelf.hint,
                     active: w.shelfVisible, size: 13, width: 25
                 ) { w.shelfVisible.toggle() }
                 if !w.shelfVisible && !w.shelf.isEmpty {
@@ -283,7 +290,7 @@ struct Footer: View {
                 w.collect(urls)
                 return true
             }
-            Tool("arrow.clockwise", "Refresh   ⌥⌘R", size: 12, width: 24) { w.perform(.reload) }
+            Tool("arrow.clockwise", "Refresh", shortcut: Action.reload.hint, size: 12, width: 24) { w.perform(.reload) }
         }.font(.system(size: 12)).lineLimit(1).foregroundStyle(Color.muted)
             .padding(.leading, 18).padding(.trailing, 12).frame(height: 34).windowSurface(Color.chrome)
     }

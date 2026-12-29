@@ -37,10 +37,7 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Tool("sidebar.left", "Hide sidebar   " + Action.sidebar.hint, size: 15) { w.sidebar = false }
-            }.padding(.horizontal, 12).frame(height: glass ? 44 : 50)
+            Color.clear.frame(height: glass ? 40 : 52)
             if prefs.showTabBar && w.verticalTabs && prefs.verticalPosition == .top { tabDock }
             ScrollViewReader { reader in
                 ScrollView {
@@ -116,7 +113,7 @@ struct Sidebar: View {
                         KeyCap("⌘K")
                     }.padding(.horizontal, 7).frame(height: 32)
                 }.buttonStyle(Press())
-                Tool("gearshape", "Settings   ⌘,", size: 14, width: 26) { w.showSettings() }
+                Tool("gearshape", "Settings", shortcut: Action.settings.hint, size: 14, width: 26) { w.showSettings() }
             }.padding(.horizontal, 8).frame(height: 45)
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
@@ -209,7 +206,7 @@ struct Sidebar: View {
                 Tool("rectangle.topthird.inset.filled", "Use horizontal tabs", size: 12, width: 23) {
                     w.verticalTabs = false
                 }
-                Tool("plus", "New tab   ⌘T", size: 12, width: 23) {
+                Tool("plus", "New Tab", shortcut: Action.tab.hint, size: 12, width: 23) {
                     prefs.collapsed.remove("Tabs")
                     w.newTab()
                 }
@@ -224,7 +221,7 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 0) {
                 heading("Pinned")
-                Tool("plus", "Pin current folder", size: 12, width: 24) {
+                Tool("plus", "Pin Current Folder", size: 12, width: 24) {
                     if !w.pinned(pane.root) { w.togglePin(pane.root) } else { w.flash("Already pinned") }
                     prefs.collapsed.remove("Pinned")
                 }

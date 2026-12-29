@@ -55,6 +55,21 @@ final class ApplicationIconTests: XCTestCase {
         }
     }
 
+    @MainActor func testUncachedInspectorArtworkIsLoadedOffTheViewPathAndVersioned() async throws {
+        _ = NSApplication.shared
+        let entry = app("Calculator", modified: .now)
+        XCTAssertNil(Icons.availableIcon(entry.url, folder: false, detailed: true, modified: entry.modified))
+        let image = await ApplicationIcons.load(entry.id, modified: entry.modified)
+        let current = Icons.availableIcon(entry.url, folder: false, detailed: true, modified: entry.modified)
+        XCTAssertTrue(try XCTUnwrap(current) === image)
+        XCTAssertNil(Icons.availableIcon(entry.url, folder: false, detailed: true, modified: .distantFuture))
+        let path = "/Applications"
+        let modified = Date()
+        let applications = await ApplicationIcons.load(path, modified: modified)
+        let hit = Icons.availableIcon(URL(fileURLWithPath: path), folder: true, detailed: true, modified: modified)
+        XCTAssertTrue(try XCTUnwrap(hit) === applications)
+    }
+
     @MainActor func testReusedAppRowNeverDisplaysAnEarlierRequest() async throws {
         _ = NSApplication.shared
         let cell = NameCell(frame: NSRect(x: 0, y: 0, width: 240, height: 32))

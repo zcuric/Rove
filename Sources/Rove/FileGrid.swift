@@ -69,15 +69,13 @@ private final class GridItem: NSCollectionViewItem {
         // Keep the selection and drop highlight at full opacity.
         imageView?.alphaValue = entry.isHidden ? 0.76 : 1
         textField?.textColor = entry.isHidden ? NSColor.ink.withAlphaComponent(0.76) : .ink
-        if entry.isApplication {
-            request = ApplicationIcons.display(entry) { [weak self] in self?.imageView?.image = $0 }
+        guard Preferences.shared.iconPreviews && Icons.canThumbnail(entry) else {
+            request = Icons.display(entry) { [weak self] in self?.imageView?.image = $0 }
             return
         }
-        let previews = Preferences.shared.iconPreviews && Icons.canThumbnail(entry)
-        imageView?.image =
-            (previews ? Icons.cachedThumbnail(entry, size: size) : nil)
-            ?? Icons.icon(entry.url, folder: entry.isDirectory)
-        guard previews else { return }
+        let cached = Icons.thumbnailStatus(entry, size: size)
+        imageView?.image = cached.image ?? Icons.icon(entry.url, folder: false)
+        guard !cached.ready else { return }
         request = Task { [weak self] in
             guard let image = await Icons.thumbnail(entry, size: size), !Task.isCancelled else { return }
             self?.imageView?.image = image

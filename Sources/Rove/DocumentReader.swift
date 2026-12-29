@@ -46,6 +46,7 @@ struct ReadableText: Sendable {
     let text: String
     let truncated: Bool
     let tokens: [Token]
+    let markdown: MarkdownPreview?
 
     // Limit both bytes and layout work. Very large generated files never turn
     // into an unbounded line of text in the browser or a picker preview.
@@ -60,15 +61,17 @@ struct ReadableText: Sendable {
         var line = 1
         var column = 0
         let scalars = decoded.unicodeScalars
+        var previousWasCR = false
         for offset in scalars.indices {
             let code = scalars[offset].value
             if code < 32 && code != 9 && code != 13 && code != 10 && code != 12 { return nil }
-            if code == 10 {
-                line += 1
+            if code == 10 || code == 13 {
+                if code != 10 || !previousWasCR { line += 1 }
                 column = 0
             } else {
                 column += 1
             }
+            previousWasCR = code == 13
             if line > Self.lineLimit || column > Self.columnLimit {
                 end = offset
                 break
@@ -78,6 +81,7 @@ struct ReadableText: Sendable {
         truncated = clipped
         text = clipped ? String(scalars[..<end]) : decoded
         tokens = Self.highlight(text, format: format)
+        markdown = format == .markdown ? MarkdownPreview(text) : nil
     }
 
     // Only trim an incomplete character at the edge of a bounded read.
@@ -88,10 +92,36 @@ struct ReadableText: Sendable {
         let encoding: String.Encoding = utf16 ? .utf16 : .utf8
         if let string = String(data: data, encoding: encoding) { return string }
         guard partial else { return nil }
-        for n in 1...3 where data.count > n {
-            if let string = String(data: data.dropLast(n), encoding: encoding) { return string }
+        if utf16 {
+            // Keep complete code units, except a high surrogate split from
+            // its low surrogate at the read boundary.
+            var tail = data.count % 2
+            let last = data.endIndex - tail - 2
+            let highByte = data[last + (data.first == 0xff ? 1 : 0)]
+            if (0xd8...0xdb).contains(highByte) { tail += 2 }
+            guard tail > 0 else { return nil }
+            return String(data: data.dropLast(tail), encoding: encoding)
         }
-        return nil
+        // At most three bytes of one UTF-8 scalar may be incomplete.
+        // Reject illegal leading bytes, overlongs, surrogates and values
+        // above U+10FFFF even if the invalid byte ends the excerpt.
+        guard let start = data.suffix(3).lastIndex(where: { $0 & 0xc0 != 0x80 }) else { return nil }
+        let count = data.endIndex - start
+        switch data[start] {
+        case 0xc2...0xdf where count == 1: break
+        case 0xe0...0xef where count < 3:
+            if count > 1 {
+                if data[start] == 0xe0 && data[start + 1] < 0xa0 { return nil }
+                if data[start] == 0xed && data[start + 1] >= 0xa0 { return nil }
+            }
+        case 0xf0...0xf4:
+            if count > 1 {
+                if data[start] == 0xf0 && data[start + 1] < 0x90 { return nil }
+                if data[start] == 0xf4 && data[start + 1] >= 0x90 { return nil }
+            }
+        default: return nil
+        }
+        return String(data: data[..<start], encoding: encoding)
     }
 
     private static let syntax = try? NSRegularExpression(
@@ -132,6 +162,7 @@ final class DocumentSnapshot: Sendable {
         switch content {
         case .text(let copy):
             copy.text.utf16.count * 2 + copy.tokens.count * MemoryLayout<ReadableText.Token>.stride + 256
+                + (copy.markdown?.cost ?? 0)
         case .page(let image, _, _):
             image.bytesPerRow * image.height
         }
@@ -156,12 +187,15 @@ actor DocumentReader {
         return await reader.read(file, as: format, page: page, pixels: min(2048, max(256, pixels)))
     }
 
-    static func excerpt(_ file: Entry) async -> String? {
+    private static let excerptLimit = 2048
+
+    static func excerpt(_ file: Entry) async -> ReadableText? {
         guard let format = DocumentFormat(file), format != .pdf, !Task.isCancelled,
-            case .text(let copy) = await scripts.read(file, as: .text, excerpt: true)?.content,
+            case .text(let copy) = await scripts.read(
+                file, as: format == .markdown ? .markdown : .text, excerpt: true)?.content,
             !copy.text.isEmpty
         else { return nil }
-        return copy.text
+        return copy
     }
 
     private func read(
@@ -193,11 +227,14 @@ actor DocumentReader {
         let pdf = format == .pdf
         guard !pdf || metadata.st_size > 0 && metadata.st_size <= Self.pdfLimit else { return nil }
         let stamp = version(metadata)
-        let request = pdf ? "\(page)-\(pixels)" : excerpt ? "excerpt" : format.rawValue
+        // An entire short Markdown document can serve both the inspector
+        // and the Space reader. A clipped excerpt must keep its own cache key.
+        let partial = excerpt && metadata.st_size > Self.excerptLimit
+        let request = pdf ? "\(page)-\(pixels)" : partial ? "excerpt-\(format.rawValue)" : format.rawValue
         let key = "\(stamp)|\(request)|\(file.id)" as NSString
         if let result = cache.object(forKey: key) { return result }
         guard !Task.isCancelled else { return nil }
-        let limit = excerpt ? 2048 : ReadableText.byteLimit
+        let limit = excerpt ? Self.excerptLimit : ReadableText.byteLimit
         let length = pdf ? Int(metadata.st_size) : min(limit, Int(metadata.st_size))
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         var data = Data()

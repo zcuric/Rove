@@ -25,7 +25,7 @@ import SwiftUI
             } else {
                 w.openSelection()
             }
-        case 49: w.quickLook()
+        case 49: return (w.window as? RoveWindow)?.handlePreviewSpace(event) ?? false
         case 51: pane.up()
         case 53: if pane.searching { pane.clearSearch() } else { pane.selection = [] }
         case 48:

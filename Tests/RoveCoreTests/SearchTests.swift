@@ -40,6 +40,40 @@ final class SearchTests: XCTestCase {
         try search(query, recursive: recursive, hidden: hidden).entries.map(\.name)
     }
 
+    func testCachedNameEditsRequireACompleteUncontendedListingAndMatchWorkerRanks() throws {
+        for name in ["Café.txt", "folder-File.md", "Café photo.png", ".secret.txt", "Report.txt", "Space Notes"] {
+            try file(name)
+        }
+        try folder("Projects")
+        func cached(_ query: String) -> SearchSnapshot? {
+            index.cachedNameSearch(root, query: query, hidden: false)
+        }
+        XCTAssertNil(cached("cafe"))
+        _ = try index.list(root, hidden: false, nameOrder: (false, true))
+        for query in ["c", "caf", "cafe", "café", "ff", "sn", "zzz", "zzzz", "r", "re", "report"] {
+            let result = try XCTUnwrap(cached(query), query)
+            let reference = try FileIndex().search(root, query: query, hidden: false, recursive: false) { _ in }
+            XCTAssertEqual(result.entries, reference.entries)
+            XCTAssertEqual(result.scanned, reference.scanned)
+            XCTAssertEqual(result.matched, reference.matched)
+        }
+        for query in ["", "kind:file", "text:token", "tag:blue", "*.png", "foo bar", String(repeating: "a", count: 65)]
+        {
+            XCTAssertNil(cached(query), query)
+        }
+        XCTAssertNil(index.cachedNameSearch(root, query: "f", hidden: true))
+        XCTAssertNil(index.cachedNameSearch(root.deletingLastPathComponent(), query: "f", hidden: false))
+        index.invalidate()
+        XCTAssertNil(cached("foo"))
+    }
+
+    func testLargeDirectoryEditsStayOnWorker() throws {
+        for i in 0..<1025 { try file("Entry-\(i)") }
+        _ = try index.list(root, hidden: false)
+        XCTAssertNil(index.cachedNameSearch(root, query: "Entry", hidden: false))
+        XCTAssertEqual(try names("Entry", recursive: false).count, 1025)
+    }
+
     func testFoldedSuffixIsFoundOnlyWhenItFits() throws {
         let short = String(repeating: "Z", count: 54) + "Café.swift"
         let long = String(repeating: "Q", count: 150) + "Café.swift"
@@ -267,6 +301,72 @@ final class SearchTests: XCTestCase {
         let small = try index.search(root, query: "file", hidden: true, recursive: false, limit: 2) { _ in }
         XCTAssertEqual(small.matched, 6)
         XCTAssertEqual(small.entries.count, 2)
+    }
+
+    func testNameOrderedListingsKeepScanOrderForSearchAndQuickOpen() throws {
+        for i in 0..<540 {
+            let prefix = ["Image", "Image with a very long prefix ", "Été", "画像", "Ａｌｂｕｍ"][i % 5]
+            let name = "\(prefix)\(i % 3 == 0 ? "00" : "")\(i).txt"
+            if i % 11 == 0 { try folder(name) } else { try file(name, i) }
+        }
+        try folder("Photo.app")
+        try file(".hidden.txt")
+        let raw = try index.list(root, hidden: false)
+        let ranked = try search("ext:txt", recursive: false).entries
+        let quick = QuickOpenQuery("img")
+        let matches = try index.quickOpen(root, query: quick, hidden: false).entries
+        for ascending in [true, false] {
+            for foldersFirst in [true, false] {
+                let expected = NameSort.sorted(raw, ascending: ascending, foldersFirst: foldersFirst)
+                let order = (ascending, foldersFirst)
+                let listing = try index.list(root, hidden: false, nameOrder: order)
+                XCTAssertEqual(listing.map(\.id), expected.map(\.id))
+                XCTAssertEqual(try search("ext:txt", recursive: false).entries.map(\.id), ranked.map(\.id))
+                let quickMatches = try index.quickOpen(root, query: quick, hidden: false)
+                XCTAssertEqual(quickMatches.entries.map(\.id), matches.map(\.id))
+
+                let preview = try index.preparePreview(root, hidden: false, limit: raw.count, nameOrder: order)
+                XCTAssertEqual(preview.listing?.map(\.id), expected.map(\.id))
+                XCTAssertEqual(preview.preview.sample.map(\.id), expected.prefix(8).map(\.id))
+                XCTAssertEqual(try search("ext:txt", recursive: false).entries.map(\.id), ranked.map(\.id))
+            }
+        }
+    }
+
+    func testLargeNaturalSortPreservesDuplicateKeysInBothDirections() {
+        let shared = String(repeating: "Library ", count: 6)
+        let groups = [
+            ["A2"], ["a2"], ["a002"], ["a10"], ["École", "ＥＣＯＬＥ"],
+            [shared + "100"], [shared + "1001"], [shared + "100001"],
+            ["x" + String(repeating: "9", count: 255)], ["x1" + String(repeating: "0", count: 255)],
+        ]
+        let names = groups.reversed().flatMap { $0 }
+        let input = (0..<600).map { i in
+            Entry(
+                url: root.appendingPathComponent(names[i % names.count], isDirectory: false),
+                isDirectory: false, isLink: false, size: Int64(i), modified: .distantPast)
+        }
+        for ascending in [true, false] {
+            let ordered = ascending ? groups : Array(groups.reversed())
+            let expected = ordered.flatMap { group in input.filter { group.contains($0.name) } }
+            XCTAssertEqual(NameSort.sorted(input, ascending: ascending, foldersFirst: false), expected)
+        }
+    }
+
+    func testCancelledNameListingLeavesIndexUsable() async throws {
+        try file("Photo10.jpg")
+        try file("Photo2.jpg")
+        let task = Task.detached { [index = index!, root = root!] in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try index.list(root, hidden: false, nameOrder: (true, false))
+        }
+        do {
+            _ = try await task.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        let entries = try index.list(root, hidden: false, nameOrder: (true, false))
+        XCTAssertEqual(entries.map(\.name), ["Photo2.jpg", "Photo10.jpg"])
+        XCTAssertEqual(try names("photo2", recursive: false), ["Photo2.jpg"])
     }
 
     func testRankingLimitPreservesFullOrderForTiesAndLaterHits() throws {

@@ -72,6 +72,23 @@ final class ImageTests: XCTestCase {
         return Entry(url: url, isDirectory: false, isLink: false, size: 13000, modified: date)
     }
 
+    @MainActor func testSmallThumbnailStaysVisibleButStillUpgradesWhenTheGridGrows() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let photo = try fixture(root, name: "expand.jpg", orientation: 6)
+        let small = await Icons.thumbnail(photo, size: 40)
+        XCTAssertTrue(Icons.thumbnailStatus(photo, size: 40).ready)
+        let placeholder = Icons.thumbnailStatus(photo, size: 280)
+        XCTAssertTrue(placeholder.image === small)
+        XCTAssertFalse(placeholder.ready)
+        let large = await Icons.thumbnail(photo, size: 280)
+        let result = Icons.thumbnailStatus(photo, size: 280)
+        XCTAssertTrue(result.ready)
+        XCTAssertTrue(result.image === large)
+        XCTAssertGreaterThan(try XCTUnwrap(large).size.height, try XCTUnwrap(small).size.height)
+    }
+
     @MainActor func testNativeJPEGIsZoomReadyAndOrientationFallsBackToImageIO() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)

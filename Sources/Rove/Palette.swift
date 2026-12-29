@@ -203,8 +203,8 @@ extension Action {
         super.layout()
         let files = mode == .quickOpen
         let width = min(previewHost != nil ? 1080 : files ? 670 : 570, bounds.width - 44)
-        let height = min(files ? 499 : 423, bounds.height - 44)
-        let top = max(18, min(145, (bounds.height - height) * 0.34))
+        let height = min(files ? 499 : 423, max(1, bounds.height - 84))
+        let top = max(62, min(145, (bounds.height - height) * 0.34))
         let frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: top.rounded(), width: width, height: height)
         if card.frame != frame {
             card.frame = frame
@@ -914,11 +914,7 @@ private final class PaletteRow: NSTableCellView {
         iconRequest = nil
         if case .file(let item) = option.target {
             glyph.contentTintColor = nil
-            if item.isApplication {
-                iconRequest = ApplicationIcons.display(item) { [weak self] in self?.glyph.image = $0 }
-            } else {
-                glyph.image = Icons.icon(item.url, folder: item.isDirectory)
-            }
+            iconRequest = Icons.display(item) { [weak self] in self?.glyph.image = $0 }
         } else {
             glyph.contentTintColor = .accent
             glyph.image = NSImage(systemSymbolName: option.symbol, accessibilityDescription: nil)

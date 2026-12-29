@@ -32,6 +32,7 @@ final class SearchInput: NSTextField {
     var onFocus: ((Bool) -> Void)?
     private var lastEdit: ContinuousClock.Instant?
     private(set) var previewAfter: ContinuousClock.Instant?
+    private(set) var navigatingResults = false
     private static let typingInterval = Duration.milliseconds(150)
 
     /// AppKit already hid the pointer on the first key. Asking the window
@@ -54,6 +55,7 @@ final class SearchInput: NSTextField {
     }
 
     override func textDidChange(_ notification: Notification) {
+        resumeEditing()
         let now = ContinuousClock.now
         let typing = lastEdit.map { now - $0 < Self.typingInterval } ?? false
         previewAfter = typing ? now.advanced(by: .milliseconds(85)) : nil
@@ -68,6 +70,7 @@ final class SearchInput: NSTextField {
     }
 
     override func textDidEndEditing(_ notification: Notification) {
+        resumeEditing()
         lastEdit = nil
         previewAfter = nil
         super.textDidEndEditing(notification)
@@ -75,12 +78,20 @@ final class SearchInput: NSTextField {
     }
 
     func begin(_ event: NSEvent? = nil) {
+        resumeEditing()
         guard let window, window.makeFirstResponder(self), let editor = currentEditor() as? NSTextView else { return }
         editor.selectAll(nil)
         if let event { editor.keyDown(with: event) }
     }
 
-    func navigateResults() { previewAfter = nil }
+    // Keep the editor alive for further refinements. Only Space directly
+    // after a result arrow targets the list instead of inserting a space.
+    func navigateResults() {
+        previewAfter = nil
+        navigatingResults = true
+    }
+
+    func resumeEditing() { navigatingResults = false }
 }
 
 struct SearchField: NSViewRepresentable {
@@ -128,6 +139,7 @@ struct SearchField: NSViewRepresentable {
         field.usesSingleLineMode = true
         field.lineBreakMode = .byTruncatingHead
         field.setAccessibilityLabel("Search current folder")
+        field.toolTip = "Search Current Folder (⌘F)"
         host.workspace = w
         return host
     }
@@ -137,7 +149,7 @@ struct SearchField: NSViewRepresentable {
         let p = w.pane
         if field.stringValue != p.query { field.stringValue = p.query }
         let title = "Search " + p.root.displayName
-        if field.placeholderString != title {
+        if field.placeholderAttributedString?.string != title {
             field.placeholderAttributedString = NSAttributedString(
                 string: title, attributes: [.foregroundColor: NSColor.muted, .font: NSFont.systemFont(ofSize: 13)])
         }
@@ -164,7 +176,7 @@ struct SearchField: NSViewRepresentable {
             case #selector(NSResponder.insertNewline(_:)):
                 p.whenSearchReady { [weak w, weak p, weak textView] in
                     guard let w, let p, let textView, w.pane === p, w.window?.firstResponder === textView,
-                        w.searchField?.currentEditor() === textView, !w.palette.visible
+                        w.searchField?.currentEditor() === textView, !w.paletteVisible
                     else { return }
                     if !p.selection.isEmpty {
                         w.openSelection()

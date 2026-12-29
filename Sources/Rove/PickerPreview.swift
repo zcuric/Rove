@@ -47,8 +47,7 @@ struct PickerPreview: View {
                         .foregroundStyle(Color.muted)
                     ForEach(content.sample.prefix(8)) { child in
                         HStack(spacing: 9) {
-                            Image(nsImage: Icons.icon(child.url, folder: child.isDirectory))
-                                .resizable().frame(width: 19, height: 19)
+                            FileArtwork(child).frame(width: 19, height: 19)
                             Text(child.name).lineLimit(1).truncationMode(.middle)
                         }
                     }

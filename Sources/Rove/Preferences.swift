@@ -69,7 +69,16 @@ enum Density: String, CaseIterable {
         }
     }
     var startup = Startup(rawValue: defaults.string(forKey: "startup") ?? "") ?? .restore {
-        didSet { defaults.set(startup.rawValue, forKey: "startup") }
+        didSet {
+            defaults.set(startup.rawValue, forKey: "startup")
+            if startup != oldValue { NotificationCenter.default.post(name: .roveReadyPolicyChanged, object: nil) }
+        }
+    }
+    var keepReady = defaults.object(forKey: "keepReady") as? Bool ?? true {
+        didSet {
+            defaults.set(keepReady, forKey: "keepReady")
+            if keepReady != oldValue { NotificationCenter.default.post(name: .roveReadyPolicyChanged, object: nil) }
+        }
     }
     var startPath = defaults.string(forKey: "startPath") ?? home.path {
         didSet { defaults.set(startPath, forKey: "startPath") }
@@ -135,6 +144,9 @@ enum Density: String, CaseIterable {
     }
     var previewDocuments = defaults.object(forKey: "previewDocuments") as? Bool ?? true {
         didSet { defaults.set(previewDocuments, forKey: "previewDocuments") }
+    }
+    var formatMarkdown = defaults.object(forKey: "formatMarkdown") as? Bool ?? true {
+        didSet { defaults.set(formatMarkdown, forKey: "formatMarkdown") }
     }
     var openPhotos = defaults.bool(forKey: "openPhotos") {
         didSet { defaults.set(openPhotos, forKey: "openPhotos") }
@@ -234,6 +246,10 @@ enum Density: String, CaseIterable {
         didSet { defaults.set(externalByDefault, forKey: "externalByDefault") }
     }
 
+    var quickTooltips = defaults.object(forKey: "quickTooltips") as? Bool ?? true {
+        didSet { defaults.set(quickTooltips, forKey: "quickTooltips") }
+    }
+
     static let initialTools: [Action] = [.console, .split, .shelf, .inspector]
     static let tools: [Action] = [
         .console, .split, .shelf, .inspector, .ai, .terminal, .collect, .hidden,
@@ -261,6 +277,7 @@ enum Density: String, CaseIterable {
 }
 
 extension Notification.Name {
+    static let roveReadyPolicyChanged = Notification.Name("local.rove.readyPolicyChanged")
     static let roveKeymapChanged = Notification.Name("local.rove.keymapChanged")
 }
 

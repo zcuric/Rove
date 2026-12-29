@@ -32,6 +32,7 @@ public struct SearchSnapshot: Sendable {
 /// One cache per pane. The short cache lock is separate from the cursor's
 /// scan lock so invalidating on the UI thread never waits for a directory read.
 public final class FileIndex: @unchecked Sendable {
+    public typealias NameOrder = (ascending: Bool, foldersFirst: Bool)
     public static let resultLimit = 10_000
     private let cacheLock = NSLock()
     private var cache: Folder?
@@ -56,9 +57,9 @@ public final class FileIndex: @unchecked Sendable {
     /// The inspector needs only eight names. On a local disk it can hand the
     /// same scan to the browser. Cap retained metadata even if a directory
     /// grows during enumeration. A truncated cursor is never searchable.
-    public func preparePreview(_ root: URL, hidden: Bool, limit: Int) throws
-        -> (preview: FolderPreview, listing: [Entry]?)
-    {
+    public func preparePreview(
+        _ root: URL, hidden: Bool, limit: Int, nameOrder: NameOrder? = nil
+    ) throws -> (preview: FolderPreview, listing: [Entry]?) {
         try Task.checkCancellation()
         let cursor = try Cursor(root: root, hidden: hidden, recursive: false)
         rove_limit_preview(cursor.handle, UInt32(clamping: max(8, limit)))
@@ -69,10 +70,9 @@ public final class FileIndex: @unchecked Sendable {
             let sample = try cursor.entries(count: min(cursor.count, 8)) { $0 }
             return (FolderPreview(count: count, directBytes: info.bytes, sample: sample), nil)
         }
-        let entries = try cursor.entries(count: cursor.count) { $0 }
+        let entries = try cursor.makeListing(nameOrder)
         let slot = folder(root, hidden: hidden, refresh: true).direct
         slot.scanLock.withLock {
-            cursor.listing = entries
             slot.cursor = cursor
             slot.finished = true
         }
@@ -123,9 +123,9 @@ public final class FileIndex: @unchecked Sendable {
         }
     }
 
-    /// Browsing the folder also builds the search index. Keep the entries in
-    /// their original row order so a keystroke needs no I/O or URL parsing.
-    public func list(_ root: URL, hidden: Bool) throws -> [Entry] {
+    /// Browsing builds the search index. Name ordering lets us construct each
+    /// entry directly in display order while retaining the original search ranks.
+    public func list(_ root: URL, hidden: Bool, nameOrder: NameOrder? = nil) throws -> [Entry] {
         try Task.checkCancellation()
         let slot = folder(root, hidden: hidden, refresh: true).direct
         return try slot.scanLock.withLock {
@@ -139,9 +139,7 @@ public final class FileIndex: @unchecked Sendable {
                 throw error
             }
             slot.finished = true
-            let entries = try cursor.entries(count: cursor.count) { $0 }
-            cursor.listing = entries
-            return entries
+            return try cursor.makeListing(nameOrder)
         }
     }
 
@@ -156,6 +154,31 @@ public final class FileIndex: @unchecked Sendable {
         return try scan(
             root, compiled: SearchQuery(query, limit: limit), hidden: hidden, recursive: recursive,
             paths: false, limit: limit, progress: progress)
+    }
+
+    /// A small, finished directory can answer a plain name edit before the
+    /// keyboard event returns. Leave contended locks and all I/O to the worker.
+    public func cachedNameSearch(_ root: URL, query: String, hidden: Bool) -> SearchSnapshot? {
+        guard !Task.isCancelled, !query.isEmpty, query.utf8.count <= 64,
+            !query.contains(":"), cacheLock.try()
+        else { return nil }
+        let current = cache
+        cacheLock.unlock()
+        guard let current, current.root == root, current.hidden == hidden else { return nil }
+        let slot = current.direct
+        guard slot.scanLock.try() else { return nil }
+        defer { slot.scanLock.unlock() }
+        guard slot.finished, slot.use == .shared, slot.expires >= .now,
+            let cursor = slot.cursor, cursor.listing != nil, cursor.count <= 1024,
+            let compiled = try? SearchQuery(query, limit: Self.resultLimit),
+            compiled.contents.isEmpty, compiled.tags.isEmpty, let raw = rove_plain_name(compiled.handle)
+        else { return nil }
+        let name = String(cString: raw)
+        if !cursor.refine(compiled, name: name, paths: false) {
+            rove_evaluate(compiled.handle, cursor.handle, 0, cursor.count)
+        }
+        return try? cursor.snapshot(
+            compiled, scanned: cursor.count, limit: Self.resultLimit, capacity: Self.resultLimit, remember: name)
     }
 
     /// Share the pane's directory cursor, cancellation and top-k ranking.
@@ -206,11 +229,7 @@ public final class FileIndex: @unchecked Sendable {
             let batch: UInt32 = !compiled.contents.isEmpty ? 8 : needsFilter ? 96 : 8192
             let name = needsFilter ? nil : rove_plain_name(compiled.handle).map { String(cString: $0) }
             var evaluated: UInt32 = 0
-            // A longer fuzzy term can only lose matches. Use the actual folded
-            // bytes so a change in Unicode normalization falls back to a scan.
-            if let name, let prior = cursor.previousName, prior.paths == paths, name.utf8.starts(with: prior.term.utf8)
-            {
-                rove_evaluate_hits(compiled.handle, cursor.handle, prior.hits, UInt32(prior.hits.count))
+            if let name, cursor.refine(compiled, name: name, paths: paths) {
                 evaluated = cursor.count
             }
             var nextReport = ContinuousClock.now.advanced(by: .milliseconds(36))
@@ -306,7 +325,19 @@ public final class FileIndex: @unchecked Sendable {
 private final class Cursor {
     let handle: OpaquePointer
     let root: URL
-    var listing: [Entry]?
+    // Search hits always refer to scan rows. A sorted listing needs only one
+    // inverse permutation to serve those hits from the same array of entries.
+    struct Listing {
+        let entries: [Entry]
+        let positions: [UInt32]?
+
+        subscript(row: Int) -> Entry {
+            guard let positions else { return entries[row] }
+            return entries[Int(positions[row])]
+        }
+    }
+
+    var listing: Listing?
     // Shared only under this cursor's scan lock. Replacing the cursor on
     // invalidation discards both the index and its candidate row numbers.
     var previousName: (term: String, paths: Bool, hits: [RoveHit])?
@@ -345,6 +376,31 @@ private final class Cursor {
         return result != 0
     }
 
+    func makeListing(_ order: FileIndex.NameOrder?) throws -> [Entry] {
+        try Task.checkCancellation()
+        let n = count
+        if let order, n > 1 {
+            var keys = [RoveNameRow](repeating: RoveNameRow(), count: Int(n))
+            if let bytes = rove_name_keys(handle, &keys, n) {
+                try Task.checkCancellation()
+                rove_name_order(&keys, Int(n), bytes, order.ascending, order.foldersFirst)
+                try Task.checkCancellation()
+                var positions = [UInt32](repeating: 0, count: Int(n))
+                let sorted = try entries(count: n) { position in
+                    let row = keys[Int(position)].index
+                    positions[Int(row)] = position
+                    return row
+                }
+                listing = Listing(entries: sorted, positions: positions)
+                return sorted
+            }
+        }
+        let raw = try entries(count: n) { $0 }
+        listing = Listing(entries: raw, positions: nil)
+        guard let order else { return raw }
+        return NameSort.sorted(raw, ascending: order.ascending, foldersFirst: order.foldersFirst)
+    }
+
     func entries(count: UInt32, row: (UInt32) -> UInt32) throws -> [Entry] {
         var result = [Entry]()
         result.reserveCapacity(Int(count))
@@ -362,6 +418,15 @@ private final class Cursor {
             result.append(Entry(path: String(cString: path), metadata: info))
         }
         return result
+    }
+
+    // A longer fuzzy term can only lose matches. Use the actual folded
+    // bytes so a change in Unicode normalization falls back to a scan.
+    func refine(_ query: SearchQuery, name: String, paths: Bool) -> Bool {
+        guard let prior = previousName, prior.paths == paths, name.utf8.starts(with: prior.term.utf8)
+        else { return false }
+        rove_evaluate_hits(query.handle, handle, prior.hits, UInt32(prior.hits.count))
+        return true
     }
 
     func snapshot(

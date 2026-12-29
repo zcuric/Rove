@@ -1,16 +1,16 @@
 import AppKit
 import RoveCore
 
-/// Look up only the bundles that are on screen. The native icon includes
-/// custom artwork and all the resolutions supplied by macOS.
+/// Native application and custom file icons. Rows, tabs and previews share
+/// the same bounded cache and only request artwork for visible items.
 @MainActor
 enum ApplicationIcons {
     // NSWorkspace supports icon(forFile:) off the main thread. A single
     // reader avoids piling up Icon Services requests during fast scrolling.
     private actor Reader {
-        func load(_ entry: Entry) -> Icon? {
+        func load(_ path: String, modified: Date?) -> Icon? {
             guard !Task.isCancelled else { return nil }
-            return Icon(path: entry.id, modified: entry.modified)
+            return Icon(path: path, modified: modified)
         }
     }
 
@@ -39,7 +39,16 @@ enum ApplicationIcons {
         return hit.image
     }
 
-    /// Individual items in the inspector and shelf share the list cache.
+    static func load(_ path: String, modified: Date?) async -> NSImage? {
+        if let hit = cached(path, modified: modified) { return hit }
+        guard !Task.isCancelled, let icon = await reader.load(path, modified: modified), !Task.isCancelled else {
+            return nil
+        }
+        if let hit = cached(path, modified: modified) { return hit }
+        cache.setObject(icon, forKey: path as NSString)
+        return icon.image
+    }
+
     static func icon(_ path: String, modified: Date? = nil) -> NSImage {
         if let hit = cached(path, modified: modified) { return hit }
         let icon = Icon(path: path, modified: modified)
@@ -55,13 +64,11 @@ enum ApplicationIcons {
         update(placeholder)
         guard !entry.dataless else { return nil }
         return Task {
-            guard !Task.isCancelled, let icon = await reader.load(entry), !Task.isCancelled else { return }
-            if let hit = cached(entry.id, modified: entry.modified) {
-                update(hit)
-            } else {
-                cache.setObject(icon, forKey: entry.id as NSString)
-                update(icon.image)
+            guard !Task.isCancelled, let image = await load(entry.id, modified: entry.modified), !Task.isCancelled
+            else {
+                return
             }
+            update(image)
         }
     }
 }

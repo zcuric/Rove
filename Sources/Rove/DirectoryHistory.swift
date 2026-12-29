@@ -8,10 +8,12 @@ import RoveCore
 final class DirectoryWatch: @unchecked Sendable {
     typealias Connection = (watch: DirectoryWatch?, stamp: Stamp?)
     private let source: DispatchSourceFileSystemObject
+    private let descriptor: Int32
 
     private init?(_ path: String, onChange: @escaping @MainActor @Sendable () -> Void) {
         let fd = open(path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY)
         guard fd >= 0 else { return nil }
+        descriptor = fd
         source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main)
         source.setEventHandler { MainActor.assumeIsolated { onChange() } }
@@ -21,6 +23,16 @@ final class DirectoryWatch: @unchecked Sendable {
 
     deinit { source.cancel() }
 
+    // A rename followed by a replacement at the same path leaves the old
+    // descriptor live. Never commit the replacement's stamp to that watch.
+    private func verifiedStamp(_ path: String) -> Stamp? {
+        var info = stat()
+        guard let stamp = Stamp(path), fstat(descriptor, &info) == 0,
+            info.st_dev == stamp.device, info.st_ino == stamp.inode
+        else { return nil }
+        return stamp
+    }
+
     static func connect(
         _ path: String, using current: DirectoryWatch? = nil, stamp: Bool = false,
         on queue: DispatchQueue = .global(qos: .userInitiated),
@@ -29,8 +41,12 @@ final class DirectoryWatch: @unchecked Sendable {
         if current != nil && !stamp { return (current, nil) }
         return await withCheckedContinuation { result in
             queue.async {
-                let watch = current ?? DirectoryWatch(path, onChange: onChange)
-                result.resume(returning: (watch, stamp && watch != nil ? Stamp(path) : nil))
+                if let current, let match = current.verifiedStamp(path) {
+                    result.resume(returning: (current, match))
+                    return
+                }
+                let watch = DirectoryWatch(path, onChange: onChange)
+                result.resume(returning: (watch, stamp ? watch?.verifiedStamp(path) : nil))
             }
         }
     }
@@ -68,6 +84,7 @@ final class DirectoryWatch: @unchecked Sendable {
     private var pending: Task<DirectoryWatch.Connection, Never>?
     private let queue: DispatchQueue
     var needsWatch: Bool { descriptor == nil }
+    var tracking: Bool { descriptor != nil && events?.isValid == true }
     var onChange: (([String]?) -> Void)?
 
     init(_ url: URL, queue: DispatchQueue = .global(qos: .userInitiated)) {
@@ -83,8 +100,15 @@ final class DirectoryWatch: @unchecked Sendable {
             && !path.contains("/Library/CloudStorage/") && !path.contains("/Library/Mobile Documents/")
     }
 
-    func beginScan() async {
-        guard !Task.isCancelled else { return }
+    /// Open on the I/O queue immediately, even while AppKit is building a
+    /// new window. A reader can wait for the watch without waiting for the
+    /// main actor. Only the current request can publish the resulting stamp.
+    struct Scan: Sendable {
+        let connection: Task<DirectoryWatch.Connection, Never>
+        let accept: @MainActor @Sendable (DirectoryWatch.Connection) -> Void
+    }
+
+    func prepareScan() -> Scan {
         generation &+= 1
         let current = generation
         stamp = nil
@@ -92,21 +116,28 @@ final class DirectoryWatch: @unchecked Sendable {
         // a scan. Share the open and let only the latest scan publish it.
         let opening =
             pending
-            ?? Task { [path, descriptor, queue, weak self] in
+            ?? Task.detached(priority: .userInitiated) { [path, descriptor, queue, weak self] in
                 await DirectoryWatch.connect(
                     path, using: descriptor, stamp: Self.canCache(path), on: queue
                 ) { [weak self] in self?.onChange?(nil) }
             }
         pending = opening
-        let ready = await opening.value
-        guard generation == current else { return }
-        pending = nil
+        return Scan(connection: opening) { [weak self] ready in
+            guard let self, self.generation == current else { return }
+            self.pending = nil
+            guard !Task.isCancelled else { return }
+            self.descriptor = ready.watch
+            self.stamp = ready.stamp
+        }
+    }
+
+    func beginScan() async {
         guard !Task.isCancelled else { return }
-        descriptor = ready.watch
-        stamp = ready.stamp
+        let scan = prepareScan()
+        scan.accept(await scan.connection.value)
     }
     var reusable: Bool {
-        guard descriptor != nil, events?.isValid == true, let stamp else { return false }
+        guard tracking, let stamp else { return false }
         return DirectoryWatch.Stamp(path) == stamp
     }
 }
@@ -176,13 +207,14 @@ final class DirectoryWatch: @unchecked Sendable {
     deinit { pressure?.cancel() }
 
     typealias ReadPreview =
-        @Sendable (FileIndex, URL, Bool, Int) async throws -> (preview: FolderPreview, listing: [Entry]?)
+        @Sendable (FileIndex, URL, Bool, Int, FileIndex.NameOrder?) async throws
+        -> (preview: FolderPreview, listing: [Entry]?)
 
     /// Reuse a single direct scan for the inspector and a subsequent open.
     /// Any change during the read disqualifies it from history.
     func preview(
         _ entry: Entry, pane: Pane, retry: Bool = true,
-        using load: @escaping ReadPreview = { try $0.preparePreview($1, hidden: $2, limit: $3) }
+        using load: @escaping ReadPreview = { try $0.preparePreview($1, hidden: $2, limit: $3, nameOrder: $4) }
     ) async -> FolderPreview? {
         let url = entry.url
         let key = Key(pane, destination: url)
@@ -219,10 +251,13 @@ final class DirectoryWatch: @unchecked Sendable {
         let limit = min(rowLimit, 60_000)
         let index = FileIndex()
         let read = Task.detached(priority: .utility) { () throws -> (FolderPreview, [Entry]?, FolderInventory?) in
-            let result = try await load(index, url, key.hidden, limit)
+            let nameOrder: FileIndex.NameOrder? = key.order == .name ? (key.ascending, key.foldersFirst) : nil
+            let result = try await load(index, url, key.hidden, limit, nameOrder)
             guard let entries = result.listing else { return (result.preview, nil, nil) }
             try Task.checkCancellation()
-            let sorted = key.order.sorted(entries, ascending: key.ascending, foldersFirst: key.foldersFirst)
+            let sorted =
+                nameOrder != nil
+                ? entries : key.order.sorted(entries, ascending: key.ascending, foldersFirst: key.foldersFirst)
             try Task.checkCancellation()
             let inventory = FolderInventory(entries: sorted, include: SizePolicy.automatic)
             let preview = FolderPreview(

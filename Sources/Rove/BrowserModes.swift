@@ -26,10 +26,7 @@ struct GalleryBrowser: View {
             Rule()
             FileGrid(pane: pane, strip: true).frame(height: 130)
         }.onChange(of: pane.revision, initial: true) { _, _ in
-            if !pane.rows.isEmpty && pane.selection.isEmpty {
-                pane.selection = IndexSet(integer: 0)
-                pane.reveal &+= 1
-            }
+            pane.selectGalleryItemIfNeeded()
         }
     }
 }
@@ -71,15 +68,10 @@ private struct FileStage: View {
             let side = max(128, min(2048, ceil(max(geo.size.width, geo.size.height) * scale / 256) * 128))
             let value = displayed?.0 == entry ? displayed?.1 : Icons.cachedThumbnail(entry, size: side)
             VStack(spacing: 9) {
-                Image(
-                    nsImage: value
-                        ?? Icons.icon(
-                            entry.url, folder: entry.isDirectory, detailed: !Icons.isImage(entry),
-                            modified: entry.modified)
-                )
-                .resizable().interpolation(.high).scaledToFit()
-                .frame(maxWidth: value == nil && !Icons.isImage(entry) ? 160 : .infinity, maxHeight: .infinity)
-                .allowsHitTesting(false)
+                FileArtwork(entry, detailed: !Icons.isImage(entry), thumbnail: value)
+                    .scaledToFit()
+                    .frame(maxWidth: value == nil && !Icons.isImage(entry) ? 160 : .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false)
                 if geo.size.height > 100 {
                     Text(entry.label(hideExtensions: Preferences.shared.hideExtensions))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)

@@ -133,19 +133,19 @@ struct GalleryView: View {
             }
             Text(fileSize(item.size)).font(.system(size: 12)).foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            Tool("rotate.right", "Rotate view   R") {
+            Tool("rotate.right", "Rotate view", shortcut: "R") {
                 gallery.rotation = (gallery.rotation + 90) % 360
                 gallery.adjust(to: 1)
             }
-            Tool("minus.magnifyingglass", "Zoom out   −") { gallery.adjust(to: gallery.zoom / 1.4) }
+            Tool("minus.magnifyingglass", "Zoom out", shortcut: "−") { gallery.adjust(to: gallery.zoom / 1.4) }
                 .disabled(gallery.zoom <= 1)
             Button(gallery.zoom == 1 ? "Fit" : String(format: "%.1f×", gallery.zoom)) {
                 gallery.adjust(to: 1)
-            }.buttonStyle(.plain).frame(width: 38).help("Fit to window   0")
-            Tool("plus.magnifyingglass", "Zoom in   +") { gallery.adjust(to: gallery.zoom * 1.4) }
+            }.buttonStyle(.plain).frame(width: 38).toolHelp("Fit to window", shortcut: "0")
+            Tool("plus.magnifyingglass", "Zoom in", shortcut: "+") { gallery.adjust(to: gallery.zoom * 1.4) }
                 .disabled(gallery.zoom >= 8)
-            Tool("arrow.up.left.and.arrow.down.right", "Full screen   F") { gallery.fullScreen() }
-            Tool("xmark.circle.fill", "Close   Space or Esc", size: 18) { gallery.close() }
+            Tool("arrow.up.left.and.arrow.down.right", "Full screen", shortcut: "F") { gallery.fullScreen() }
+            Tool("xmark.circle.fill", "Close image viewer", shortcut: "Space", size: 18) { gallery.close() }
         }.padding(.horizontal, 15).frame(height: 50)
             .background(
                 LinearGradient(
@@ -155,21 +155,28 @@ struct GalleryView: View {
 
     private var transport: some View {
         HStack(spacing: 6) {
-            Tool("rectangle.grid.1x2", "Filmstrip   T", active: gallery.filmstrip) {
+            Tool(
+                "rectangle.grid.1x2", gallery.filmstrip ? "Hide filmstrip" : "Show filmstrip", shortcut: "T",
+                active: gallery.filmstrip
+            ) {
                 gallery.filmstrip.toggle()
                 gallery.revealControls()
             }
-            Tool("shuffle", "Shuffle   S", active: gallery.shuffled) {
+            Tool(
+                "shuffle", gallery.shuffled ? "Stop shuffling" : "Shuffle images", shortcut: "S",
+                active: gallery.shuffled
+            ) {
                 gallery.toggleShuffle()
                 gallery.revealControls()
             }.disabled(gallery.entries.count < 2)
             Divider().frame(height: 16).padding(.horizontal, 4)
-            Tool("chevron.left", "Previous   ←") { gallery.step(-1) }
+            Tool("chevron.left", "Previous image", shortcut: "←") { gallery.step(-1) }
             Tool(
-                gallery.playing ? "pause.fill" : "play.fill", gallery.playing ? "Pause   P" : "Play slideshow   P",
+                gallery.playing ? "pause.fill" : "play.fill", gallery.playing ? "Pause slideshow" : "Play slideshow",
+                shortcut: "P",
                 size: 16, width: 35
             ) { gallery.togglePlayback() }.disabled(gallery.entries.count < 2)
-            Tool("chevron.right", "Next   →") { gallery.step(1) }
+            Tool("chevron.right", "Next image", shortcut: "→") { gallery.step(1) }
             Text("\(gallery.index + 1) / \(gallery.entries.count)").font(.system(size: 12.5))
                 .monospacedDigit().padding(.horizontal, 6)
             Divider().frame(height: 16).padding(.horizontal, 4)
@@ -190,7 +197,8 @@ struct GalleryView: View {
                     Text("\(gallery.interval)s")
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }.frame(height: 26).font(.system(size: 13))
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Slideshow timing")
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().toolHelp(
+                "Slideshow timing", detail: "Set the slide duration and looping")
         }
         .padding(.horizontal, 15).frame(height: 46)
         .navigationSurface(.black.opacity(0.77), radius: 30)

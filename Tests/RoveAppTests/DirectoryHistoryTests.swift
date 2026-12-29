@@ -49,6 +49,28 @@ final class DirectoryHistoryTests: XCTestCase {
         try await eventually { !p.loading && p.firstSelected?.id == self.file.path }
         XCTAssertEqual(p.firstSelected?.size, 31)
     }
+    @MainActor func testWatchRebindsWhenFolderIsReplacedAtSamePath() async throws {
+        let first = await DirectoryWatch.connect(child.path, stamp: true) {}
+        let original = try XCTUnwrap(first.watch)
+        XCTAssertNotNil(first.stamp)
+        let unchanged = await DirectoryWatch.connect(child.path, using: original, stamp: true) {}
+        XCTAssertTrue(unchanged.watch === original)
+        try FileManager.default.moveItem(at: child, to: root.appendingPathComponent("Previous"))
+        let missing = await DirectoryWatch.connect(child.path, using: original, stamp: true) {}
+        XCTAssertNil(missing.watch)
+        XCTAssertNil(missing.stamp)
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: false)
+        var received = false
+        let live = await DirectoryWatch.connect(child.path, using: original, stamp: true) { received = true }
+        let replacement = try XCTUnwrap(live.watch)
+        defer { withExtendedLifetime(replacement) {} }
+        XCTAssertFalse(replacement === original)
+        XCTAssertNotNil(live.stamp)
+        XCTAssertNotEqual(first.stamp?.inode, live.stamp?.inode)
+        try Data().write(to: file)
+        try await eventually { received }
+    }
+
     @MainActor func testDirectoryReplacementAndHiddenStateNeverReuseOldRows() async throws {
         let w = try await ready()
         let p = w.pane
@@ -141,8 +163,8 @@ final class DirectoryHistoryTests: XCTestCase {
         let history = w.library.history
         let entry = try XCTUnwrap(p.firstSelected)
         let file = self.file
-        let result = await history.preview(entry, pane: p) { index, url, hidden, limit in
-            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
+        let result = await history.preview(entry, pane: p) { index, url, hidden, limit, order in
+            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit, nameOrder: order)
             if snapshot.preview.directBytes == 31 {
                 // Invalidate after the read but before its original result
                 // can be installed, without depending on FSEvents timing.
@@ -165,8 +187,8 @@ final class DirectoryHistoryTests: XCTestCase {
         let history = w.library.history
         let entry = try XCTUnwrap(p.firstSelected)
         let file = self.file
-        let sample = await history.preview(entry, pane: p) { index, url, hidden, limit in
-            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
+        let sample = await history.preview(entry, pane: p) { index, url, hidden, limit, order in
+            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit, nameOrder: order)
             let count = Int(snapshot.preview.directBytes)
             // Change the contents during both attempts. A third preload
             // would install an unverified snapshot in directory history.
@@ -186,8 +208,8 @@ final class DirectoryHistoryTests: XCTestCase {
         defer { p.leave() }
         let history = w.library.history
         let entry = try XCTUnwrap(p.firstSelected)
-        let cancelled = await history.preview(entry, pane: p) { index, url, hidden, limit in
-            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit)
+        let cancelled = await history.preview(entry, pane: p) { index, url, hidden, limit, order in
+            let snapshot = try index.preparePreview(url, hidden: hidden, limit: limit, nameOrder: order)
             await MainActor.run {
                 p.selection = []
                 history.invalidate(url.path)

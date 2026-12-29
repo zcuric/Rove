@@ -37,7 +37,7 @@ struct AssistantView: View {
                     Text("Inspect Folder").font(.system(size: 17, weight: .semibold))
                     Spacer()
                     Tool("arrow.clockwise", "Rescan for installed tools", size: 13) { w.catalog.refresh() }
-                    Tool("xmark", "Cancel   Esc", size: 13) { close() }
+                    Tool("xmark", "Cancel", shortcut: "Esc", size: 13) { close() }
                 }
                 HStack(spacing: 8) {
                     Image(systemName: "folder.fill").foregroundStyle(Color.tint)
@@ -106,7 +106,7 @@ struct AssistantView: View {
                         start()
                     }.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: [.command])
                         .disabled(tool == nil || question.utf8.count > 16_384 || question.contains("\0"))
-                        .help("Start   ⌘↩")
+                        .toolHelp("Start", shortcut: "⌘↩")
                 }
             }.padding(22).frame(width: 535).background(Color.canvas, in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.line))

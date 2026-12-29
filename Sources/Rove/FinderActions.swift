@@ -334,8 +334,8 @@ private struct ItemInformation: View {
         Form {
             Section {
                 HStack(spacing: 12) {
-                    Image(nsImage: Icons.icon(urls[0], folder: facts?.folders.first == urls[0]))
-                        .resizable().scaledToFit().frame(width: 46, height: 46)
+                    FileArtwork(urls[0], folder: facts?.folders.first == urls[0]).scaledToFit().frame(
+                        width: 46, height: 46)
                     Text(title).font(.title3.bold()).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
                     Spacer()
                     Button {

@@ -390,6 +390,10 @@ enum Action: String, CaseIterable {
 @MainActor extension Workspace {
     func label(_ action: Action) -> String {
         switch action {
+        case .inspector: return inspector ? "Hide Inspector" : "Show Inspector"
+        case .sidebar: return sidebar ? "Hide Sidebar" : "Show Sidebar"
+        case .shelf: return shelfVisible ? "Hide Transfer Shelf" : "Show Transfer Shelf"
+        case .hidden: return pane.hidden ? "Hide Hidden Files" : "Show Hidden Files"
         case .verticalTabs: return verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs"
         case .openSide where page.right == nil: return "Open to the Right"
         case .stack: return page.right != nil && page.stacked ? "Close Stacked Split" : action.rawValue

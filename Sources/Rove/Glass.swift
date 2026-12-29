@@ -42,10 +42,31 @@ private struct NavigationSurface: ViewModifier {
     let interactive: Bool
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if #available(macOS 26, *), enabled {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        if #available(macOS 26, *) {
+            // Preserve the live field editor when style or transparency changes.
+            let effect: Glass = interactive ? .regular.interactive() : .regular
+            content.background(enabled ? .clear : fallback, in: shape)
+                .glassEffect(enabled ? effect : .identity, in: shape)
         } else {
             content.background(fallback, in: shape)
+        }
+    }
+}
+
+/// Put the material on the finished tab so the container always draws
+/// the icon, label and close button above the blur. The sidebar itself is
+/// already glass, so vertical tabs use a plain selection there.
+struct TabSurface: ViewModifier {
+    @Environment(\.roveGlass) private var glass
+    let selected: Bool
+    let inSidebar: Bool
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        if #available(macOS 26, *), glass, !inSidebar {
+            content.glassEffect(selected ? .regular.interactive() : .identity, in: shape)
+        } else {
+            let fill = glass ? Color.chosen : Color(nsColor: .pair(0xffffff, 0x303238))
+            content.background(selected ? fill : .clear, in: shape)
         }
     }
 }

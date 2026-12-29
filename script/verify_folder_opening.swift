@@ -1,4 +1,5 @@
 // Run from the repository root after building. Needs existing Accessibility access.
+// Use --previews to test Space and Markdown. Leave the keyboard and mouse idle during the check.
 // Launch Services targets a temporary app explicitly. Never set the default handler.
 import AppKit
 import ScreenCaptureKit
@@ -10,6 +11,8 @@ enum CheckError: Error {
     case differentProcess, defaultChanged, quitFailed, unexpectedArchitecture
     case screenRecordingRequired, hiddenFlagUnavailable
     case blankCells([String])
+    case badFixture
+    case interrupted(String)
 }
 
 func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -53,6 +56,211 @@ func codesign(_ arguments: [String]) throws {
     UserDefaults.standard.synchronize()
 }
 
+@MainActor func postKey(
+    to app: NSRunningApplication, _ code: CGKeyCode, _ flags: CGEventFlags = [], character: String? = nil
+) async throws {
+    guard !app.isTerminated else { throw CheckError.differentProcess }
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+            throw CheckError.timeout("key event")
+        }
+        event.flags = flags
+        if let character {
+            let bytes = Array(character.utf16)
+            event.keyboardSetUnicodeString(stringLength: bytes.count, unicodeString: bytes)
+        }
+        event.postToPid(app.processIdentifier)
+    }
+    try await Task.sleep(for: .milliseconds(150))
+}
+
+/// Use a fresh domain so Rove can save and restore its Markdown setting
+/// normally. Command-line overrides would prevent the picker from changing it.
+@MainActor func preparePreviews(_ folder: URL, domain: String) throws {
+    UserDefaults.standard.setPersistentDomain(
+        [
+            "browserMode": "list", "previewDocuments": true, "formatMarkdown": true, "systemQuickLook": false,
+            "hideExtensions": false, "hidden": false, "inspector": false, "rememberFolderViews": false,
+        ], forName: domain)
+    UserDefaults.standard.synchronize()
+    let note = "# Field notes\n\nA **quick look** at the coast.\n"
+    try Data(note.utf8).write(to: folder.appendingPathComponent("01 Field notes.md"))
+    try Data([0, 2, 12, 75, 33, 45, 38]).write(to: folder.appendingPathComponent("02 Dataset.roveunknown"))
+    try Data(#"{\rtf1\ansi A small {\b RTF} note.}"#.utf8).write(to: folder.appendingPathComponent("03 Traveler.rtf"))
+
+    guard
+        let bitmap = CGContext(
+            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw CheckError.badFixture }
+    bitmap.setFillColor(red: 0.1, green: 0.4, blue: 0.7, alpha: 1)
+    bitmap.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+    guard let image = bitmap.makeImage(),
+        let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { throw CheckError.badFixture }
+    try png.write(to: folder.appendingPathComponent("04 Blue.png"))
+
+    var box = CGRect(x: 0, y: 0, width: 240, height: 320)
+    guard let pdf = CGContext(folder.appendingPathComponent("05 Pages.pdf") as CFURL, mediaBox: &box, nil)
+    else { throw CheckError.badFixture }
+    for shade: CGFloat in [0.25, 0.75] {
+        pdf.beginPDFPage(nil)
+        pdf.setFillColor(gray: shade, alpha: 1)
+        pdf.fill(box.insetBy(dx: 20, dy: 20))
+        pdf.endPDFPage()
+    }
+    pdf.closePDF()
+}
+
+@MainActor func checkPreviews(_ app: NSRunningApplication, browser: AXUIElement, in window: AXUIElement) async throws {
+    func children(_ element: AXUIElement) -> [AXUIElement] {
+        attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+    }
+    func matches(_ element: AXUIElement, _ role: String) -> Bool {
+        attribute(element, kAXRoleAttribute) as? String == role
+    }
+    func find(_ roles: [String], _ label: String, in element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+        guard depth < 24 else { return nil }
+        if let role = attribute(element, kAXRoleAttribute) as? String, roles.contains(role) {
+            for key in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                if let value = attribute(element, key) as? String, value.contains(label) { return element }
+            }
+        }
+        for child in children(element) {
+            if let match = find(roles, label, in: child, depth: depth + 1) { return match }
+        }
+        return nil
+    }
+    func reading() -> Bool { find([kAXButtonRole], "Close preview", in: window) != nil }
+    func text(_ value: String) -> Bool { find([kAXTextAreaRole], value, in: window) != nil }
+    func panel() -> AXUIElement? {
+        let windows = attribute(browser, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return windows.first {
+            !CFEqual($0, window) && attribute($0, kAXTitleAttribute) as? String == "Quick Look"
+        }
+    }
+
+    // Never redirect input or bring the app back to the front. Detect
+    // physical input by event counts without recording the keys themselves.
+    func inputCounts() -> [UInt32] {
+        [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel].map {
+            CGEventSource.counterForEventType(.hidSystemState, eventType: $0)
+        }
+    }
+    let initial = inputCounts()
+    func ensureActive() throws {
+        guard !app.isTerminated, app.isActive,
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+        else { throw CheckError.interrupted("Test app lost focus") }
+        guard inputCounts() == initial, NSEvent.pressedMouseButtons == 0 else {
+            throw CheckError.interrupted("Keyboard or mouse input")
+        }
+    }
+    func verifyTarget(_ expected: AXUIElement) throws {
+        try ensureActive()
+        guard let focused = attribute(browser, kAXFocusedWindowAttribute), CFEqual(focused, expected),
+            matches(expected, kAXWindowRole), attribute(expected, kAXModalAttribute) as? Bool != true,
+            attribute(expected, kAXSubroleAttribute) as? String != kAXSystemDialogSubrole,
+            !children(expected).contains(where: { matches($0, kAXSheetRole) })
+        else { throw CheckError.interrupted("Unexpected window or modal dialog") }
+    }
+    func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], character: String? = nil, in target: AXUIElement? = nil)
+        async throws
+    {
+        try verifyTarget(target ?? window)
+        try await postKey(to: app, code, flags, character: character)
+    }
+    func wait(_ title: String, for condition: () -> Bool) async throws {
+        for _ in 0..<40 {
+            try ensureActive()
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw CheckError.timeout(title)
+    }
+    func press(_ title: String) throws {
+        guard let control = find([kAXRadioButtonRole, kAXButtonRole, kAXCheckBoxRole], title, in: window) else {
+            throw CheckError.timeout("Missing Markdown control " + title)
+        }
+        try verifyTarget(window)
+        guard AXUIElementPerformAction(control, kAXPressAction as CFString) == .success else {
+            throw CheckError.timeout("Cannot press " + title)
+        }
+    }
+    func closePanel(_ name: String) async throws {
+        try await wait("Quick Look for " + name) {
+            guard let quickLook = panel(), let focused = attribute(browser, kAXFocusedWindowAttribute) else {
+                return false
+            }
+            return CFEqual(focused, quickLook) && !reading()
+        }
+        guard let quickLook = panel() else { throw CheckError.interrupted("Quick Look already closed") }
+        try await key(49, in: quickLook)
+        try await wait("Close Quick Look for " + name) {
+            guard let focused = attribute(browser, kAXFocusedWindowAttribute) else { return false }
+            return CFEqual(focused, window) && panel() == nil
+        }
+    }
+
+    try await wait("Preview fixtures") {
+        find([kAXStaticTextRole, kAXCellRole], "01 Field notes.md", in: window) != nil
+    }
+    try await key(125)
+    for (mode, code) in [("List", 19), ("Icons", 18), ("Columns", 20), ("Gallery", 21)] {
+        let horizontal = mode == "Icons" || mode == "Gallery"
+        try await key(CGKeyCode(code), .maskCommand)
+        try await key(49)
+        try await wait(mode + " formatted preview") { reading() && text("quick look") && !text("**quick look**") }
+        try press("Source")
+        try await wait(mode + " Markdown source") { reading() && text("**quick look**") }
+        try await key(49)
+        try await wait(mode + " close source") { !reading() }
+        try await key(49)
+        try await wait(mode + " remembered source") { reading() && text("**quick look**") }
+        try press("Formatted")
+        try await wait(mode + " restore formatted") { reading() && text("quick look") && !text("**quick look**") }
+        try await key(49)
+        try await wait(mode + " close reader") { !reading() }
+        try await key(horizontal ? 124 : 125)
+        try await key(49)
+        try await closePanel(mode + " unknown file")
+        try await key(horizontal ? 123 : 126)
+        print("Verified Markdown, Space and native Quick Look in " + mode)
+    }
+
+    try await key(19, .maskCommand)
+    try await key(49)
+    try await wait("Open reader for handoff") { reading() }
+    try await key(125)
+    try await closePanel("reader handoff")
+    try await key(125)
+    try await key(49)
+    try await closePanel("RTF")
+    try await key(125)
+    try await key(49)
+    try await wait("Photo viewer") { find([kAXButtonRole], "filmstrip", in: window) != nil }
+    try await key(49)
+    try await wait("Close photo viewer") { find([kAXButtonRole], "filmstrip", in: window) == nil }
+    try await key(125)
+    try await key(49)
+    try await wait("PDF page 1") { reading() && find([kAXStaticTextRole], "Page 1 of 2", in: window) != nil }
+    try await key(124)
+    try await wait("PDF page 2") { find([kAXStaticTextRole], "Page 2 of 2", in: window) != nil }
+    try await key(49)
+    try await wait("Close PDF") { !reading() }
+    try await key(3, .maskCommand)
+    for (code, letter) in [(3, "f"), (34, "i"), (14, "e"), (37, "l"), (2, "d"), (49, " "), (45, "n")] {
+        try await key(CGKeyCode(code), character: letter)
+    }
+    try await wait("Space inside a query") { find([kAXTextFieldRole], "field n", in: window) != nil }
+    try await key(125)
+    try await key(49)
+    try await wait("Space on a search result") { reading() && text("quick look") }
+    try await key(49)
+    try await wait("Close search result") { !reading() }
+    print("Verified reader handoff, RTF, photo viewer, PDF paging and search.")
+}
+
 @available(macOS 14, *)
 @MainActor func checkHidden(_ app: NSRunningApplication, in window: AXUIElement) async throws {
     func elements(_ view: AXUIElement, _ key: String = kAXChildrenAttribute) -> [AXUIElement] {
@@ -72,19 +280,7 @@ func codesign(_ arguments: [String]) throws {
         return rect
     }
     func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], character: String? = nil) async throws {
-        guard !app.isTerminated else { throw CheckError.differentProcess }
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
-                throw CheckError.timeout("key event")
-            }
-            event.flags = flags
-            if let character {
-                let bytes = Array(character.utf16)
-                event.keyboardSetUnicodeString(stringLength: bytes.count, unicodeString: bytes)
-            }
-            event.postToPid(app.processIdentifier)
-        }
-        try await Task.sleep(for: .milliseconds(150))
+        try await postKey(to: app, code, flags, character: character)
     }
     func lists(_ count: Int) async throws -> [AXUIElement] {
         for _ in 0..<50 {
@@ -192,7 +388,9 @@ func codesign(_ arguments: [String]) throws {
     let args = CommandLine.arguments.dropFirst()
     let intel = args.contains("--intel")
     let hidden = args.contains("--hidden")
-    let paths = args.filter { $0 != "--intel" && $0 != "--hidden" }
+    let previews = args.contains("--previews")
+    guard !(previews && hidden) else { throw CheckError.usage }
+    let paths = args.filter { $0 != "--intel" && $0 != "--hidden" && $0 != "--previews" }
     guard paths.count <= 1, paths.first?.hasPrefix("--") != true else { throw CheckError.usage }
     guard AXIsProcessTrusted() else { throw CheckError.accessibilityRequired }
     guard !hidden || CGPreflightScreenCaptureAccess() else { throw CheckError.screenRecordingRequired }
@@ -231,7 +429,9 @@ func codesign(_ arguments: [String]) throws {
     try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist)
     try codesign(["--force", "--sign", "-", "--timestamp=none", bundle.path])
 
-    let names = hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
+    let names =
+        previews
+        ? ["Preview fixtures"] : hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
     let destinations = try names.map { name in
         let url = temp.appendingPathComponent(name, isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
@@ -240,9 +440,13 @@ func codesign(_ arguments: [String]) throws {
     let config = NSWorkspace.OpenConfiguration()
     if intel { config.architecture = CPU_TYPE_X86_64 }
     config.arguments = [
-        "-startup", "Choose folder…", "-startPath", temp.path, "-showStorage", "NO",
+        "-startup", "Choose folder…", "-startPath", previews ? destinations[0].path : temp.path, "-showStorage", "NO",
         "-bookmarks", "<>", "-rememberRecent", "NO", "-rememberShelf", "NO",
     ]
+    if previews {
+        try preparePreviews(destinations[0], domain: id)
+        config.arguments += ["-AppleLanguages", "(en)"]
+    }
     let instance: NSRunningApplication
     if hidden {
         try prepareSplit(destinations, domain: id)
@@ -282,7 +486,9 @@ func codesign(_ arguments: [String]) throws {
     }
     var failure: Error?
     do {
-        if hidden {
+        if previews {
+            try await checkPreviews(instance, browser: browser, in: expect(destinations[0]))
+        } else if hidden {
             guard #available(macOS 14, *) else { throw CheckError.usage }
             try await checkHidden(instance, in: expect(destinations[1]))
         } else {

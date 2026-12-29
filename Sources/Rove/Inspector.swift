@@ -9,10 +9,10 @@ struct Inspector: View {
             HStack {
                 Text("Inspector").font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Tool("eye", "Quick Look   Space", size: 14, width: 25) {
+                Tool("eye", "Quick Look", shortcut: Action.preview.hint, size: 14, width: 25) {
                     w.quickLook()
                 }
-                Tool("link", "Copy path   ⌥⌘C", size: 14, width: 25) { w.perform(.copyPath) }
+                Tool("link", "Copy Path", shortcut: Action.copyPath.hint, size: 14, width: 25) { w.perform(.copyPath) }
             }.padding(.horizontal, 17).frame(height: 46)
             Rule()
             ScrollView {
@@ -31,8 +31,7 @@ struct Inspector: View {
         return VStack(spacing: 12) {
             ZStack {
                 ForEach(Array(sample.enumerated()), id: \.offset) { i, item in
-                    Image(nsImage: Icons.icon(item.url, folder: item.isDirectory))
-                        .resizable().scaledToFit().frame(width: 96, height: 96)
+                    FileArtwork(item).scaledToFit().frame(width: 96, height: 96)
                         .rotationEffect(.degrees(Double(i - 1) * 12)).offset(x: CGFloat(i - 1) * 24)
                 }
             }.frame(height: 135).padding(.top, 16)
@@ -66,7 +65,7 @@ struct InspectorPreview {
     var children: FolderPreview?
     var createdAt: Date?
     var modifiedAt: Date?
-    var text: String?
+    var excerpt: ReadableText?
     var tags = [String]()
 
     func matching(_ current: Subject) -> Self? {
@@ -109,20 +108,20 @@ private struct Details: View {
                 Button {
                     w.quickLook()
                 } label: {
-                    if let text = preview?.text {
-                        Text(text).font(.system(size: 10, design: .monospaced)).multilineTextAlignment(.leading)
+                    if let excerpt = preview?.excerpt {
+                        snippet(excerpt).multilineTextAlignment(.leading)
                             .lineLimit(13).padding(10).frame(
                                 maxWidth: .infinity, minHeight: 140, maxHeight: 175, alignment: .topLeading
                             )
                             .clipped().background(Color.canvas, in: RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.line)).padding(.top, 20)
                     } else {
-                        Image(
-                            nsImage: thumbnail ?? cached
-                                ?? Icons.icon(
-                                    url, folder: folder, detailed: !photo, modified: entry?.modified)
+                        FileArtwork(
+                            url, folder: folder, detailed: !photo, modified: entry?.modified ?? preview?.modifiedAt,
+                            local: entry.map { !$0.dataless } ?? (preview?.modifiedAt != nil),
+                            thumbnail: thumbnail ?? cached
                         )
-                        .resizable().interpolation(.high).scaledToFit()
+                        .scaledToFit()
                         .frame(maxWidth: .infinity).frame(height: photo || thumbnail != nil ? 171 : 144)
                         .padding(.top, 20).shadow(color: .black.opacity(0.12), radius: 5, y: 4)
                     }
@@ -176,7 +175,7 @@ private struct Details: View {
                         if tags.count > 2 { Text("+\(tags.count - 2)").foregroundStyle(Color.muted) }
                     }
                     Spacer(minLength: 0)
-                    Tool("info.circle", "Get Info   " + Action.info.hint, size: 13, width: 20) { w.showInfo() }
+                    Tool("info.circle", "Get Info", shortcut: Action.info.hint, size: 13, width: 20) { w.showInfo() }
                     Tool("square.and.arrow.up", "Share", size: 13, width: 20) { w.shareItems() }
                 }.font(.system(size: 12)).padding(.top, 12)
             }
@@ -193,7 +192,7 @@ private struct Details: View {
                         w.open(child)
                     } label: {
                         HStack(spacing: 8) {
-                            Image(nsImage: Icons.icon(child.url, folder: child.isDirectory)).resizable().frame(
+                            FileArtwork(child).frame(
                                 width: 20, height: 20)
                             Text(child.name).font(.system(size: 12.5)).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 0)
@@ -251,6 +250,13 @@ private struct Details: View {
         }
     }
 
+    private func snippet(_ excerpt: ReadableText) -> Text {
+        if w.preferences.formatMarkdown, let markdown = excerpt.markdown {
+            return Text(AttributedString(markdown.attributedString(size: 10.5)))
+        }
+        return Text(verbatim: excerpt.text).font(.system(size: 10, design: .monospaced))
+    }
+
     private func load() async {
         guard !Task.isCancelled, entry?.dataless != true else { return }
         var next = preview ?? InspectorPreview(subject: subject)
@@ -281,7 +287,7 @@ private struct Details: View {
             var keys: Set<URLResourceKey> = [.creationDateKey, .contentModificationDateKey]
             if loadTags { keys.insert(.tagNamesKey) }
             let resource = try? url.resourceValues(forKeys: keys)
-            var excerpt: String?
+            var excerpt: ReadableText?
             if let entry, !showChildren, !staged {
                 excerpt = await DocumentReader.excerpt(entry)
             }
@@ -293,7 +299,7 @@ private struct Details: View {
             work.cancel()
         }
         guard !Task.isCancelled, let result else { return }
-        (next.createdAt, next.modifiedAt, next.text, next.tags) = result
+        (next.createdAt, next.modifiedAt, next.excerpt, next.tags) = result
         loaded = next
         if showChildren, let entry {
             let preview = await w.library.history.preview(entry, pane: pane)
@@ -302,7 +308,9 @@ private struct Details: View {
             loaded = next
         }
         if hasStage { return }
-        if let entry, !folder, !photo, next.text == nil {
+        // If a bounded text read declined a Markdown file, keep its icon.
+        // Asking a thumbnail provider could fetch the whole document.
+        if let entry, !folder, !photo, next.excerpt == nil, DocumentFormat(entry) != .markdown {
             next.thumbnail = await Icons.thumbnail(entry, size: 256)
             guard !Task.isCancelled else { return }
             loaded = next

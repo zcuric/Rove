@@ -22,11 +22,10 @@ final class WindowTests: XCTestCase {
         let size = NSSize(width: 1050, height: 630)
         let window = RoveWindow(
             contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
-            styleMask: [.borderless], backing: .buffered, defer: false)
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.workspace = w
+        window.attach(w)
         window.contentView = w.makeContent(size)
-        w.window = window
         window.orderBack(nil)
         defer {
             window.orderOut(nil)
@@ -85,12 +84,11 @@ final class WindowTests: XCTestCase {
         let view = w.makeContent(size)
         let window = RoveWindow(
             contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.workspace = w
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.attach(w)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = view
-        w.window = window
         window.orderBack(nil)
         defer {
             window.orderOut(nil)
@@ -99,10 +97,12 @@ final class WindowTests: XCTestCase {
         }
         func shot(_ label: String) async throws {
             try await Task.sleep(for: .milliseconds(150))
-            view.layoutSubtreeIfNeeded()
-            view.displayIfNeeded()
-            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
+            // The titlebar is a sibling of the browser content.
+            let surface = try XCTUnwrap(view.superview)
+            surface.layoutSubtreeIfNeeded()
+            surface.displayIfNeeded()
+            let bitmap = try XCTUnwrap(surface.bitmapImageRepForCachingDisplay(in: surface.bounds))
+            surface.cacheDisplay(in: surface.bounds, to: bitmap)
             let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             try data.write(to: images.appendingPathComponent(label + ".png"))
         }

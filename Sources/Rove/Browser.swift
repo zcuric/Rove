@@ -328,7 +328,7 @@ final class Pane: Identifiable {
         DispatchQueue.main.async { [weak self] in
             if let self, self.displayed, let owner = self.owner, owner.pane === self,
                 let view = self.listView, let window = view.window, window.attachedSheet == nil,
-                !owner.palette.visible, owner.gallery == nil, owner.reader == nil, owner.assistant == nil
+                !owner.paletteVisible, owner.gallery == nil, owner.reader == nil, owner.assistant == nil
             {
                 window.makeFirstResponder(view)
             }
@@ -350,7 +350,8 @@ final class Pane: Identifiable {
         return issue.localizedDescription
     }
 
-    func start() {
+    func start(delivery: SearchDelivery? = nil) {
+        guard !displayed else { return }
         displayed = true
         owner?.sizes.observe(id) { [weak self] path in
             guard let self, self.viewport.contains(path) else { return }
@@ -360,12 +361,21 @@ final class Pane: Identifiable {
         let first = watcher == nil
         if first { watch() }
         if needsRefresh || first {
-            reload(reset: first && rows.isEmpty, invalidate: needsRefresh, select: pendingSelection)
+            reload(reset: first && rows.isEmpty, invalidate: needsRefresh, select: pendingSelection, delivery: delivery)
             needsRefresh = false
             pendingSelection = nil
         } else {
+            // The retained Gallery view may have neither remounted nor
+            // received a revision after the last window closed.
+            selectGalleryItemIfNeeded()
             configureSizes()
         }
+    }
+
+    func selectGalleryItemIfNeeded() {
+        guard mode == .gallery, !rows.isEmpty, selection.isEmpty else { return }
+        selection = [0]
+        reveal &+= 1
     }
 
     func leave() {
@@ -376,6 +386,11 @@ final class Pane: Identifiable {
         owner?.sizes.untrack(id)
         sizeTimer?.cancel()
         sizeTimer = nil
+        // Stop can cancel a scan before its first snapshot, even though
+        // loading is already false by the time the tab goes away.
+        if let watcher, !searching, unfiltered == nil || !watcher.tracking {
+            needsRefresh = true
+        }
         if loading || debounce != nil || reordering != nil {
             needsRefresh = true
             debounce?.cancel()
@@ -385,6 +400,27 @@ final class Pane: Identifiable {
             sortID = UUID()
             stop()
         }
+    }
+
+    /// The last window can be reopened in place. Drop transient search,
+    /// selection and navigation state just as a restored tab would.
+    func suspendForReopen() {
+        leave()
+        pendingSelection = nil
+        selection = []
+        past.removeAll()
+        future.removeAll()
+        if searching || !query.isEmpty || !expanded.isEmpty || error != nil {
+            spot = Location(root: root)
+            expanded.removeAll()
+            outline = nil
+            ranked = nil
+            excerpts = [:]
+            rows = []
+            revision &+= 1
+            needsRefresh = true
+        }
+        scrollReset &+= 1
     }
 
     /// A hidden tab keeps its ready-to-display rows. Changes coalesce to a
@@ -789,7 +825,8 @@ final class Pane: Identifiable {
             if sort.usesTotals { scheduleSizeSort() }
             return
         }
-        let scan = cachedRoots == nil && (!location.searching || watcher?.needsWatch == true) ? watcher : nil
+        let scan =
+            cachedRoots == nil && (!location.searching || watcher?.needsWatch == true) ? watcher?.prepareScan() : nil
         let incremental = reset && typing && location.searching && !invalidate && !location.recursive
         if incremental {
             calculatingMatches = true
@@ -820,7 +857,8 @@ final class Pane: Identifiable {
         let prior = incremental && ranked != nil && excerpts.isEmpty ? rows : nil
         let priorRevision = revision
         let priorInventory = inventory
-        let update: @Sendable (SearchSnapshot, Bool, FolderOutline?) -> Void = { [weak self] snapshot, done, tree in
+        let update: @Sendable (SearchSnapshot, Bool, FolderOutline?, DirectoryWatch.Connection?) -> Void = {
+            [weak self] snapshot, done, tree, connection in
             guard !Task.isCancelled else { return }
             let sorted: [Entry]
             if let tree {
@@ -831,7 +869,7 @@ final class Pane: Identifiable {
                 sorted = snapshot.entries
             }
             // Many prefixes produce exactly the same ordered results. Compare
-            // on the worker, including metadata, before touching the live table.
+            // including metadata before touching the live table.
             let same = done && snapshot.excerpts.isEmpty && prior == sorted
             let inventory =
                 same
@@ -840,6 +878,7 @@ final class Pane: Identifiable {
             guard !Task.isCancelled else { return }
             let apply: SearchDelivery.Update = { [weak self] in
                 guard let self, self.requestID == token, self.loading else { return }
+                if let connection { scan?.accept(connection) }
                 let keep = Set(select?.map(\.path) ?? self.selected.map(\.id))
                 let nextSelection: IndexSet
                 if keep.isEmpty {
@@ -903,24 +942,39 @@ final class Pane: Identifiable {
                 Task { @MainActor in apply() }
             }
         }
+        // Broad prefixes can otherwise sit behind a window update. Narrow
+        // refinements already finish on the worker during the keyboard event.
+        if incremental, delivery != nil, scan == nil, order == .relevance,
+            prior.map({ $0.count >= 128 }) ?? true,
+            let result = index.cachedNameSearch(location.root, query: location.query, hidden: showHidden)
+        {
+            work = nil
+            update(result, true, nil, nil)
+            return
+        }
         work = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Task.isCancelled else { return }
+            let connection = await scan?.connection.value
             do {
                 try Task.checkCancellation()
-                if let scan {
-                    await scan.beginScan()
-                    try Task.checkCancellation()
-                }
                 if location.searching {
                     let result = try index.search(
                         location.root, query: location.query, hidden: showHidden,
                         recursive: location.recursive
-                    ) { update($0, false, nil) }
-                    update(result, true, nil)
+                    ) { update($0, false, nil, nil) }
+                    update(result, true, nil, connection)
                 } else {
                     func sort(_ items: [Entry]) -> [Entry] {
                         order.sorted(items, ascending: asc, foldersFirst: first, totals: totals)
                     }
-                    let items = try cachedRoots ?? sort(index.list(location.root, hidden: showHidden))
+                    let items: [Entry]
+                    if let cachedRoots {
+                        items = cachedRoots
+                    } else if order == .name {
+                        items = try index.list(location.root, hidden: showHidden, nameOrder: (asc, first))
+                    } else {
+                        items = try sort(index.list(location.root, hidden: showHidden))
+                    }
                     try Task.checkCancellation()
                     let tree =
                         folders.isEmpty
@@ -929,12 +983,13 @@ final class Pane: Identifiable {
                             roots: items, expanded: folders, previous: cachedOutline, hidden: showHidden, sort: sort)
                     update(
                         SearchSnapshot(entries: items, scanned: items.count, matched: items.count, skipped: 0), true,
-                        tree)
+                        tree, connection)
                 }
             } catch {
                 if Task.isCancelled { return }
                 await MainActor.run { [weak self] in
                     guard let self, self.requestID == token else { return }
+                    if let connection { scan?.accept(connection) }
                     self.rows = []
                     self.outline = nil
                     self.prepareSizing(FolderInventory(paths: []))

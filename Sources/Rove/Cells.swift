@@ -267,20 +267,23 @@ final class NameCell: NSTableCellView {
         }
         request?.cancel()
         let url = item.url
-        if item.isApplication {
-            request = ApplicationIcons.display(item) { [weak self] in self?.icon = $0 }
-        } else {
-            let preview = previews && Icons.isImage(item) && !item.dataless
-            let image = preview ? Icons.cachedThumbnail(item, size: 60) : nil
-            icon = image ?? Icons.icon(url, folder: item.isDirectory)
-            if preview && image == nil {
+        let preview = previews && Icons.isImage(item) && !item.dataless
+        if preview {
+            let cached = Icons.thumbnailStatus(item, size: 60)
+            icon = cached.image ?? Icons.icon(url, folder: false)
+            if cached.ready {
+                request = nil
+            } else {
                 request = Task { [weak self] in
-                    guard !Task.isCancelled, let picture = await Icons.thumbnail(item, size: 60),
-                        !Task.isCancelled
-                    else { return }
+                    guard !Task.isCancelled, let picture = await Icons.thumbnail(item, size: 60), !Task.isCancelled
+                    else {
+                        return
+                    }
                     self?.icon = picture
                 }
             }
+        } else {
+            request = Icons.display(item) { [weak self] in self?.icon = $0 }
         }
         hiddenFile = item.isHidden
         name.stringValue = item.label(hideExtensions: Preferences.shared.hideExtensions)
