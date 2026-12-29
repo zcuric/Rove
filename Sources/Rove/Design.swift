@@ -105,6 +105,10 @@ struct KeyCap: View {
 }
 
 @MainActor enum Icons {
+    private static let applicationDirectories: Set<String> = [
+        "/Applications", "/System/Applications", "/Applications/Utilities",
+        "/System/Applications/Utilities", home.path + "/Applications",
+    ]
     private static let small: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 384
@@ -115,11 +119,12 @@ struct KeyCap: View {
         // The bundled file theme maps .app to a generic binary. Ask macOS
         // for the icon of this exact bundle, even outside /Applications.
         if ext == "app" { return ApplicationIcons.icon(url.path, modified: modified) }
-        if Preferences.shared.themedIcons {
+        let applications = folder && applicationDirectories.contains(url.path)
+        if !applications && Preferences.shared.themedIcons {
             if !folder, let format = AudioFormat.identify(ext) { return AudioIcons.image(for: format) }
             if let styled = CodeIcons.icon(url, folder: folder) { return styled }
         }
-        let unique = detailed || folder && url.deletingLastPathComponent().path == home.path
+        let unique = applications || detailed || folder && url.deletingLastPathComponent().path == home.path
         let key = (unique ? url.path : folder ? "<folder>" : ext) as NSString
         if let icon = small.object(forKey: key) { return icon }
         let icon: NSImage

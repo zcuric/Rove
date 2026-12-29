@@ -26,10 +26,16 @@ extension Icons {
         ImageLoad.cached(ImageLoad.key(entry), pixels: 4096)?.sourceSize
     }
 
+    // Quick Look can give every audio file the same gray placeholder.
+    // Keep file artwork in the browser. Space still opens Quick Look.
+    nonisolated static func canThumbnail(_ entry: Entry) -> Bool {
+        guard !entry.isDirectory, !entry.isLink, !entry.dataless else { return false }
+        let ext = entry.fileExtension.lowercased()
+        return ext != "app" && AudioFormat.identify(ext) == nil
+    }
+
     static func thumbnail(_ entry: Entry, size: CGFloat) async -> NSImage? {
-        guard !entry.isDirectory, !entry.isLink, !entry.dataless, entry.fileExtension.lowercased() != "app" else {
-            return nil
-        }
+        guard canThumbnail(entry) else { return nil }
         return await ImageLoad.fetch(entry, size: size, priority: size > 200 ? .veryHigh : size > 80 ? .normal : .low)
     }
 

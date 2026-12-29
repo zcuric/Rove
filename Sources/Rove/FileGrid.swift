@@ -71,11 +71,11 @@ private final class GridItem: NSCollectionViewItem {
             request = ApplicationIcons.display(entry) { [weak self] in self?.imageView?.image = $0 }
             return
         }
-        let previews = Preferences.shared.iconPreviews && !entry.dataless
+        let previews = Preferences.shared.iconPreviews && Icons.canThumbnail(entry)
         imageView?.image =
             (previews ? Icons.cachedThumbnail(entry, size: size) : nil)
             ?? Icons.icon(entry.url, folder: entry.isDirectory)
-        guard previews, !entry.isDirectory, !entry.isLink else { return }
+        guard previews else { return }
         request = Task { [weak self] in
             guard let image = await Icons.thumbnail(entry, size: size), !Task.isCancelled else { return }
             self?.imageView?.image = image

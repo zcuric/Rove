@@ -72,6 +72,25 @@ final class ApplicationIconTests: XCTestCase {
         XCTAssertNil(ApplicationIcons.cached(first.id, modified: first.modified))
     }
 
+    @MainActor func testGridAndInspectorNeverReplaceAudioArtworkWithAGenericThumbnail() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["Track.mp3", "Audio.WAV", "Piano.mid", "Layers.AiFf", "Session.flac", "Note.m4a"] {
+            let url = root.appendingPathComponent(name)
+            try Data().write(to: url)
+            let entry = Entry(url: url, isDirectory: false, isLink: false, size: 0, modified: .now)
+            XCTAssertFalse(Icons.canThumbnail(entry))
+            let result = await Icons.thumbnail(entry, size: 96)
+            XCTAssertNil(result)
+            XCTAssertNil(Icons.cachedThumbnail(entry, size: 96))
+            XCTAssertEqual(entry.kind, "Audio")
+        }
+        let pictures = Entry(
+            url: root.appendingPathComponent("Photo.jpg"), isDirectory: false, isLink: false, size: 1, modified: .now)
+        XCTAssertTrue(Icons.canThumbnail(pictures))
+    }
+
     @MainActor func testAudioIconsAreSharedAndDistinctEvenAtCompactSize() throws {
         _ = NSApplication.shared
         let prefs = Preferences.shared

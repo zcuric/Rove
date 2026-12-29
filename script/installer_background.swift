@@ -31,7 +31,7 @@ func bitmap(scale: Int) -> NSBitmapImageRep {
         ink: NSColor(srgbRed: 0.23, green: 0.3, blue: 0.42, alpha: 1))
     if CommandLine.arguments.count == 3 {
         center(
-            CommandLine.arguments[2], fromTop: 309, font: .systemFont(ofSize: 12, weight: .medium),
+            CommandLine.arguments[2], fromTop: 292, font: .systemFont(ofSize: 12, weight: .medium),
             ink: NSColor(srgbRed: 0.28, green: 0.36, blue: 0.49, alpha: 1))
     }
     let arrow = NSBezierPath()
