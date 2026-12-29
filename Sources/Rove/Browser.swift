@@ -783,8 +783,8 @@ final class Pane: Identifiable {
                     nextSelection = IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
                 }
                 // Refine a current-folder search in the existing table before the
-                // inspector and status bar observe a new selection. The first
-                // edit, excerpts and queued arrow keys need the normal layout.
+                // inspector and status bar observe a new selection. Excerpts
+                // and queued arrow keys need the normal layout.
                 let reuse = same && self.revision == priorRevision && self.calculatingMatches
                 let presented =
                     !reuse && done && self.calculatingMatches && self.pendingArrows == 0
@@ -823,7 +823,7 @@ final class Pane: Identifiable {
                 if done {
                     self.loading = false
                     if select != nil { self.reveal &+= 1 }
-                    if reset && !disclosure && !presented { self.presentList() }
+                    if reset && !disclosure && !presented && !reuse { self.presentList() }
                     let opening = self.submit
                     self.submit = nil
                     opening?()

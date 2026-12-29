@@ -37,6 +37,7 @@ final class WindowTests: XCTestCase {
         let table = try XCTUnwrap(pane.listView as? FileTable)
         let header = try XCTUnwrap(table.headerView)
         let scroll = try XCTUnwrap(table.enclosingScrollView)
+        let browseHeight = table.rowHeight
         func checkTop() {
             window.contentView?.layoutSubtreeIfNeeded()
             let first = table.convert(table.rect(ofRow: 0), to: scroll)
@@ -47,10 +48,17 @@ final class WindowTests: XCTestCase {
         table.scrollRowToVisible(71)
         XCTAssertGreaterThan(table.visibleRect.minY, 0)
         for (query, count) in [("Example", 72), ("Example-", 72), ("Example-61", 1), ("Example", 72), ("", 72)] {
+            if query == "Example-" {
+                // Refining to the same rows must still restore the first result.
+                table.scrollRowToVisible(71)
+                XCTAssertGreaterThan(table.visibleRect.minY, 0)
+            }
             pane.query = query
+            let expectedHeight = query.isEmpty ? browseHeight : max(43, browseHeight + 15)
             try await eventually {
                 !pane.loading && pane.rows.count == count && table.numberOfRows == count
-                    && table.selectedRowIndexes == pane.selection
+                    && table.selectedRowIndexes == pane.selection && table.rowHeight == expectedHeight
+                    && table.visibleRect.minY <= 0
             }
             checkTop()
             if !query.isEmpty { XCTAssertEqual(pane.selection, [0]) }

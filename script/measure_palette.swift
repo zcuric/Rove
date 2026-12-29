@@ -18,6 +18,7 @@ struct Stamp {
     let seconds: Double
     let blue: Int
     let light: Int
+    var showsPalette: Bool { blue > 1000 && light > 130 }
 }
 var tb = mach_timebase_info_data_t()
 mach_timebase_info(&tb)
@@ -29,7 +30,8 @@ final class Observer: NSObject, SCStreamOutput {
         guard type == .screen, sample.isValid,
             let list = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
-            let metadata = list.first, let tick = metadata[.displayTime] as? UInt64,
+            let metadata = list.first, let tick = metadata[.displayTime] as? UInt64, tick > 0,
+            let status = metadata[.status] as? Int, status == SCFrameStatus.complete.rawValue,
             let image = sample.imageBuffer
         else { return }
         CVPixelBufferLockBaseAddress(image, .readOnly)
@@ -50,7 +52,10 @@ final class Observer: NSObject, SCStreamOutput {
         points.append(Stamp(seconds: Double(tick) * secondsPerTick, blue: blue, light: light))
     }
 }
-enum Stop: Error { case invalidBundle, missingWindow, noFrames }
+enum Stop: Error {
+    case invalidBundle, missingWindow
+    case unverifiedTransition(Int)
+}
 @MainActor func run() async throws {
     let fm = FileManager.default
     let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
@@ -73,7 +78,9 @@ enum Stop: Error { case invalidBundle, missingWindow, noFrames }
         var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
             as? [String: Any]
     else { throw Stop.invalidBundle }
-    info["CFBundleIdentifier"] = "local.rove.test.palette"
+    let identifier = "local.rove.test.palette." + UUID().uuidString
+    info["CFBundleIdentifier"] = identifier
+    defer { UserDefaults.standard.removePersistentDomain(forName: identifier) }
     for key in ["NSServices", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"] {
         info.removeValue(forKey: key)
     }
@@ -148,14 +155,20 @@ enum Stop: Error { case invalidBundle, missingWindow, noFrames }
     try await stream.stopCapture()
     let frames = observer.events.sync { observer.points }
     var visible = [Double]()
-    for (begin, end) in samples {
+    for (index, sample) in samples.enumerated() {
+        let (begin, end) = sample
+        let next = index + 1 < samples.count ? samples[index + 1].0 : Double.infinity
         let span = frames.filter { $0.seconds >= begin && $0.seconds < end }
-        if let match = span.first(where: { $0.blue > 1000 && $0.light > 130 }) {
-            visible.append((match.seconds - begin) * 1000)
-        }
+        // Require a closed-open-closed transition for every shortcut. Count
+        // the first frame that stays open through the Escape keypress.
+        guard begin > 0, end > begin,
+            let before = frames.last(where: { $0.seconds < begin }), !before.showsPalette,
+            let after = frames.last(where: { $0.seconds >= end && $0.seconds < next }), !after.showsPalette,
+            let match = span.reversed().prefix(while: \.showsPalette).last
+        else { throw Stop.unverifiedTransition(index + 1) }
+        visible.append((match.seconds - begin) * 1000)
     }
     print("Visible frame ms", visible.map { String(format: "%.2f", $0) })
-    guard visible.count == samples.count else { throw Stop.noFrames }
     let warm = visible.dropFirst().sorted()
     print(
         String(

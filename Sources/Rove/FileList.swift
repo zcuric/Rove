@@ -74,7 +74,7 @@ final class FileTable: NSTableView, NSSpringLoadingDestination {
     // to (0, 0) hides the top row underneath it in a scrollable table.
     func scrollToStart() {
         let start = NSPoint(x: 0, y: -(headerView?.frame.height ?? 0))
-        if visibleRect.origin != start { scroll(start) }
+        if enclosingScrollView?.contentView.bounds.origin != start { scroll(start) }
     }
 
     /// Commit the live rows without waiting for the rest of the window to lay out.
@@ -219,11 +219,7 @@ struct FileList: NSViewRepresentable {
             c.previews = pane.listThumbnails
             c.revision = pane.revision
             table.spring.revision = c.revision
-            c.searching = pane.searching
-            c.rows = pane.rows
-            let height = c.searching ? max(43, prefs.density.height + 15) : prefs.density.height
-            if table.rowHeight != height { table.rowHeight = height }
-            table.reloadData()
+            c.install(pane.rows, in: table)
         }
         if table.selectedRowIndexes != pane.selection {
             table.selectRowIndexes(pane.selection, byExtendingSelection: false)
@@ -258,11 +254,21 @@ struct FileList: NSViewRepresentable {
         private var presentingRows = false
         private var visibleRows = [String: Int]()
 
+        // Switch to the two-line search layout together with the first
+        // matching rows. The next SwiftUI pass sees the same revision.
+        func install(_ entries: [Entry], in table: FileTable) {
+            searching = pane.searching
+            rows = entries
+            let base = Preferences.shared.density.height
+            let height = searching ? max(43, base + 15) : base
+            if table.rowHeight != height { table.rowHeight = height }
+            table.reloadData()
+        }
+
         /// Install the actual data source and the visible rows before the
         /// surrounding inspector and navigation controls have to be laid out.
         func transition(to entries: [Entry], selection: IndexSet) -> Bool {
-            guard !syncing, !fitting, searching == pane.searching, revision == pane.revision, let table
-            else { return false }
+            guard !syncing, !fitting, revision == pane.revision, let table else { return false }
             presentingRows = true
             syncing = true
             defer {
@@ -273,8 +279,7 @@ struct FileList: NSViewRepresentable {
                 revision = pane.revision &+ 1
                 table.spring.revision = revision
                 reset = pane.scrollReset &+ 1
-                rows = entries
-                table.reloadData()
+                install(entries, in: table)
                 table.scrollToStart()
                 if table.selectedRowIndexes != selection {
                     table.selectRowIndexes(selection, byExtendingSelection: false)

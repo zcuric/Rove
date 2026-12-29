@@ -133,7 +133,7 @@ struct TabTools: View {
         case .columnsView: w.pane.mode == .columns
         case .galleryView: w.pane.mode == .gallery
         case .grid: w.pane.grid
-        case .flat: w.pane.spot.flat
+        case .flat: w.pane.flat
         case .compare: w.page.comparing
         default: false
         }
