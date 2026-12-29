@@ -181,7 +181,7 @@ final class NameCell: NSTableCellView {
         .withSymbolConfiguration(chevron)
     private static let down = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
         .withSymbolConfiguration(chevron)
-    private var icon: NSImage? { didSet { needsDisplay = true } }
+    private(set) var icon: NSImage? { didSet { needsDisplay = true } }
     let name = FileLabel(.systemFont(ofSize: 13), .ink)
     private let path = FileLabel(.systemFont(ofSize: 11), .muted)
     private var hasPath = false
@@ -258,16 +258,20 @@ final class NameCell: NSTableCellView {
             disclosure?.isHidden = true
         }
         request?.cancel()
-        let preview = previews && Icons.isImage(item) && !item.dataless
-        let image = preview ? Icons.cachedThumbnail(item, size: 60) : nil
         let url = item.url
-        icon = image ?? Icons.icon(url, folder: item.isDirectory)
-        if preview && image == nil {
-            request = Task { [weak self] in
-                guard !Task.isCancelled, let picture = await Icons.thumbnail(item, size: 60),
-                    !Task.isCancelled
-                else { return }
-                self?.icon = picture
+        if item.isApplication {
+            request = ApplicationIcons.display(item) { [weak self] in self?.icon = $0 }
+        } else {
+            let preview = previews && Icons.isImage(item) && !item.dataless
+            let image = preview ? Icons.cachedThumbnail(item, size: 60) : nil
+            icon = image ?? Icons.icon(url, folder: item.isDirectory)
+            if preview && image == nil {
+                request = Task { [weak self] in
+                    guard !Task.isCancelled, let picture = await Icons.thumbnail(item, size: 60),
+                        !Task.isCancelled
+                    else { return }
+                    self?.icon = picture
+                }
             }
         }
         alphaValue = item.name.hasPrefix(".") ? 0.62 : 1

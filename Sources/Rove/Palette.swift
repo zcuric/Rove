@@ -629,6 +629,7 @@ private final class PaletteCard: NSView {
 
 private final class PaletteRow: NSTableCellView {
     private let glyph = NSImageView()
+    private var iconRequest: Task<Void, Never>?
     private let title = labelCell(14, .ink)
     private let hint = labelCell(12, .muted)
     override init(frame: NSRect) {
@@ -642,10 +643,23 @@ private final class PaletteRow: NSTableCellView {
         addSubview(glyph)
     }
     required init?(coder: NSCoder) { fatalError() }
+    deinit { iconRequest?.cancel() }
+    override func prepareForReuse() {
+        iconRequest?.cancel()
+        iconRequest = nil
+        super.prepareForReuse()
+    }
+
     func configure(_ option: PaletteOption) {
+        iconRequest?.cancel()
+        iconRequest = nil
         if case .file(let item) = option.target {
             glyph.contentTintColor = nil
-            glyph.image = Icons.icon(item.url, folder: item.isDirectory)
+            if item.isApplication {
+                iconRequest = ApplicationIcons.display(item) { [weak self] in self?.glyph.image = $0 }
+            } else {
+                glyph.image = Icons.icon(item.url, folder: item.isDirectory)
+            }
         } else {
             glyph.contentTintColor = .accent
             glyph.image = NSImage(systemSymbolName: option.symbol, accessibilityDescription: nil)

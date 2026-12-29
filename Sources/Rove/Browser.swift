@@ -40,13 +40,12 @@ extension Entry {
         case "zip", "rar", "7z", "gz", "tar", "bz2": return "Archive"
         case "png", "jpg", "jpeg", "tiff", "webp", "heic", "gif", "svg", "bmp", "avif":
             return ext.uppercased() + " image"
-        case "mp3", "wav", "aiff", "m4a", "flac", "aac": return "Audio"
         case "mp4", "mov", "mkv", "avi", "m4v": return "Movie"
         case "md": return "Markdown"
         case "pdf": return "PDF"
         case "txt": return "Plain text"
         case "": return "File"
-        default: return ext.prefix(9).uppercased() + " file"
+        default: return AudioFormat.identify(ext) != nil ? "Audio" : ext.prefix(9).uppercased() + " file"
         }
     }
 }

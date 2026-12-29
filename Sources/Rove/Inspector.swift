@@ -117,7 +117,8 @@ private struct Details: View {
                             .clipped().background(Color.canvas, in: RoundedRectangle(cornerRadius: 7))
                             .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.line)).padding(.top, 20)
                     } else {
-                        Image(nsImage: thumbnail ?? cached ?? Icons.icon(url, folder: folder, detailed: !photo))
+                        Image(nsImage: thumbnail ?? cached ?? Icons.icon(
+                            url, folder: folder, detailed: !photo, modified: entry?.modified))
                             .resizable().interpolation(.high).scaledToFit()
                             .frame(maxWidth: .infinity).frame(height: photo || thumbnail != nil ? 171 : 144)
                             .padding(.top, 20).shadow(color: .black.opacity(0.12), radius: 5, y: 4)

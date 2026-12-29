@@ -16,7 +16,7 @@ let favorites: [Place] = [
     ),
     Place(url: .folder("/Applications"), name: "Applications", symbol: "square.grid.2x2"),
     Place(url: home.appendingPathComponent("Pictures", isDirectory: true), name: "Pictures", symbol: "photo"),
-    Place(url: home.appendingPathComponent("Music", isDirectory: true), name: "Music", symbol: "music.note"),
+    Place(url: home.appendingPathComponent("Music", isDirectory: true), name: "Music", symbol: "music.quarternote.3"),
     Place(url: home.appendingPathComponent("Movies", isDirectory: true), name: "Movies", symbol: "film"),
     Place(url: home.appendingPathComponent("Library", isDirectory: true), name: "Library", symbol: "books.vertical"),
     Place(url: .folder("/System/Applications/Utilities"), name: "Utilities", symbol: "wrench.and.screwdriver"),

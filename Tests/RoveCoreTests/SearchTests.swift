@@ -40,6 +40,16 @@ final class SearchTests: XCTestCase {
         try search(query, recursive: recursive, hidden: hidden).entries.map(\.name)
     }
 
+    func testAudioFormatSearchAgreesWithFileArtwork() throws {
+        let audio = ["one.wav", "two.AIFC", "three.ogg", "Mix.MIDI", "five.Flac", "sample.caf", "test.m4r"]
+        for name in audio + ["notes.wav.txt", "Camera.raw", "Movie.mp4"] { try file(name) }
+        try folder("Albums.mp3")
+        XCTAssertEqual(Set(try names("kind:audio", recursive: false)), Set(audio))
+        XCTAssertEqual(AudioFormat.identify("midi"), .music)
+        XCTAssertEqual(AudioFormat.identify("caf"), .recording)
+        XCTAssertNil(AudioFormat.identify("raw"))
+    }
+
     func testExplicitTextSearchUsesCurrentScopeMatchesAndInvalidation() throws {
         let a = try file("first.md")
         let b = try file("second.txt")

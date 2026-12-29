@@ -37,6 +37,22 @@ public enum SearchSyntax {
     }
 }
 
+/// The Audio filter, Kind column and file artwork use the same extensions.
+public enum AudioFormat: Sendable {
+    case music, recording
+
+    private static let extensions: [String: Self] = {
+        let tracks = "aac alac ape flac m4a m4p mid midi mp2 mp3 mpc oga ogg opus tta wma"
+        let recordings = "aif aifc aiff amr au bwf caf dss gsm m4b m4r mka mogg pcm ra snd vox wav wave"
+        return Dictionary(uniqueKeysWithValues:
+            tracks.split(separator: " ").map { (String($0), Self.music) }
+            + recordings.split(separator: " ").map { (String($0), Self.recording) })
+    }()
+    static let filter = extensions.keys.sorted().joined(separator: ",")
+
+    public static func identify(_ lowercaseExtension: String) -> Self? { extensions[lowercaseExtension] }
+}
+
 /// Parse once per keystroke. Invalid filters are ordinary filename terms, so a
 /// user can still search for a colon in a name without escaping it.
 final class SearchQuery {
@@ -47,7 +63,7 @@ final class SearchQuery {
 
     private static let types = [
         "image": "png,jpg,jpeg,jpe,gif,apng,heic,heif,tif,tiff,webp,svg,svgz,avif,bmp,ico,icns,raw,dng,cr2,nef,arw,psd",
-        "audio": "wav,mp3,flac,m4a,aac,aif,aiff,alac,ogg,oga,opus,mid,midi,caf,wma",
+        "audio": AudioFormat.filter,
         "video": "mp4,mov,mkv,m4v,avi,webm,mpeg,mpg,3gp,wmv,flv,ogv",
         "document":
             "pdf,md,markdown,txt,rtf,rtfd,doc,docx,ppt,pptx,xls,xlsx,csv,tsv,odt,odp,ods,pages,key,numbers,epub",

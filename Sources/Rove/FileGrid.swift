@@ -67,6 +67,10 @@ private final class GridItem: NSCollectionViewItem {
         highlight()
         cancel()
         view.alphaValue = entry.name.hasPrefix(".") ? 0.62 : 1
+        if entry.isApplication {
+            request = ApplicationIcons.display(entry) { [weak self] in self?.imageView?.image = $0 }
+            return
+        }
         let previews = Preferences.shared.iconPreviews && !entry.dataless
         imageView?.image =
             (previews ? Icons.cachedThumbnail(entry, size: size) : nil)

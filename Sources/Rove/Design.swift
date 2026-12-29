@@ -105,11 +105,21 @@ struct KeyCap: View {
 }
 
 @MainActor enum Icons {
-    private static let small = NSCache<NSString, NSImage>()
-    static func icon(_ url: URL, folder: Bool, detailed: Bool = false) -> NSImage {
-        if Preferences.shared.themedIcons, let styled = CodeIcons.icon(url, folder: folder) { return styled }
+    private static let small: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 384
+        return cache
+    }()
+    static func icon(_ url: URL, folder: Bool, detailed: Bool = false, modified: Date? = nil) -> NSImage {
         let ext = url.pathExtension.lowercased()
-        let unique = detailed || ext == "app" || folder && url.deletingLastPathComponent().path == home.path
+        // The bundled file theme maps .app to a generic binary. Ask macOS
+        // for the icon of this exact bundle, even outside /Applications.
+        if ext == "app" { return ApplicationIcons.icon(url.path, modified: modified) }
+        if Preferences.shared.themedIcons {
+            if !folder, let format = AudioFormat.identify(ext) { return AudioIcons.image(for: format) }
+            if let styled = CodeIcons.icon(url, folder: folder) { return styled }
+        }
+        let unique = detailed || folder && url.deletingLastPathComponent().path == home.path
         let key = (unique ? url.path : folder ? "<folder>" : ext) as NSString
         if let icon = small.object(forKey: key) { return icon }
         let icon: NSImage
@@ -118,7 +128,6 @@ struct KeyCap: View {
         } else {
             icon = NSWorkspace.shared.icon(for: folder ? .folder : (UTType(filenameExtension: ext) ?? .data))
         }
-        small.countLimit = 384
         small.setObject(icon, forKey: key)
         return icon
     }

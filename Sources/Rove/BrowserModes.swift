@@ -51,7 +51,8 @@ private struct FileStage: View {
             let value = displayed?.0 == entry ? displayed?.1 : Icons.cachedThumbnail(entry, size: side)
             VStack(spacing: 9) {
                 Image(
-                    nsImage: value ?? Icons.icon(entry.url, folder: entry.isDirectory, detailed: !Icons.isImage(entry))
+                    nsImage: value ?? Icons.icon(
+                        entry.url, folder: entry.isDirectory, detailed: !Icons.isImage(entry), modified: entry.modified)
                 )
                 .resizable().interpolation(.high).scaledToFit()
                 .frame(maxWidth: value == nil && !Icons.isImage(entry) ? 160 : .infinity, maxHeight: .infinity)
