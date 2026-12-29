@@ -22,10 +22,10 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def export(logs, output):
+def export(logs, output, scenarios):
     """Extract only the known numeric row formats. Discard local diagnostic output."""
     checked = {}
-    for test, (filename, header, apps) in SCENARIOS.items():
+    for test, (filename, header, apps) in scenarios.items():
         rows = []
         for n in SIZES:
             for app in apps:
@@ -45,7 +45,7 @@ def export(logs, output):
                         pattern = r"ledger-\d{5}" if column == "target" else r"\d+(?:\.\d{3})?"
                         require(re.fullmatch(pattern, value), f"Unexpected field in {path.name}")
                 rows.extend(dict(zip(header, row)) for row in extracted)
-        groups(test, rows)
+        groups(test, rows, apps)
         checked[filename] = (header, rows)
     output.mkdir(exist_ok=True, parents=True)
     for filename, (header, rows) in checked.items():
@@ -55,28 +55,31 @@ def export(logs, output):
             writer.writerows(rows)
 
 
-def groups(test, rows):
+def groups(test, rows, apps):
     data = defaultdict(list)
     for row in rows:
+        require(set(row) == set(SCENARIOS[test][1]) and all(row.values()), "Incomplete timing row")
         n, i = int(row["items"]), int(row["iteration"])
+        require(n in SIZES and row["app"] in apps, "Unexpected app or folder size")
         if test == "lookup":
             target = ((n * 4 // 5 + 130 + i * 7910) % n) + 7
             require(row["target"] == f"ledger-{target:05d}", "Unexpected selection target")
             require(int(row["changed_pixels"]) >= 20, "Insufficient pixel change")
             metrics = ["selected_ms"]
         else:
-            require(int(row["changed_pixels"]) >= 200 and int(row["min_band_pixels"]) >= 36,
+            changed, weakest = int(row["changed_pixels"]), int(row["min_band_pixels"])
+            require(changed >= 200 and weakest >= 36 and 3 * weakest <= changed,
                     "Insufficient coverage in a navigation sample")
             require(int(row["frames"]) > 0, "Missing frames")
             metrics = ["open_ms", "up_ms"]
         for metric in metrics:
             require(0 < float(row[metric]) < 45000, "Invalid elapsed time")
         data[n, row["app"]].append(row)
-    expected = {(n, app) for n in SIZES for app in SCENARIOS[test][2]}
+    expected = {(n, app) for n in SIZES for app in apps}
     require(set(data) == expected, f"Unexpected cohorts for {test}")
-    runs = {len(a) - 1 for a in data.values()}
-    require(len(runs) == 1 and min(runs) > 0, f"Unequal repeat counts for {test}")
+    expected_count = 3 if test == "plain" else 21
     for key, samples in data.items():
+        require(len(samples) == expected_count, f"Expected {expected_count} samples for {test} {key}")
         require([int(r["iteration"]) for r in samples] == list(range(len(samples))),
                 f"Missing or duplicated sample for {key}")
     return data
@@ -105,21 +108,51 @@ def report(data, column, label):
             print(f"| {size:,} | {display} | {first:.2f} | {mid:.2f} | {tail:.2f} | {ratio} |")
 
 
+def palette(path):
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        require(reader.fieldnames == ["launch", "press", "visible_ms"], "Bad palette header")
+        rows = list(reader)
+    expected = [(launch, press) for launch in range(1, 4) for press in range(12)]
+    require([(int(r["launch"]), int(r["press"])) for r in rows] == expected, "Incomplete palette run")
+    timings = [float(r["visible_ms"]) for r in rows]
+    require(all(0 < ms < 300 for ms in timings), "Palette time outside the capture interval")
+    repeats = sorted(ms for i, ms in enumerate(timings) if i % 12)
+    print("\n### Show the command palette\n")
+    print("Elapsed time from ⌘K to the first visible frame. Each launch starts a new Rove process.\n")
+    print("| First press by launch (ms) | Further presses | Median (ms) | p95 (ms) |")
+    print("| --- | ---: | ---: | ---: |")
+    first = ", ".join(f"{ms:.2f}" for ms in timings[::12])
+    p95 = repeats[math.ceil(0.95 * len(repeats)) - 1]
+    print(f"| {first} | {len(repeats)} | {median(repeats):.2f} | {p95:.2f} |")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--logs", type=Path, help="extract CSV files from complete runs in this directory")
-    parser.add_argument("--results", type=Path, default=Path(__file__).parent / "results")
+    parser.add_argument("--results", type=Path, help="CSV directory, required when importing new logs")
+    parser.add_argument("--finder-only", action="store_true", help="compare Rove and Finder without other apps")
     args = parser.parse_args()
+    scenarios = SCENARIOS.copy()
+    if args.finder_only:
+        scenarios["open"] = ("navigation.csv", NAV, ("rove", "finder"))
     if args.logs:
-        export(args.logs, args.results)
+        if not args.results:
+            parser.error("Choose a destination for the new CSV files with --results.")
+        export(args.logs, args.results, scenarios)
+    if not args.results:
+        args.results = Path(__file__).parent / "results"
     data = {}
-    for test, (filename, header, _) in SCENARIOS.items():
+    for test, (filename, header, apps) in scenarios.items():
         with (args.results / filename).open(newline="") as stream:
             reader = csv.DictReader(stream)
             require(reader.fieldnames == header, f"Bad header in {filename}")
-            data[test] = groups(test, reader)
+            rows = reader
+            if args.finder_only and test == "open":
+                rows = (r for r in reader if r["app"] not in ("fork", "marta"))
+            data[test] = groups(test, rows, apps)
     print("# Rove 4.0.0 measurements")
-    print("\nSee the [test method](README.md) for what each operation includes.")
+    print("\nSee the [test method and raw samples](README.md) for what each operation includes.")
     print("A ratio above 1 means Rove took less time. Values below 1 favor the other app.")
     report(data["open"], "open_ms", "Open the selected folder")
     report(data["open"], "up_ms", "Navigate back to the parent")
@@ -131,8 +164,9 @@ def main():
     print("| ---: | ---: | ---: | ---: |")
     for size in SIZES:
         values = data["plain"][size, "rove"]
-        require(len(values) == 3, "The control needs one initial visit and two repeats")
         print(f"| {size:,} | " + " | ".join(f"{float(r['open_ms']):.2f}" for r in values) + " |")
+    if (args.results / "palette.csv").is_file():
+        palette(args.results / "palette.csv")
 
 
 if __name__ == "__main__":

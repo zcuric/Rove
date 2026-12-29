@@ -2,7 +2,7 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 4.0.0 for Mac](https://github.com/zcuric/Rove/releases/download/v4.0.0/Rove-4.0.0-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v4.0.0/Rove-4.0.0-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v4.0.0/SHA256SUMS) · [Benchmarks](benchmarks/README.md) · [Shortcuts](#shortcuts)
+**[Download Rove 4.0.0 for Mac](https://github.com/zcuric/Rove/releases/download/v4.0.0/Rove-4.0.0-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v4.0.0/Rove-4.0.0-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v4.0.0/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
 ![Rove showing a landscape photo, a second folder pane with file sizes and the inspector](docs/images/split.png)
 
@@ -208,6 +208,8 @@ open dist/Rove.app
 
 **Install from source.** Run `./script/install.sh` for a new build in `~/Applications`. Use `--replace` to update a closed Rove copy, `--to /Applications` for a different install directory, or `--skip-build` to copy an existing verified build. The installer refuses to overwrite an unrelated app or a symbolic link. It leaves folder associations alone.
 
+**Test folder opening.** After building, `swift script/verify_folder_opening.swift` sends five folder requests through macOS to an isolated copy of the app. It checks startup, switching folders, repeated requests, and that your default folder app stayed the same. You can pass the path of a Rove app to check another local build. The test runner needs existing Accessibility access to read its test window’s title. This permission is optional for everyday browsing.
+
 **Build a release.** Run `./script/package.sh` to build a universal app, verify both slices, create a DMG and a ZIP, reopen both, check their contents and produce `dist/SHA256SUMS`. Eject any Rove disk image first. The installer layout uses Python 3, pip and two hash-pinned release-only libraries. Set `ROVE_PLAIN_DMG=1` to omit the custom layout and Python dependencies. See [distribution and signing](docs/DISTRIBUTION.md) for a Developer ID build.
 
 To run the optional window, image, terminal and performance checks, generate an isolated fixture in a new directory. Its 12 synthetic JPEGs require no access to your photos. Reuse the same fixture on later runs by skipping the first three commands.
@@ -224,9 +226,35 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 
 ## Performance
 
-See the [on-screen comparison with Finder, ForkLift and Marta](benchmarks/README.md) for the full method, first visits, repeated opens, parent navigation, filename selection and raw samples.
+### Reopening a folder
 
-The release test suite passed **117 tests** on an Apple M3 Pro running macOS 27.2.1. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
+On one Apple M3 Pro with 36 GiB of memory running macOS 27.2.1, Rove reopened a selected folder **3.97–8.15× faster than Finder**. These are medians of 20 repeat visits in each app, from sending the open key until the new filenames were visible. Each app had a 1,200 × 720 point window, local synthetic files and a warm disk cache.
+
+| Files | Rove | Finder | ForkLift | Marta | Finder time ÷ Rove time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 33.49 ms | 148.57 ms | 153.07 ms | 219.34 ms | 4.44× |
+| 10,000 | 36.85 ms | 146.17 ms | 431.71 ms | 1,852.00 ms | 3.97× |
+| 50,000 | 33.48 ms | 272.70 ms | 2,203.24 ms | 10,782.29 ms | 8.15× |
+
+Rove can prepare a selected folder in the inspector and reuse a previous visit. With that preparation off, the first 50,000-file open took **162.91 ms** in a separate run. Going back to the parent was 3.43–4.41× faster than Finder in these tests. Marta returned slightly faster than Rove at 1,000 and 10,000 files.
+
+### Finding a file by name
+
+The timer starts on the last keystroke of a unique 12-character prefix and ends when the selected row is visible. The test verifies the filename. Rove filters and ranks the current folder. Finder uses type-to-select. Earlier keystrokes can still be processing when the timer starts.
+
+| Files | Rove median | Finder median |
+| ---: | ---: | ---: |
+| 1,000 | 52.35 ms | **27.21 ms** |
+| 10,000 | 50.33 ms | **48.87 ms** |
+| 50,000 | **56.97 ms** | 776.20 ms |
+
+Finder selected files faster in the smaller folders. Rove selected files 13.62× faster in the largest folder. Spotlight did not find the generated documents on this machine, so these numbers cover typed selection only.
+
+See the [full results](benchmarks/RESULTS.md) for initial visits, medians, p95 and filename selection, and the [method and raw samples](benchmarks/README.md) to reproduce them. These measurements cover the tested workflows on this Mac.
+
+### Inside Rove
+
+The release test suite passed **117 tests**. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
 
 | Local test workload | Elapsed time |
 | --- | ---: |
@@ -243,7 +271,7 @@ The release test suite passed **117 tests** on an Apple M3 Pro running macOS 27.
 
 The folder queue figure is a single run. Background workers delay retries if the filesystem reports changes during a scan. The photo test requests a 1,280-point preview with a fresh cache key per picture, leaving the macOS disk cache intact. All 12 immediate repeats reused their original images.
 
-For a separate ⌘K test through the first visible frame, run `swift script/measure_palette.swift` after packaging. This check needs Screen Recording and event-posting permissions. It launches an isolated copy with a throwaway folder, targets that window and records timings without storing images. Across three new launches, the first visible frame took 59.13–62.42 ms for the first press and a median of 29.97 ms for 33 more presses. The palette has no opening animation.
+For a separate ⌘K test through the first visible frame, run `swift script/measure_palette.swift` after packaging. This check needs Screen Recording and event-posting permissions. It launches an isolated copy with a throwaway folder, targets that window and records timings without storing images. Across [three new launches](benchmarks/results/palette.csv), the first visible frame took 59.13–62.42 ms for the first press and a median of 29.97 ms for 33 more presses (p95 of 41.58 ms). The palette has no opening animation.
 
 ### Credits
 
