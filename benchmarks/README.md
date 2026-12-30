@@ -2,6 +2,8 @@
 
 These tests use real application windows on a single Mac. They time the actions that matter when moving through a folder tree. Internal search, sort, thumbnail and size timings are [reported separately](../README.md#performance).
 
+**[Build 27 vs Finder, ForkLift and Marta](archive/build-27)** · [Startup](archive/build-27/startup.csv) · [Reopening](archive/build-27/reopen.csv) · [Command palette](archive/build-27/palette-paired.csv) · [Open after selection](archive/build-27/rapid-entry.csv) · [Quick Open and fzf](archive/build-27/QUICK_OPEN.md)
+
 **[Build 26 vs Finder, ForkLift and Marta](archive/build-26)** · [Startup](archive/build-26/startup.csv) · [Reopening](archive/build-26/reopen.csv) · [Command palette](archive/build-26/palette-paired.csv) · [Quick Open and fzf](archive/build-26/QUICK_OPEN.md)
 
 **[Build 24 vs Finder, ForkLift and Marta](archive/build-24)** · [Quick Open matcher](archive/build-24/matcher-only.csv) · [Folder sizes after file operations](FOLDER_SIZES.md)
@@ -10,19 +12,19 @@ These tests use real application windows on a single Mac. They time the actions 
 
 **[Build 20 vs Finder, ForkLift and Marta](RESULTS.md)** · [Open and return samples](results/navigation.csv) · [Filename selection](results/selection.csv) · [Repeat sessions](results/recheck.csv) · [Control without preloading](results/without-preload.csv) · [Command palette](results/palette.csv)
 
-The [Quick Open comparison](archive/build-26/QUICK_OPEN.md) measures the separate Control-P file picker and fzf in Ghostty. Those trials use fuzzy abbreviations and are excluded from the Finder scores.
+The [Quick Open comparison](archive/build-27/QUICK_OPEN.md) measures the separate Control-P file picker and fzf in Ghostty. Those trials use fuzzy abbreviations and are excluded from the Finder scores.
 
 ## Test system
 
 - 29–30 December 2026, Apple M3 Pro, 36 GiB memory, local storage, macOS 27.2.1. All four applications ran natively on Apple silicon.
-- Rove 0.1.0 beta builds 20, 23, 24 and 26, Finder 27.2, [ForkLift 4.7.9](https://binarynights.com/) and [Marta 0.8.2](https://marta.sh/). Build 23 repeated the Finder comparison. Each comparison app uses its native list or table view. ForkLift and Marta use the active left pane.
+- Rove 0.1.0 beta builds 20, 23, 24, 26 and 27, Finder 27.2, [ForkLift 4.7.9](https://binarynights.com/) and [Marta 0.8.2](https://marta.sh/). Build 23 repeated the Finder comparison. Each comparison app uses its native list or table view. ForkLift and Marta use the active left pane.
 - [Nimble Commander](https://magnumbytes.com/) did not produce a usable test window here. There is no score for it.
 - A 1,200 × 720 point window, no pointer in the capture, a single app under test at a time. Rove has its inspector open. Finder uses list view. App-specific sidebar widths, row sizes, secondary columns, animations and thumbnail policies can differ.
 - Each generated parent contains a single visible child. The children contain 1,000, 10,000 and 50,000 documents. Names and creation order are deterministic. Files have six extensions and payloads of 24–2,024 bytes. These small synthetic files do not model network drives, cloud-only documents or large media libraries.
 
 ## How to interpret the results
 
-**Reading the ratios.** The [summary table](archive/build-26#finder-time-divided-by-rove-time) compares each operation at all three sizes. A 3× result means Rove took at most a third as long as Finder. Both win counts and the 3× counts use the values before display rounding. The first run is a single sample and is more sensitive to display timing than the repeat median.
+**Reading the ratios.** The [summary table](archive/build-27#finder-time-divided-by-rove-time) compares each operation at all three sizes. A 3× result means Rove took at most a third as long as Finder. Both win counts and the 3× counts use the values before display rounding. The first run is a single sample and is more sensitive to display timing than the repeat median.
 
 **Open a selected folder.** The helper selects the fixture in its parent and allows the window to settle. It submits the app’s normal open-selection key. This is ⌘↓ in Rove, Finder and ForkLift, and Return in Marta. The timer stops at the first qualifying frame showing the new filenames. The return action uses ⌘↑ or Backspace in Marta.
 
@@ -30,13 +32,15 @@ A session records an initial open followed by 20 repeat opens of the same folder
 
 The selected-folder pause matters. Rove can use the inspector’s directory scan to populate its index before the first keypress. Repeated opens can also use its bounded history. Finder visits the child once to set list view before its initial timed open. The system disk cache remains warm for every app. No figure here measures cold boot or first-ever access to storage. A separate control turns off Rove’s inspector preloading and records an initial visit and two repeats.
 
+**Open immediately after selection.** A separate Rove test lets the parent folder settle, presses ↓ to select the 50,000-file folder, then requests a pause of 0, 50, 100 or 250 ms before opening it. Checking the foreground window takes time, so each sample records the actual interval between the two keypresses. The open timer starts at ⌘↓. Each sample starts a new process and uses the same three-band visibility test as the main comparison. The [runner](rapid_entry.py) rotates the pauses and alternates build order across eight trials. This measures the combined effect of all changes in a release.
+
 **Select a file by name.** This compares two user workflows. Finder performs type-to-select. Rove filters and ranks the current folder. The helper sends a distinct lowercase prefix such as **ledger-00937**, with 55 ms between characters. It times the final keystroke through the first stable frame of the selected row. Time spent processing earlier keys can carry over. It verifies the actual filename and row geometry through Accessibility after sampling. A lookup misses the test if a different file is selected. This test does not measure Spotlight search, recursive search or time to type a whole query. In this environment Spotlight did not return the generated filenames, so no Spotlight time is reported.
 
 **On-screen timing.** The [Swift helper](navigation.swift) uses the same monotonic timebase for posting keys and ScreenCaptureKit frame timestamps. It samples just the benchmark window and retains green-channel values in memory. It never writes screenshots or audio. A Finder or ForkLift title must identify the fixture. The helper checks the Rove window title too. For Marta, which uses a custom pane, on-device text recognition checks the fixture in the breadcrumb before the run, the first child and the parent at the end.
 
 For navigation the helper compares the filename area at 36–74% of window height with the settled frame. It requires a change of at least 45 intensity levels in at least 200 pixels spread over three bands. Each band must have 36 changed pixels. At least 90% of these pixels in each band must be within 26 levels of the final image and stay there through the end of sampling. For filename selection it checks the verified row, requires at least 20 changed pixels and uses a 98% match. Weak or incomplete transitions fail. A slow navigation can extend the observation window up to 45 seconds. The settling wait is outside the measured interval.
 
-Frame delivery, display refresh, other system activity and the capture itself affect the numbers. Runs are grouped by app and size. The build 20 tables include the original ForkLift and Marta sessions from the 4.0.0 comparison. Build 23 measured Finder and Rove again. Builds 24 and 26 repeated the full navigation comparison using fresh measurements from all four apps. The comparison ran Rove and Finder first. For the other apps, Marta ran first at 1,000 and 50,000 files, and ForkLift ran first at 10,000. The tables use one complete set per app. No OS caches were purged and no app was patched to skip work. The Rove helper copies the packaged app, gives the copy a temporary bundle ID and settings, removes its document and Services registrations and signs it locally. All comparisons include the UI. A ratio is the other app’s median divided by Rove’s median for that operation. The p95 is the nearest-rank 95th percentile of repeats. There is no combined speed score.
+Frame delivery, display refresh, other system activity and the capture itself affect the numbers. Runs are grouped by app and size. The build 20 tables include the original ForkLift and Marta sessions from the 4.0.0 comparison. Build 23 measured Finder and Rove again. Builds 24, 26 and 27 repeated the full navigation comparison using fresh measurements from all four apps. The comparison ran Rove and Finder first. In builds 24 and 26 Marta ran before ForkLift at 1,000 and 50,000 files and after ForkLift at 10,000. Build 27 reversed that order at each size. The tables use one complete set per app. No OS caches were purged and no app was patched to skip work. The Rove helper copies the packaged app, gives the copy a temporary bundle ID and settings, removes its document and Services registrations and signs it locally. All comparisons include the UI. A ratio is the other app’s median divided by Rove’s median for that operation. The p95 is the nearest-rank 95th percentile of repeats. There is no combined speed score.
 
 **Startup.** The [launch test](../script/measure_startup.swift) signs temporary copies with separate preferences. It watches only the new process for a browser window, then checks the exact file count and first filename through Accessibility. The fixture has 14 small files. The first process of each copy is reported separately. Both builds then launch ten times in alternating order. Reopening measures two further processes, six returns each. A new file appears before every second reopen and is removed afterwards. The app must keep its process ID and show the expected row count and first filename on every return. This tests a warm disk cache. The test records the first verified list, so its polling and Accessibility work are part of the time.
 
@@ -45,13 +49,15 @@ swift script/measure_startup.swift --repeat 11 /path/to/previous/Rove.app dist/R
 swift script/measure_startup.swift --repeat 2 --reopen 6 dist/Rove.app > reopen.csv
 ```
 
-**Command palette.** A separate [Rove-only test](../script/measure_palette.swift) presses ⌘K and Escape 12 times in a new process. It looks for the palette’s selection highlight and light pixels in the center of the upper part of the window. It uses complete frames only and checks that the palette starts closed, stays visible until Escape and closes before the next press. The time is the first frame of that continuous visible interval. A missing transition fails the run. The first press from each launch is reported separately. Build 26 alternated six launches each of builds 24 and 26 and recorded [all 144 visible transitions](archive/build-26/palette-paired.csv). Each median and p95 for repeats uses 66 more presses per build. Earlier reports had three launches and 33 repeats. The app’s own drawing time excludes event delivery and display latency.
+**Command palette.** A separate [Rove-only test](../script/measure_palette.swift) presses ⌘K and Escape 12 times in a new process. It looks for the palette’s selection highlight and light pixels in the center of the upper part of the window. From build 27, the detector looks for a continuous selection band at least 16 pixels tall. This lets a different macOS accent work without relying on blue pixels. In a check of 48 openings on this Mac, both detectors agreed on every sampled frame. It uses complete frames only and checks that the palette starts closed, stays visible until Escape and closes before the next press. The time is the first frame of that continuous visible interval. A missing transition fails the run. The first press from each launch is reported separately. The [build 27 test](archive/build-27/palette-paired.csv) alternates six launches each of builds 26 and 27 for 144 visible transitions. The [build 26 test](archive/build-26/palette-paired.csv) used the same design with builds 24 and 26. Each median and p95 for repeats uses 66 more presses per build. Earlier reports had three launches and 33 repeats. The chart reports the interval from the key event to arrival in the app, the time from arrival through field focus and the first draw request, and the total time from posting the key to a stable frame. It computes the median of each interval independently.
 
 **Rechecking the closest comparison.** Rove 4.0.0 lost to Finder on the repeat median and p95 for 1,000-file lookup. The [additional samples](results/recheck.csv) repeat that same test with Rove first, then with Finder first. Each session has a new initial observation and 20 repeats per app. We report each session separately from the main comparison so that a slower session stays visible.
 
 Earlier 4.0.1 test builds illustrate that variation. Build 12 trailed Finder on the 1,000-file lookup p95 (45.51 versus 43.92 ms). Build 13 trailed on the first attempt (26.72 versus 22.72 ms), then won both additional sessions at that size. [Rove 4.0.1](https://github.com/zcuric/Rove/blob/v4.0.1/benchmarks/RESULTS.md) finished ahead for all 27 main and six extra comparisons. Its narrowest lead was 0.615 ms. Build 15 stopped at the first Finder window check after recording Rove’s 1,000-file lookup. Its Rove median was 21.21 ms. That incomplete comparison is excluded. The published beta uses fresh Rove and Finder sessions throughout.
 
 ### What changed during beta testing
+
+[Build 27](archive/build-27) led in all 27 main comparisons and reached 3× on 21. Rove led on five of six extra 1,000-file lookup measures, including both medians. Finder won the first lookup in the second session by 3.85 ms. Build 27 can finish an inspector scan when you enter the folder and prepare large lists in parallel. The [first-open samples](archive/build-27/rapid-entry.csv) show what happens when you enter a folder shortly after selecting it. The navigation and name lookup tests use the same timing and frame thresholds as build 26.
 
 [Build 26](archive/build-26) won 26 of 27 main comparisons with Finder and reached 3× on 21. Finder’s repeat p95 for a 1,000-file name lookup was 34.28 ms. Rove took 35.48 ms. Rove led on four of six extra measures at that size, including both medians. The benchmark now waits for the correct foreground test window at startup. The timed operations and thresholds stayed the same.
 
@@ -83,6 +89,16 @@ Build 23 repeated all 19 Finder and Rove sessions. The [complete results](archiv
 
 Use the repository root on a Mac with a logged-in desktop, enough room for the test window and an Xcode toolchain. The comparison helper needs existing Accessibility, input-posting and Screen Recording access. These permissions are for the benchmark and are separate from everyday use of Rove. The helper targets the fixture windows. Leave them undisturbed during a run. It fails on an unexpected window or dataset.
 
+### Rebuild the release chart
+
+To see the archived results without running other apps, generate and open the self-contained HTML file. The release chart includes all command palette sessions and links to the source files for that build.
+
+~~~sh
+python3 -B benchmarks/release_chart.py 27 --html .build/Comparison/build-27.html
+~~~
+
+The [chart generator](release_chart.py) checks that the two builds match the startup comparison, each press appears in the planned order and every visible time in the new build also appears in the main report. App time ends when the palette finishes requesting focus and drawing. Visible time ends at the first stable frame. The two timers use the event timestamp and the clock immediately before posting the key, respectively. Neither timing is a fixed animation delay.
+
 ### Run the Finder comparison
 
 After building the app, the [comparison runner](compare.py) runs each pair back to back with the same files, includes both extra sessions and writes the CSVs, Markdown tables and offline chart to a new directory under **.build/Comparison**. Allow about 25 minutes. The generated inputs occupy 61,000 filesystem entries under **BenchmarkScratch**.
@@ -92,7 +108,22 @@ ROVE_UNIVERSAL=1 ./script/build_and_run.sh --build-only
 python3 -B benchmarks/compare.py
 ~~~
 
-Use **--plan** to print the order without opening windows. To resume an interrupted run, pass **--resume** followed by the printed run directory. The runner checks the build and helper fingerprints, keeps complete recordings and starts the interrupted session again. A tie or loss against Finder returns a nonzero exit code after the report is written. The log files and build fingerprint stay local.
+Use **--plan** to print the order without opening windows. To resume an interrupted run, pass **--resume** followed by the printed run directory. The runner checks the build and helper fingerprints, keeps complete recordings and starts the interrupted session again. A tie or loss against Finder returns a nonzero exit code after the report is written. Published samples include the build fingerprint. Raw diagnostic logs stay local.
+
+### Compare two Rove builds at short selection intervals
+
+Use the generated fixtures from the main comparison and two trusted local builds. Leave the keyboard and pointer idle during the 64 runs.
+
+~~~sh
+python3 -B benchmarks/rapid_entry.py /path/to/previous/Rove.app dist/Rove.app \
+  --out .build/Comparison/rapid-entry.csv
+~~~
+
+If interrupted, repeat the command with **--resume** and the same two apps. To include this table in a report, put the CSV beside the startup and reopening samples for that pair of builds. A single trial can also be run with the compiled helper and a delay in milliseconds.
+
+~~~sh
+.build/Comparison/navigation rove 50000 0 --open-after 100 dist/Rove.app
+~~~
 
 ### Run individual sessions
 
@@ -149,12 +180,12 @@ To validate the complete set and calculate Markdown tables, use the standard Pyt
 
 ~~~sh
 python3 benchmarks/report.py --html .build/Comparison/benchmarks.html
-python3 benchmarks/report.py --results benchmarks/archive/build-26 --html .build/Comparison/build-26.html
+python3 benchmarks/report.py --results benchmarks/archive/build-27 --html .build/Comparison/build-27.html
 python3 benchmarks/report.py --logs .build/Comparison --results .build/MyResults
 python3 benchmarks/report.py --results .build/MyResults
 ~~~
 
-The first command reproduces the build 20 tables and creates an offline chart. Open **.build/Comparison/benchmarks.html** to explore all 21 trials by action and folder size. Switch between the initial run, median and p95. Open **All 27 comparisons with Finder** and choose any ratio to see that recording. Select **Find by name** and **1,000 files** to see both extra sessions for the current measurement. The second command reproduces [build 26](archive/build-26) including startup and the picker. The last two commands process a new comparison. The validator requires an initial sample plus 20 repeats per app and size, or two repeats for the preloading control. It rejects missing iterations, invalid timing ranges, missing transitions and unexpected filename targets.
+The first command reproduces the build 20 tables and creates an offline chart. Open **.build/Comparison/benchmarks.html** to explore all 21 trials by action and folder size. Switch between the initial run, median and p95. Open **All 27 comparisons with Finder** and choose any ratio to see that recording. Select **Find by name** and **1,000 files** to see both extra sessions for the current measurement. The second command reproduces [build 27](archive/build-27) including startup, the picker and the interval between selecting and opening a folder. The last two commands process a new comparison. The validator requires an initial sample plus 20 repeats per app and size, or two repeats for the preloading control. It rejects missing iterations, invalid timing ranges, missing transitions and unexpected filename targets.
 
 Use `python3 benchmarks/report.py --check-finder` to compare Rove against Finder on each action and size. The check compares the unrounded initial time, repeat median and repeat p95 separately for all nine workloads. If **recheck.csv** is present, it checks the six additional measurements as well. It exits with an error on any tie or loss and lists every failed comparison. Add `--finder-only --results .build/MyFinderResults` to check your own two-app run.
 

@@ -1,5 +1,7 @@
 # Quick Open and fzf
 
+[Build 27 comparison](archive/build-27/QUICK_OPEN.md) · [Build 27 raw timings](archive/build-27/quick-open-visible.csv)
+
 [Build 26 comparison](archive/build-26/QUICK_OPEN.md) · [Build 26 raw timings](archive/build-26/quick-open-visible.csv)
 
 ## Build 20 results
@@ -30,7 +32,7 @@ Comparing the same queries within each session, Rove showed the new selection so
 1. Open a separate copy of the packaged Rove app in a 1,200 × 720 point window, press **Control-P** and leave the scope on **Here**. For fzf, start a dedicated Ghostty instance with its configuration files disabled and the same window size. Feed the same 50,000 sorted names into `fzf --sync -i --scheme=path`. Both tools have the names before typing starts.
 2. Type a fuzzy abbreviation such as `ldgr40138`, with 55 ms between characters. Time the final keystroke through the first frame where the verified first row settles. Earlier work can overlap that keystroke. The query sequence ends in 8 because the last digit must actually replace the top result in both pickers. This was checked before timing.
 3. Sample only the target window with ScreenCaptureKit, requesting up to 120 frames per second. Inspect a 340-point-wide strip in the selected row. Identify the row through Accessibility in Rove. In fzf, use Control-N and Control-P to verify each selection. The original run moved one row down and back. Starting with build 26’s comparison, move two rows down and back to locate the first boundary even when two rows span an odd number of capture pixels. Both transitions must match in reverse. Exclude the input and rows below.
-4. Require at least 20 pixels to change by 45 or more green-channel levels. At least 98% of these pixels must be within 26 levels of the final image and stay there through the end of observation. Then verify the focused query and filename through Accessibility in Rove. For fzf, a private Control-Y binding writes the selected name to the test directory **after** sampling. A different filename, a weak transition or a missing frame fails the run.
+4. Require at least 20 pixels to change by 45 or more green-channel levels. At least 98% of these pixels must be within 26 levels of the final image and stay there through the end of observation. Then verify the focused query and exact filename through Accessibility in Rove. If the result includes a file size, verify it against the test file’s localized byte count. For fzf, a private Control-Y binding writes the selected name to the test directory **after** sampling. A different filename, a weak transition or a missing frame fails the run.
 5. Clear the query between trials. Keep the two sessions separate and exclude the first observation of each app in each session from pooled repeats. The p95 is the 19th fastest of 20 or the 38th fastest of 40.
 
 Starting the app, opening a picker, indexing a new directory, building a recursive file list and typing the rest of the query are outside this time. The fixture has short ASCII filenames and six extensions. These observations cannot predict performance on a cold network volume or a deep source tree.

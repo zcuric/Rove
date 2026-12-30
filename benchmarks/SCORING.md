@@ -1,5 +1,7 @@
 # Filename search in build 23
 
+For the latest picker measurements, see [build 27 with fzf](archive/build-27/QUICK_OPEN.md). The language comparison below uses the build 23 scoring rules.
+
 Rove scores filenames in C and uses Swift for query handling, the index cache and the interface. In this build, Quick Open finds all 50,000 matches for `ldgr`, ranks them and returns the best 200 in **1.01 ms on average**. The previous [build 20 measurement](QUICK_OPEN.md#matching-in-memory) took 1.51 ms.
 
 The measurements below are from an Apple M3 Pro with 36 GiB of memory running macOS 27.2.1 on 29 December 2026. They exclude window drawing, display latency and the initial directory scan.

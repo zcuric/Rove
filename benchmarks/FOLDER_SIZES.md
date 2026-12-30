@@ -1,8 +1,12 @@
-# Folder-size updates in build 24
+# Folder-size updates
 
 Moving a file changes the total for at least two folders. The Size column, sort order and inspector share the same in-memory totals. After a successful operation Rove now tells that cache which paths changed, including the source and destination of a move. It can start counting immediately. The filesystem watcher stays active for external changes.
 
-## Same move, two caches
+## Build 27
+
+On 30 December 2026, the full release test repeated the paired check below. Across [five moves and five undos](archive/build-27/committed-moves.csv), the cache that received the operation finished first each time. The medians were 1.01 ms with the operation and 108.93 ms with file events alone. In a separate test, the median for five external writes was 12.24 ms. These measurements end when the cached totals are correct, before the next screen refresh.
+
+## Build 24 on the same workload
 
 On an M3 Pro with 36 GiB of memory running macOS 27.2.1, the cache that also heard from the file operation finished first on all [40 paired measurements](results/committed-moves-build-24.csv). These are times to correct cached totals. The timing excludes rendering and any subsequent sort.
 
@@ -18,7 +22,7 @@ The combined p95 was **153.00 ms** with events alone and **1.71 ms** with the ad
 
 The [test](../Tests/RoveAppTests/PerformanceTests.swift) tracks two visible folders in two live caches in the same process, each with a real macOS file event stream. One folder starts empty and the other contains one 4 KiB file. Each run alternates five moves with five undos. The clock starts just before asking the file operation actor to execute. The second cache receives the committed operation as well as file events. Each clock stops in the callback where **both** totals are correct. The test checks the inspector meters, waits 100 ms and repeats. It ran on 29 December 2026.
 
-## Changes from other apps
+### Changes from other apps in build 24
 
 A separate test writes directly to a visible folder in a set of 1,000, so Rove has to wait for the filesystem event. Five writes 500 ms apart had a median refresh of **7.38 ms** in the full test suite and **11.32 ms** in a separate run. Both include the write, macOS delivery and the recount. Timing can vary considerably, particularly during other disk activity. [Build 23 measurements](results/folder-cache-build-23.csv) include a run with a 1,568 ms median.
 

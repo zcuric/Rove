@@ -174,6 +174,21 @@ footer { font-size: 13px; padding: 0 3px }
     <p>Each newly signed copy opened the same 14-file folder. New processes alternated order.
     Reopening kept the process alive. Every second reopening included a newly added file.</p>
 </details>
+<details id="commands" hidden>
+    <summary>Command palette after pressing ⌘K</summary>
+    <p>Each build launches six times and opens the palette 12 times per launch. The first press in each new
+    process is separate. Delivery runs from the event timestamp until Rove receives the shortcut. Handling
+    covers the work from receipt through field focus and the first draw request. Ready measures both steps
+    together for each key. Visible runs from posting the key to the first stable frame showing the palette.</p>
+    <div class="scroll"><table aria-label="Command palette response in milliseconds">
+        <thead><tr><th>Press</th><th>Build</th><th>Runs</th><th>Delivery (ms)</th><th>Handling (ms)</th>
+            <th>Ready (ms)</th><th>Visible (ms)</th><th>Visible p95 (ms)</th></tr></thead>
+        <tbody id="command-rows"></tbody>
+    </table></div>
+    <p>Each time except p95 is a median. Medians of the separate steps may not add up to the median
+    total. The six first presses have too few samples for a useful p95. The p95 for repeats is the
+    63rd fastest of 66 presses.</p>
+</details>
 <details id="entry" hidden>
     <summary>Open a folder shortly after selecting it · 50,000 files</summary>
     <p>Each run selects a folder in a new Rove process with the inspector enabled. The actual interval includes a
@@ -205,6 +220,7 @@ footer { font-size: 13px; padding: 0 3px }
 </main>
 <script>
 const data = /*TIMINGS*/{};
+const commands = /*COMMANDS*/null;
 const get = id => document.getElementById(id);
 const colors = {Rove: "point", Finder: "finder", ForkLift: "fork", Marta: "marta"};
 const words = {open_ms:"Open the selected folder", up_ms:"Return to the parent", selected_ms:"Select a file by name"};
@@ -334,6 +350,10 @@ function populate(id, rows) {
 if (data.startup) {
     populate('startup-rows', data.startup);
     get('startup').hidden = false;
+}
+if (commands) {
+    populate('command-rows', commands);
+    get('commands').hidden = false;
 }
 if (data.entry) {
     populate('entry-rows', data.entry);

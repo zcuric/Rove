@@ -17,11 +17,23 @@ private func matchingFiles(_ node: AXUIElement, depth: Int = 0) -> AXUIElement? 
     return nil
 }
 
-private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
+private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect {
     guard let rows = read(table, kAXSelectedRowsAttribute) as? [AXUIElement],
-        rows.count == 1, let name = ledgerName(rows[0])
+        rows.count == 1, let label = ledgerName(rows[0])
     else { throw Failure.invalidTransition }
-    return (name.trimmingCharacters(in: .whitespaces), try rowFrame(rows[0]))
+    // VoiceOver reads the localized file size after the filename in build 27.
+    // Verify both fields when present. Never accept a filename prefix match.
+    let name = expected.lastPathComponent
+    let value = label.trimmingCharacters(in: .whitespaces)
+    if value != name {
+        guard let bytes = try expected.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+            value == name + " " + ByteCountFormatter().string(fromByteCount: Int64(bytes))
+        else {
+            print("Unexpected selection for", name, "in Quick Open")
+            throw Failure.invalidTransition
+        }
+    }
+    return try rowFrame(rows[0])
 }
 
 @MainActor private func checkTerminal(_ terminal: NSRunningApplication) throws {
@@ -229,8 +241,7 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
         _ = post(pid, key: 35, flags: .maskControl)
         try await pause(400)
         guard let files = matchingFiles(focus) else { throw Failure.wrongWindow }
-        let (name, row) = try selectedFile(files)
-        guard name == names[0] else { throw Failure.invalidTransition }
+        let row = try selectedFile(files, expected: folder.appendingPathComponent(names[0]))
         table = files
         rect = row.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
     }
@@ -282,9 +293,11 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
                 guard let focused = read(app, kAXFocusedUIElementAttribute),
                     read(focused as! AXUIElement, kAXValueAttribute) as? String == query
                 else { throw Failure.invalidTransition }
-                let (name, row) = try selectedFile(table)
-                if arguments.contains("--trace") { print("Selected result", name, row.minY - window.frame.minY) }
-                guard name == names[number], row.minY - window.frame.minY == rect.minY else {
+                let row = try selectedFile(table, expected: folder.appendingPathComponent(names[number]))
+                if arguments.contains("--trace") {
+                    print("Selected result", names[number], row.minY - window.frame.minY)
+                }
+                guard row.minY - window.frame.minY == rect.minY else {
                     throw Failure.invalidTransition
                 }
             } else if let terminal {
