@@ -224,7 +224,7 @@ final class QuickOpenSessionTests: XCTestCase {
         XCTAssertFalse(picker.visible)
     }
 
-    @MainActor func testOpensFromCurrentListingWithoutMutatingPaneOrQuery() async throws {
+    @MainActor func testQuickOpenStartsOnThisMacAndCanNarrowWithoutChangingThePane() async throws {
         let w = try await start()
         let p = w.pane
         defer { p.leave() }
@@ -233,6 +233,11 @@ final class QuickOpenSessionTests: XCTestCase {
         w.perform(.quickOpen)
         let palette = w.palette
         XCTAssertTrue(palette.visible)
+        XCTAssertEqual(palette.picker?.scope, .mac)
+        XCTAssertTrue(palette.results.isEmpty)
+        XCTAssertTrue(
+            palette.control(NSTextField(), textView: NSTextView(), doCommandBy: #selector(NSResponder.insertTab(_:))))
+        XCTAssertEqual(palette.picker?.scope, .here)
         XCTAssertEqual(palette.results.map(\.title), p.rows.map(\.name))
         XCTAssertEqual(palette.picker?.recursive, false)
         XCTAssertEqual(palette.selectedRow, 0)
@@ -251,8 +256,14 @@ final class QuickOpenSessionTests: XCTestCase {
 
         p.query = "Field"
         try await eventually { !p.loading && p.firstSelected?.name == "Field.md" }
-        w.perform(.quickOpen)
-        XCTAssertEqual(palette.picker?.recursive, false)
+        for action in [Action.quickOpen, .searchMac] {
+            w.perform(action)
+            XCTAssertEqual(palette.picker?.scope, .mac)
+            XCTAssertEqual(palette.picker?.query.text, "Field")
+            palette.dismiss()
+        }
+        palette.show(.quickOpen, scope: .here)
+        XCTAssertEqual(palette.picker?.scope, .here)
         XCTAssertEqual(palette.results.count, 3)
         palette.dismiss()
         XCTAssertEqual(p.query, "Field")

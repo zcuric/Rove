@@ -17,6 +17,16 @@ private func matchingFiles(_ node: AXUIElement, depth: Int = 0) -> AXUIElement? 
     return nil
 }
 
+private func emptyPickerField(_ app: AXUIElement) throws -> AXUIElement {
+    guard let raw = read(app, kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID()
+    else { throw Failure.wrongWindow }
+    let field = raw as! AXUIElement
+    guard read(field, kAXRoleAttribute) as? String == kAXTextFieldRole,
+        read(field, kAXValueAttribute) as? String == ""
+    else { throw Failure.invalidTransition }
+    return field
+}
+
 private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect {
     guard let rows = read(table, kAXSelectedRowsAttribute) as? [AXUIElement],
         rows.count == 1, let label = ledgerName(rows[0])
@@ -240,7 +250,24 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
     } else {
         _ = try post(pid, key: 35, flags: .maskControl)
         try await pause(400)
-        guard let files = matchingFiles(focus) else { throw Failure.wrongWindow }
+        try check()
+        guard var files = matchingFiles(focus) else { throw Failure.wrongWindow }
+        let field = try emptyPickerField(app)
+        // Older builds open on Here with the first fixture already selected.
+        // Only cycle a positively identified, empty This Mac picker.
+        if ((read(files, kAXSelectedRowsAttribute) as? [AXUIElement]) ?? []).isEmpty {
+            guard
+                [kAXDescriptionAttribute, kAXTitleAttribute, kAXPlaceholderValueAttribute].contains(where: {
+                    read(field, $0) as? String == "Search indexed filenames"
+                })
+            else { throw Failure.invalidTransition }
+            _ = try post(pid, key: 48)  // Tab selects Here before capture or typing.
+            try await pause(400)
+            try check()
+            _ = try emptyPickerField(app)
+            guard let local = matchingFiles(focus) else { throw Failure.wrongWindow }
+            files = local
+        }
         let row = try selectedFile(files, expected: folder.appendingPathComponent(names[0]))
         table = files
         rect = row.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)

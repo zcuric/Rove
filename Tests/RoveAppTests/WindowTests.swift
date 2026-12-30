@@ -337,8 +337,11 @@ final class WindowTests: XCTestCase {
         window.makeFirstResponder(table)
         XCTAssertTrue(window.handlePaletteKey(openPicker))
         XCTAssertTrue(w.palette.visible)
+        XCTAssertEqual(w.palette.picker?.scope, .mac)
         let pickerEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
         XCTAssertEqual(pickerEditor.string, "")
+        pickerEditor.doCommand(by: #selector(NSResponder.insertBacktab(_:)))
+        XCTAssertEqual(w.palette.picker?.scope, .subfolders)
         pickerEditor.insertText("ph/ .jpg$", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await eventually { w.palette.picker?.ready == true && w.palette.results.count == 12 }
         XCTAssertTrue(w.palette.results.allSatisfy { $0.hint == "Photos" })

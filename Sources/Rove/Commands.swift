@@ -507,7 +507,12 @@ enum Action: String, CaseIterable {
         case .copyPath: copyPaths(p.selection.isEmpty ? [p.root] : p.selected.map(\.url))
         case .select: p.selection = IndexSet(integersIn: 0..<p.rows.count)
         case .search: searchField?.begin()
-        case .searchMac: palette.show(.quickOpen, query: p.query, scope: .mac)
+        case .quickOpen, .searchMac:
+            if a == .quickOpen && paletteVisible && palette.picker != nil {
+                palette.dismiss()
+            } else {
+                palette.show(.quickOpen, query: p.query, scope: .mac)
+            }
         case .save: saveSearch()
         case .flat: if p.flat { p.clearSearch() } else { p.go(p.root, query: p.query, flat: true) }
         case .hidden: toggleHidden()
@@ -591,7 +596,6 @@ enum Action: String, CaseIterable {
             p.reload(invalidate: true)
             volumeRevision &+= 1
         case .palette: present(.command)
-        case .quickOpen: palette.show(.quickOpen)
         case .jump: present(.jump)
         case .pin: togglePin(pinURL)
         case .up: p.up()

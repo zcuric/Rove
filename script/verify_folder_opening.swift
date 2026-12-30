@@ -257,6 +257,13 @@ struct AdjacentCheck {
     func elements(_ view: AXUIElement, _ attributeName: String) -> [AXUIElement] {
         attribute(view, attributeName) as? [AXUIElement] ?? []
     }
+    func editing(_ value: String) -> Bool {
+        guard let raw = attribute(browser, kAXFocusedUIElementAttribute),
+            CFGetTypeID(raw) == AXUIElementGetTypeID()
+        else { return false }
+        let field = raw as! AXUIElement
+        return matches(field, kAXTextFieldRole) && (attribute(field, kAXValueAttribute) as? String ?? "") == value
+    }
 
     if selectionCheck {
         // The visible selection and the file actually opened by Space are
@@ -271,13 +278,6 @@ struct AdjacentCheck {
             return children(view).flatMap { tables($0, depth: depth + 1) }
         }
         func status(_ value: String) -> Bool { find([kAXStaticTextRole], value, in: window) != nil }
-        func editing(_ value: String) -> Bool {
-            guard let raw = attribute(browser, kAXFocusedUIElementAttribute),
-                CFGetTypeID(raw) == AXUIElementGetTypeID()
-            else { return false }
-            let field = raw as! AXUIElement
-            return matches(field, kAXTextFieldRole) && (attribute(field, kAXValueAttribute) as? String ?? "") == value
-        }
         func selected(_ table: AXUIElement, _ item: Int) -> AXUIElement? {
             let rows = elements(table, kAXSelectedRowsAttribute)
             guard rows.count == 1, let row = rows.first,
@@ -454,6 +454,21 @@ struct AdjacentCheck {
             try await key(35, .maskControl)
         }
         try await wait(picker) { find([kAXTableRole], label, in: window) != nil }
+        if !command {
+            // Confirm the default scope without submitting a system-wide query.
+            try await wait("Quick Open on This Mac") {
+                guard editing(""), let list = find([kAXTableRole], label, in: window),
+                    elements(list, kAXRowsAttribute).isEmpty
+                else { return false }
+                return find([kAXTextFieldRole], "Search indexed filenames", in: window) != nil
+                    || find([kAXStaticTextRole], "Type a filename to search this Mac.", in: window) != nil
+            }
+            try await key(48)  // Tab cycles from This Mac to Here.
+            try await wait("Quick Open on Here with preview fixtures") {
+                guard editing(""), let list = find([kAXTableRole], label, in: window) else { return false }
+                return find([kAXCellRole], "01 Field notes.md", in: list) != nil
+            }
+        }
         for (code, letter) in [(3, "f"), (34, "i"), (14, "e"), (37, "l"), (2, "d"), (49, " "), (45, "n")] {
             try await key(CGKeyCode(code), character: letter)
         }

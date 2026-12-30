@@ -140,7 +140,7 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
         if flags == .command, key == "p", !w.terminalFocused,
             !(firstResponder is NSTextView) || w.paletteVisible || w.searchField?.currentEditor() === firstResponder
         {
-            if !event.isARepeat { w.palette.show(.quickOpen) }
+            if !event.isARepeat { w.perform(.quickOpen) }
             return true
         }
         if w.paletteVisible { return w.palette.handleKey(event, flags: flags) }
@@ -167,7 +167,7 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
         // Preserve the shell and text editor's own Control shortcuts.
         if flags == .control, !(firstResponder is NSTextView), !w.terminalFocused {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "p": if !event.isARepeat { w.palette.show(.quickOpen) }
+            case "p": if !event.isARepeat { w.perform(.quickOpen) }
             case "w": if !event.isARepeat { w.paneGuide = true }
             default:
                 guard let list = w.pane.listView, firstResponder === list, let key, key.utf8.count == 1,

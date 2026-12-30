@@ -60,6 +60,12 @@ A large change affected at least 8% of the sampled pixels between adjacent frame
 
 The [indexed filename test](../benchmarks/SPOTLIGHT.md) measures the Mac-wide picker separately. Opening the toolbar’s local search never requires a system-wide query.
 
+## Indexed files in user folders
+
+Build 36 fixes a path mismatch. Spotlight may report an item in Documents under `/System/Volumes/Data/Users/…`. Previously, the system-volume exclusion removed it. Rove now maps known user-facing Data volume paths to their normal locations before filtering or comparing identities. It keeps exclusions for hidden items, package contents, caches, Mail and Messages. Physical and logical spellings count as one visible result.
+
+The [filename tests](../Tests/RoveAppTests/SpotlightFilesTests.swift) cover 21 synthetic names with accents, reversed words, duplicate paths and a change to visibility between two batches. The [integration tests](../Tests/RoveAppTests/FinderIntegrationTests.swift) exercise ⌘P from both shortcut presets. Set `ROVE_TEST_SPOTLIGHT=1` for the indexed system app test. With an indexed copy of Rove in `~/Applications`, add `ROVE_TEST_INSTALLED_ROVE=1` to search for it by name and reveal it in its parent folder without launching it.
+
 ## When results arrive out of order
 
 Build 35 adds checks for a search that finishes after the user has already moved through a partial result. The [Quick Open tests](../Tests/RoveAppTests/QuickOpenSessionTests.swift) supply the two pages in a known order. They verify that a reordered file stays selected by path, a missing file leaves no selection and a queued open cannot target its replacement. A failed second Spotlight query retains the first page with an incomplete status. A successful empty answer clears it. Switching queries, scopes or hidden-file preferences must never restore a page from the previous request.

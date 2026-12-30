@@ -136,6 +136,73 @@ final class SpotlightFilesTests: XCTestCase {
         }
     }
 
+    func testDataVolumeSpellingsProduceOneUsableFilenamePerItem() throws {
+        let home = "/Users/demo/Documents/Workshop/"
+        let data = "/System/Volumes/Data"
+        let originals = (1...21).map { number in
+            let name = number.isMultiple(of: 2) ? "Marin_Horvatić" : "Horvatic – Marin"
+            return home + "\(name) \(number).mp4".decomposedStringWithCanonicalMapping
+        }
+        let paths = originals.map { data + $0 } + [originals[0], "/Users/demo/Marin/Horvatić.mp4"]
+        for query in ["Marin Horvatic", "HORVATIĆ marin", "Marin   Horvatić".decomposedStringWithCanonicalMapping] {
+            let filter = try XCTUnwrap(SpotlightFilename(query, hidden: false, limit: 200))
+            let result = try XCTUnwrap(
+                filter.snapshot(count: paths.count) { i in [NSMetadataItemPathKey: paths[i]] })
+            XCTAssertEqual(result.entries.count, originals.count)
+            XCTAssertEqual(Set(result.entries.map(\.id)), Set(originals))
+            XCTAssertEqual(result.matched, paths.count)
+        }
+    }
+
+    func testOnlyUserFacingDataVolumePathsPassVisibilityChecks() throws {
+        let paths = [
+            "/System/Volumes/Data/Applications/Report.app",
+            "/System/Volumes/Data/Volumes/Portable/Reports/Report.pdf",
+            "/System/Volumes/Data/Users/demo/.local/Report.pdf",
+            "/System/Volumes/Data/Users/demo/Report.pdf",
+            "/System/Volumes/Data/Users/demo/Library/Mail/Report.pdf",
+            "/System/Volumes/Data/Users/demo/Library/Messages/Report.pdf",
+            "/System/Volumes/Data/Users/demo/Library/Caches/Report.pdf",
+            "/System/Volumes/Data/Applications/Report.app/Contents/Report",
+            "/System/Volumes/Data/System/Library/Report.pdf",
+            "/System/Volumes/Preboot/Users/demo/Report.pdf",
+            "/System/Volumes/DataShadow/Users/demo/Report.pdf",
+            "/System/Volumes/Data/UsersOld/demo/Report.pdf",
+            "/System/Volumes/Data/Users/../private/Report.pdf",
+        ]
+        for hidden in [false, true] {
+            let filter = try XCTUnwrap(SpotlightFilename("report", hidden: hidden, limit: 50))
+            let result = try XCTUnwrap(
+                filter.snapshot(count: paths.count) { i in
+                    [NSMetadataItemPathKey: paths[i], kMDItemFSInvisible as String: i == 3]
+                })
+            var expected = ["/Applications/Report.app", "/Volumes/Portable/Reports/Report.pdf"]
+            if hidden { expected += ["/Users/demo/.local/Report.pdf", "/Users/demo/Report.pdf"] }
+            XCTAssertEqual(Set(result.entries.map(\.id)), Set(expected))
+            XCTAssertEqual(result.entries.filter(\.isHidden).count, hidden ? 2 : 0)
+            XCTAssertTrue(result.entries.contains { $0.id == "/Applications/Report.app" && $0.isPackage })
+        }
+    }
+
+    func testNewVisibilitySupersedesAnEarlierAliasInATruncatedPage() throws {
+        let filter = try XCTUnwrap(SpotlightFilename("report", hidden: false, limit: 3))
+        let userPath = "/Users/demo/Report.pdf"
+        let rawPath = "/System/Volumes/Data" + userPath
+        for (first, last) in [(userPath, rawPath), (rawPath, userPath)] {
+            let prefix = try XCTUnwrap(
+                filter.snapshot(count: 1, partial: true) { _ in [NSMetadataItemPathKey: first] })
+            XCTAssertEqual(prefix.entries.map(\.id), [userPath])
+            let final = try XCTUnwrap(
+                filter.snapshot(count: 100, leading: prefix.entries) { i in
+                    [
+                        NSMetadataItemPathKey: i == 0 ? last : "/sample/New report \(i)",
+                        kMDItemFSInvisible as String: i == 0,
+                    ]
+                })
+            XCTAssertEqual(final.entries.map(\.name), ["New report 1", "New report 2", "New report 3"])
+        }
+    }
+
     func testBoundedReadsAndCancellation() throws {
         let filter = try XCTUnwrap(SpotlightFilename("report", hidden: false, limit: 3))
         var reads = 0

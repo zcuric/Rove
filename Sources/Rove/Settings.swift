@@ -471,9 +471,17 @@ private struct ShortcutGuide: View {
         }.padding(20)
     }
     private var guide: [(String, String)] {
-        var items = Action.allCases.map { ($0.rawValue, $0.hint) }.filter { !$0.1.isEmpty }
+        var items = Action.allCases.map { action in
+            let label: String =
+                switch action {
+                case .quickOpen: "Quick Open · This Mac"
+                case .search: "Search this folder or its subfolders"
+                default: action.rawValue
+                }
+            return (label, action.hint)
+        }.filter { !$0.1.isEmpty }
         if !prefs.finderKeys { items.append(("Command palette", "⇧⌘P")) }
-        items.append(("Quick Open while browsing", "⌃P"))
+        items.append(("Quick Open · This Mac while browsing", "⌃P"))
         items += [
             ("Toggle a favorite Finder tag", "⌃1–7"), ("Remove all Finder tags", "⌃0"),
             ("Open selection", "⌘↓"), ("Rename selection", "F2"), ("Quick Look", "F3"), ("New folder", "F7"),
@@ -483,7 +491,7 @@ private struct ShortcutGuide: View {
             ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),
             ("Search files in the palette", "⌘K   @"), ("Show only commands in the palette", "⌘K   >"),
             ("Quick Open or ⌘K · Preview file results", "↑ or ↓ then Space, or ⌃/"),
-            ("Quick Open · Switch folders or This Mac", "Tab / ⇧Tab"),
+            ("Quick Open · Switch between This Mac, Here and Subfolders", "Tab / ⇧Tab"),
             ("Quick Open · Split right or below", "⌃V / ⌃X"),
             ("Pane · Split right or below", "⌃W   V / S"), ("Pane · Focus by direction", "⌃W   H J K L"),
             ("Pane · Grow or shrink", "⌃W   + / −"),

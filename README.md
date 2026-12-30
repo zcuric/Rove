@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 35** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 36** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.35 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.36 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -58,7 +58,7 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 Hover over a toolbar icon to see its action and current keyboard shortcut. Closing the last window keeps Rove ready to reopen by default. Press **⌘Q** to quit.
 
 1. Open a folder and type a few letters. Use ↑ and ↓ to choose a hit, Return to open it, Tab to focus the results, and Escape to clear the search.
-2. Press **⌘P** for [Quick Open](#quick-open). Type initials or a path fragment. Press ↓ and Space to preview a match or ⌘Return to reveal it.
+2. Press **⌘P** for [Quick Open](#quick-open). Type words from a filename to search this Mac, or press ⇧Tab to search subfolders by path or initials. Press ↓ and Space to preview a match or ⌘Return to reveal it.
 3. Press **⌘K**. Look up commands, tabs, active terminal sessions, pinned searches, recent folders, and files here. Type `@` for files only, `>` for commands only, or a path beginning with `/`, `~`, `./`, or `../`. Tab completes folder names.
 4. Press **⌘B** on a selection to collect it. Visit another folder, collect more items, then press **⌥⌘B** at the destination to copy the shelf.
 5. Open **⌘,** for settings. **Shortcuts** contains a searchable guide and a Finder preset.
@@ -133,9 +133,11 @@ With macOS keyboard navigation enabled, **Tab** follows the window’s focus ord
 
 [Try Quick Open in the demo](https://zcuric.github.io/Rove/#demo). Choose **Quick Open** above the sample folder, press ↓ twice to select `Vis cover.jpg`, then Space to preview the photo. The demo searches only its four sample folders.
 
-Press **⌘P**, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick Open starts with the active folder’s existing index. It runs inside Rove and needs no shell, editor or external search tool.
+Press **⌘P** and type any words from a filename. Quick Open starts on **This Mac** and searches Spotlight, even when the file is outside the current folder. For example, `zuti camac` matches `Žuti čamac.pdf`. If you already typed a search in the toolbar, Quick Open brings that text with it. **⌘F** keeps the search in the current pane.
 
-![Rove Quick Open matching a filename and its parent folders](docs/images/quick-open.png)
+For fuzzy matching, press **Tab** to search **Here** or **⇧Tab** to include **Subfolders**. You can also click a scope to switch without retyping. The examples below use those two local scopes.
+
+![Quick Open with Subfolders selected, matching a filename and its parent folders](docs/images/quick-open.png)
 
 | Try | What happens |
 | --- | --- |
@@ -154,7 +156,7 @@ Press **⌘P**, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick O
 
 **Here and Subfolders** search names and relative paths. Rove counts every hit, shows up to 200 and highlights the matches in visible rows. A new search cancels the last one. You can type words in either order. For example, `cv src/` and `src/ cv` give you the same ranking. Rove can score a shared folder once for each group of siblings. If a word rules out a file, Rove tries it earlier on the next file.
 
-**This Mac** uses the [Spotlight index](https://support.apple.com/en-us/102321) only when you choose it. Press **⌥⌘F** or click the computer button next to the search scope to carry a filename into this view. Each word must occur in the name. For path fragments, fuzzy matching or files on an unindexed drive, use Subfolders. For a first word of three or more characters, Rove checks up to 64 prefix matches first. It then ranks up to 600 recent candidates from a broader query and shows up to 200. The indexed count includes results removed by visibility checks. Spotlight’s coverage depends on the volume, permissions and privacy exclusions.
+**This Mac** uses the [Spotlight index](https://support.apple.com/en-us/102321). **⌥⌘F** and the computer button next to the toolbar search scope also open this view. Each word must occur in the name. For path fragments, fuzzy matching or files on an unindexed drive, use Subfolders. For a first word of three or more characters, Rove checks up to 64 prefix matches first. It then ranks up to 600 recent candidates from a broader query and shows up to 200. The indexed count includes results removed by visibility checks. Spotlight’s coverage depends on the volume, permissions and privacy exclusions.
 
 **While results arrive.** If you move to a file with the arrow keys, the highlight follows that file when the ranking changes. If the file leaves the list, Rove clears the selection and cancels any queued open. Use the arrows to choose another file. If Spotlight returns some results and then times out, the picker keeps those results, marks them incomplete and waits for you to choose.
 
@@ -208,11 +210,11 @@ The following keys use the default Rove preset. **⌘K**, **⌘P**, **⌃P** and
 
 | Keys | Action |
 | --- | --- |
-| ⌘P / ⌃P | Quick Open. The Control shortcut works while browsing. |
+| ⌘P / ⌃P | Search this Mac in Quick Open. The Control shortcut works while browsing. |
 | ⇧⌘P | Command palette in Rove, inspector in the Finder preset |
 | ⌥⌘P / ⌥⌘F | Toggle the path bar or search This Mac |
 | ⌃⌘L / ⌃1–7 / ⌃0 | Edit tags, toggle a favorite or remove all tags from the selection |
-| ⌘F / ⌘K / ⇧⌘G | Focus search, open the command palette, go to a folder |
+| ⌘F / ⌘K / ⇧⌘G | Focus folder search, open the command palette, go to a folder |
 | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Icons, List, Columns, Gallery |
 | ⌥→ / ⌥← | Expand or collapse the selected folder in List view |
 | ⌘↑ / ⌘↓ | Go up or open the selection |

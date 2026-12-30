@@ -27,7 +27,7 @@ final class FinderIntegrationTests: XCTestCase {
         return w
     }
 
-    @MainActor func testSpotlightIsOptInAndClosingNeverChangesTheBrowser() async throws {
+    @MainActor func testClosingThisMacBeforeSearchingHereKeepsBrowserState() async throws {
         let w = try await start()
         let p = w.pane
         defer { p.leave() }
@@ -44,7 +44,7 @@ final class FinderIntegrationTests: XCTestCase {
         palette.filter("TextEdit.app")
         XCTAssertEqual(palette.picker?.loading, true)
         palette.dismiss()
-        palette.show(.quickOpen, query: "First")
+        palette.show(.quickOpen, query: "First", scope: .here)
         try await eventually { palette.picker?.ready == true }
         try await Task.sleep(for: .milliseconds(130))
         XCTAssertEqual(palette.picker?.scope, .here)
@@ -138,11 +138,12 @@ final class FinderIntegrationTests: XCTestCase {
             XCTAssertFalse(try key(.shift))
             XCTAssertFalse(try key([.command, .option]))
             XCTAssertTrue(try key(.command))
-            XCTAssertEqual(w.palette.picker?.scope, .here)
-            w.palette.dismiss()
+            XCTAssertEqual(w.palette.picker?.scope, .mac)
+            XCTAssertTrue(try key(.command))
+            XCTAssertFalse(w.paletteVisible)
             window.makeFirstResponder(nil)
             XCTAssertTrue(try key(.control))
-            XCTAssertEqual(w.palette.picker?.scope, .here)
+            XCTAssertEqual(w.palette.picker?.scope, .mac)
             w.palette.dismiss()
             window.makeFirstResponder(nil)
             XCTAssertEqual(try key([.command, .shift]), !finder)
@@ -150,6 +151,64 @@ final class FinderIntegrationTests: XCTestCase {
             XCTAssertNil(w.palette.picker)
             w.palette.dismiss()
         }
+    }
+
+    @MainActor func testQuickOpenAndSearchMacCarryTheToolbarQueryAndLeaveItsScopeIntact() async throws {
+        let w = try await start()
+        defer {
+            w.palette.dismiss()
+            w.pane.leave()
+        }
+        // A path exercises handoff of the full text without querying the system index.
+        let text = "Nested/Field"
+        w.pane.query = text
+        w.pane.recursive = true
+        try await eventually { !w.pane.loading }
+        for action in [Action.quickOpen, .searchMac] {
+            w.perform(action)
+            XCTAssertEqual(w.palette.picker?.scope, .mac)
+            XCTAssertEqual(w.palette.picker?.query.text, text)
+            w.palette.dismiss()
+            XCTAssertTrue(w.pane.recursive)
+            XCTAssertEqual(w.pane.query, text)
+            XCTAssertEqual(w.pane.root, root)
+        }
+    }
+
+    // The system application lives on the read-only system volume. Exercise
+    // the separate writable Data volume with a known, installed app as well.
+    @MainActor func testIndexedUserApplicationCanBeRevealed() async throws {
+        guard ProcessInfo.processInfo.environment["ROVE_TEST_INSTALLED_ROVE"] == "1" else {
+            throw XCTSkip("Set ROVE_TEST_INSTALLED_ROVE=1 with ~/Applications/Rove.app indexed")
+        }
+        let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+        let path = folder.appendingPathComponent("Rove.app").path
+        let w = try await start()
+        defer {
+            w.palette.dismiss()
+            w.pane.leave()
+        }
+        w.perform(.quickOpen)
+        let palette = w.palette
+        XCTAssertEqual(palette.picker?.scope, .mac)
+        for text in ["Rove.app", "rove app", "APP ROVE"] {
+            palette.filter(text)
+            try await eventually(15) { palette.picker?.loading == false }
+            let rows = palette.results.indices.filter { index in
+                guard case .file(let entry) = palette.results[index].target else { return false }
+                return entry.id == path && entry.isPackage
+            }
+            XCTAssertEqual(rows.count, 1)
+        }
+        let row = try XCTUnwrap(
+            palette.results.firstIndex { option in
+                guard case .file(let entry) = option.target else { return false }
+                return entry.id == path
+            })
+        palette.choose(row, action: .reveal)
+        try await eventually { !w.pane.loading && w.pane.firstSelected?.id == path }
+        XCTAssertFalse(palette.visible)
+        XCTAssertEqual(w.pane.root.path, folder.path)
     }
 
     // Opt in on a Mac with Spotlight indexing enabled. CI and fresh macOS

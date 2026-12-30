@@ -143,8 +143,8 @@ import RoveCore
         ready = currentPage
         loading = true
 
-        // A system-wide query is opt-in. The common path never starts
-        // Spotlight or asks macOS for metadata outside the current folder.
+        // Quick Open starts on This Mac. Switching to a local scope cancels
+        // Spotlight and uses only the pane’s own index.
         if scope == .mac {
             let files = spotlight ?? SpotlightFiles()
             spotlight = files

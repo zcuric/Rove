@@ -122,7 +122,7 @@ extension Workspace {
         case .grid: "Show files as icons"
         case .columnsView: "Browse folders in columns"
         case .galleryView: "Show files in a gallery"
-        case .quickOpen: "Find and open files in this folder"
+        case .quickOpen: "Find and open indexed files on this Mac"
         case .searchMac: "Search indexed filenames on this Mac with Spotlight"
         case .palette: "Search commands"
         case .verticalTabs: verticalTabs ? "Move tabs to the top" : "Move tabs to the sidebar"

@@ -236,12 +236,10 @@ struct SpotlightFilename: Sendable {
         var outsideSample = count > inspected ? Set(leading.map(\.id)) : []
         for index in 0..<inspected {
             if cancelled() { return nil }
-            guard let metadata = read(index) else { continue }
+            guard let metadata = read(index), let path = Self.userPath(metadata) else { continue }
             // New visibility data wins even if it filters the item out.
-            if !outsideSample.isEmpty, let path = metadata[NSMetadataItemPathKey] as? String {
-                outsideSample.remove(path)
-            }
-            guard let entry = entry(metadata), seen.insert(entry.id).inserted,
+            if !outsideSample.isEmpty { outsideSample.remove(path) }
+            guard let entry = entry(metadata, path: path), seen.insert(entry.id).inserted,
                 let rank = rank(entry.name)
             else { continue }
             matches.append((entry, rank))
@@ -271,9 +269,25 @@ struct SpotlightFilename: Sendable {
         "key", "xcodeproj", "xcworkspace", "pkg", "saver", "playground", "musiclibrary",
     ]
 
-    private func entry(_ metadata: [String: Any]) -> Entry? {
-        guard let path = metadata[NSMetadataItemPathKey] as? String, path.hasPrefix("/"),
-            !path.hasPrefix("/System/Library/"), !path.hasPrefix("/System/Volumes/"),
+    // Spotlight can return the APFS Data volume spelling of a user file.
+    // Map known firmlinks before comparing identities or filtering system paths.
+    // Avoid file-system lookups (including on offline iCloud items) while typing.
+    private static let dataVolume = "/System/Volumes/Data"
+    private static let userRoots = ["/Users/", "/Applications/", "/Volumes/", "/Library/", "/opt/", "/usr/local/"]
+
+    private static func userPath(_ metadata: [String: Any]) -> String? {
+        guard let path = metadata[NSMetadataItemPathKey] as? String, path.hasPrefix("/") else { return nil }
+        guard path.hasPrefix("/System/Volumes/") else { return path }
+        guard path.hasPrefix(dataVolume) else { return nil }
+        let suffix = path.dropFirst(dataVolume.count)
+        guard userRoots.contains(where: { suffix.hasPrefix($0) }),
+            !suffix.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+        else { return nil }
+        return String(suffix)
+    }
+
+    private func entry(_ metadata: [String: Any], path: String) -> Entry? {
+        guard !path.hasPrefix("/System/Library/"),
             !path.contains("/Library/Caches/"), !path.contains("/Library/Mail/"), !path.contains("/Library/Messages/")
         else { return nil }
         let parts = path.split(separator: "/")

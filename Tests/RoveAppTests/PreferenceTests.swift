@@ -74,6 +74,7 @@ final class PreferenceTests: XCTestCase {
             }
             XCTAssertEqual(shortcuts["⌘K"], .palette)
             XCTAssertEqual(shortcuts["⌘P"], .quickOpen)
+            XCTAssertEqual(shortcuts["⌘F"], .search)
             XCTAssertEqual(shortcuts["⌥⌘F"], .searchMac)
             XCTAssertEqual(shortcuts["⌃⌘Y"], .photos)
             XCTAssertEqual(shortcuts["⌥⌘P"], .pathbar)
