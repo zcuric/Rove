@@ -44,7 +44,7 @@
   const slides = [
     ['split', img.alt, caption.textContent],
     ['quick-open', 'Quick Open matching pieces of a path in the current folder',
-      'Press ⌃P and type a few letters from the filename or its path. Use the arrow keys to browse matches, then Space to preview one.'],
+      'Press ⌘P and type a few letters. Tab expands the search to subfolders, then to this Mac. Use the arrows to choose a file and Space to preview it.'],
     ['markdown', 'A formatted Markdown preview beside the file list',
       'Read Markdown with headings and lists, or switch to the source. Press Space to preview the selection in any file view.'],
     ['selection', 'Rove showing a selection of files',
@@ -55,7 +55,7 @@
     button.addEventListener('click', () => {
       for (const b of slideButtons) b.setAttribute('aria-pressed', String(b === button));
       const [src, alt, text] = slides[Number(button.dataset.slide)];
-      img.src = 'art/' + src + '.png';
+      img.src = 'art/' + src + '.png' + (src === 'quick-open' ? '?v=34' : '');
       img.alt = alt;
       caption.textContent = text;
     });
