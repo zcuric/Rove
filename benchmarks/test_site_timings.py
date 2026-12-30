@@ -1,4 +1,4 @@
-"""Cross-check the two public benchmark cohorts against each recorded session."""
+"""Cross-check the public benchmark groups against each recorded session."""
 import csv
 import json
 from pathlib import Path
@@ -15,8 +15,12 @@ class SiteTimingsTests(unittest.TestCase):
         subprocess.run([sys.executable, "-B", "script/site_timings.py", "--check"], cwd=ROOT, check=True)
         text = (ROOT / "site/timings.js").read_text(encoding="utf-8")
         runs = json.loads(text.split("window.roveRuns = ", 1)[1].strip().removesuffix(";"))
-        self.assertEqual(list(runs), ["38", "30"])
-        for build, expected in (("38", ["Rove", "Finder"]), ("30", ["Rove", "Finder", "ForkLift", "Marta"])):
+        self.assertEqual(list(runs), ["39", "38", "30"])
+        for build, expected in (
+            ("39", ["Rove", "Finder"]),
+            ("38", ["Rove", "Finder"]),
+            ("30", ["Rove", "Finder", "ForkLift", "Marta"]),
+        ):
             with self.subTest(build=build):
                 result = runs[build]
                 self.assertEqual(result["build"], int(build))

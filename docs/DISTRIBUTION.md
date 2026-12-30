@@ -12,6 +12,8 @@ Rove is in active development as **0.1.0 beta**. Each build has a higher interna
 
 Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. Publish each beta as a separate GitHub prerelease with a tag in the form `v0.1.0-beta.<build>`.
 
+GitHub [excludes prereleases from the Latest label](https://docs.github.com/en/rest/releases/releases#create-a-release). Link the README and website to the published beta tag, including the build number in the download URLs. The [site check](../script/verify_site.cjs) compares the README’s version, source tag, release notes, checksums and installer links with the page. Run `node script/verify_site.cjs` locally and add `--public` to check GitHub Pages after deployment.
+
 ## Build and install locally
 
 Run from the root of a clean checkout with Xcode selected. Swift Package Manager downloads the versions in [Package.resolved](../Package.resolved). No standalone Ghostty installation is needed for the embedded shell.

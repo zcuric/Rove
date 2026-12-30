@@ -53,6 +53,12 @@ In build 31, the same gestures worked on a horizontal tab, a vertical tab and th
 
 APFS supports exclusive rename. For filesystems that reject that operation, Rove coordinates the move with other cooperating clients and asks Foundation to reject existing names. A process that ignores coordination, hardware failure, and filesystem-specific behavior remain reasons to keep backups. A disk image measures filesystem behavior. Physical drive speed and reliability need separate hardware tests.
 
+## Typing in the current folder in build 39
+
+The AppKit list now keeps existing cells when a compatible name search starts or narrows. A reused cell must show the new file’s icon, tags, name, size, tooltip and accessibility value. The [regression test](../Tests/RoveAppTests/SearchScrollerTests.swift) also checks that a folder loses its disclosure button in search and regains it on exit. [Typing measurements](../benchmarks/TYPING.md) cover both scroll bar styles and three folder sizes.
+
+We ran the packaged app in a temporary profile. The Name column stayed at 401 points through four cycles from 73 matches to one and back. In List, Icons, Columns and Gallery, Escape restored the original selection after both a filtered and an empty search. Space then opened that file. We also checked that the two split panes painted hidden entries, including the selected row, with Desktop above and below Documents. The split check passed on Apple silicon and under Rosetta.
+
 ## Watching an open folder in build 38
 
 A read-only review by Claude Code (Opus 5.6, high effort) covered the directory monitors, the search index, selection, the AppKit list and the Settings window. It flagged four paths to measure. We used generated files and the same release-mode harness on the old and new builds. The numbers below come from the tests we ran after the review.
@@ -68,16 +74,16 @@ The review found no performance issue in the Settings search index. The [Setting
 
 Build 34 keeps the first useful results in the toolbar search while a recursive scan finishes. Further typing keeps the old list visible until matching rows arrive. A pending Return belongs to the newest query. Stop discards it. A change to the selected file or a new match must still appear.
 
-We ran the same [window check](../script/verify_tags.swift) against builds 33, 34, 35, 37 and 38 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
+We ran the same [window check](../script/verify_tags.swift) against builds 33, 34, 35, 37, 38 and 39 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
 
-| Observation | Build 33 | Build 34 | Build 35 | Build 37 | Build 38 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Background writes | 98 | 103 | 105 | 102 | 104 |
-| Sampled frames during editing | 158 | 193 | 176 | 179 | 197 |
-| Large changes in the sampled list area | 34 | 0 | 0 | 0 | 0 |
-| Large changes in the sampled inspector area | 34 | 0 | 0 | 0 | 0 |
-| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 | 0 of 342 | 0 of 350 |
-| Empty lists or lost search focus | 0 | 0 | 0 | 0 | 0 |
+| Observation | Build 33 | Build 34 | Build 35 | Build 37 | Build 38 | Build 39 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Background writes | 98 | 103 | 105 | 102 | 104 | 103 |
+| Sampled frames during editing | 158 | 193 | 176 | 179 | 197 | 190 |
+| Large changes in the sampled list area | 34 | 0 | 0 | 0 | 0 | 0 |
+| Large changes in the sampled inspector area | 34 | 0 | 0 | 0 | 0 | 0 |
+| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 | 0 of 342 | 0 of 350 | 0 of 348 |
+| Empty lists or lost search focus | 0 | 0 | 0 | 0 | 0 | 0 |
 
 A large change affected at least 8% of the sampled pixels between adjacent frames. The selection counts describe observations rather than distinct actions. The test samples part of a single window, so it can miss other changes. The separate `--subfolders` mode inserts a new matching track and checks that it appears without losing the selection. The `--shortcuts` mode checks macOS tag metadata, Undo, Quick Open, capital P and Space.
 

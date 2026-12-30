@@ -582,18 +582,27 @@ struct FileList: NSViewRepresentable {
             if layout == .browsing { page?.updateScrollers(searching: false) }
         }
 
-        /// A refinement can drop thousands of matches below the fold without
-        /// changing the rows on screen. Compare only views AppKit has created,
-        /// including any it retains outside the visible rect.
+        /// A local name search uses the same row height as the directory.
+        /// Rebind AppKit's existing cells without detaching and laying them out
+        /// again. Include rows AppKit keeps just outside the visible rectangle.
         func refineNames(_ entries: [Entry], in table: FileTable, layout next: RowLayout) -> Bool {
-            guard case .names = next, layout == next, parked == nil, !entries.isEmpty,
+            guard case .names(let parent) = next, parked == nil, !liveRows.isEmpty, !entries.isEmpty,
                 table.headerView != nil, table.numberOfColumns > 0, table.numberOfRows == liveRows.count,
                 table.rowHeight == Preferences.shared.density.height, table.rows(in: table.visibleRect).location == 0,
                 let scroll = table.enclosingScrollView, appearance == FileAppearance(Preferences.shared),
                 previews == pane.listThumbnails, autoSize == pane.autoSize, columns == pane.columns,
-                adaptive == pane.adaptiveColumns, order == pane.sort, ascending == pane.asc,
-                let namesInstalled, Calendar.current.isDateInToday(namesInstalled)
+                adaptive == pane.adaptiveColumns
             else { return false }
+            let entering = layout == .browsing
+            if entering {
+                // AppKit's incremental row-count update can cost more than
+                // a reload when a full listing shrinks to a capped result page.
+                guard liveRows.count <= FileIndex.resultLimit else { return false }
+            } else {
+                guard layout == next, order == pane.sort, ascending == pane.asc,
+                    let namesInstalled, Calendar.current.isDateInToday(namesInstalled)
+                else { return false }
+            }
             let countChanged = liveRows.count != entries.count
             // A legacy scrollbar can change the width and adaptive columns.
             if countChanged, scroll.autohidesScrollers, scroll.scrollerStyle == .legacy,
@@ -606,22 +615,41 @@ struct FileList: NSViewRepresentable {
             var retained = 0
             table.enumerateAvailableRowViews { [liveRows] _, row in
                 guard entries.indices.contains(row), liveRows.indices.contains(row) else { return }
-                // Folder totals can change independently of the indexed metadata.
-                if (!totals || !entries[row].needsTotal) && entries[row] == liveRows[row] {
+                // On entry even an unchanged name loses its disclosure button
+                // and gains a parent path in its accessibility value.
+                if !entering && (!totals || !entries[row].needsTotal) && entries[row] == liveRows[row] {
                     retained += 1
                 } else {
                     changed.insert(row)
                 }
             }
-            // When the list narrows to a single different file we can
-            // replace that row in place, even though no other rows survive.
-            let singleResult = countChanged && entries.count == 1 && changed.contains(0)
-            guard singleResult || retained > changed.count else { return false }
+            guard entering || entries.count < liveRows.count || retained > changed.count else { return false }
 
+            if entering {
+                (scroll as? Page)?.updateScrollers(searching: true)
+                layout = next
+                namesInstalled = .now
+            }
             rows = entries
             if countChanged { table.noteNumberOfRowsChanged() }
-            if !changed.isEmpty {
+            guard !changed.isEmpty else { return true }
+            // Updating one final result needs no walk over the visible cells.
+            if entries.count == 1 && !entering {
                 table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+                return true
+            }
+            table.enumerateAvailableRowViews { [previews, pane] view, row in
+                guard changed.contains(row) else { return }
+                for column in 0..<view.numberOfColumns {
+                    switch view.view(atColumn: column) {
+                    case let cell as NameCell:
+                        cell.display(entries[row], search: true, previews: previews, sharedParent: parent)
+                    case let cell as DetailCell:
+                        cell.display(entries[row], pane: pane)
+                    default:
+                        break
+                    }
+                }
             }
             return true
         }

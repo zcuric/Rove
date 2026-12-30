@@ -1,5 +1,7 @@
 # Column stability while filtering a folder
 
+For the next comparison, see [typing in builds 38 and 39](TYPING.md).
+
 A long list can lose its vertical scroll bar when the results fit in the window. With a space-reserving scroll bar, AppKit then gives the Name column more room. That moves the dates and sizes just as the user is trying to read them.
 
 Starting with build 38, a search that begins in a scrolling list keeps its existing margin until the search ends. If a single different file remains, Rove can update that row in place. A short list starts without an extra margin. Overlay scroll bars take no column space.

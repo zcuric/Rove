@@ -8,6 +8,21 @@ const assert = require('node:assert/strict');
 const local = process.env.ROVE_CHROME_LIB;
 const pupe = require(local ? path.join(local, 'puppeteer-core') : 'puppeteer-core');
 assert(process.argv.length===2 || (process.argv.length===3 && process.argv[2]==='--public'));
+// Check the public build number and all download links against the README.
+// The packaged app can be ahead of the website during development.
+const readme = fs.readFileSync('README.md', 'utf8');
+const release = 'https://github.com/zcuric/Rove/releases/';
+const build = readme.match(/^\*\*Build (\d+)\*\*/m)?.[1];
+const version = readme.match(/^git clone --branch v([0-9]+\.[0-9]+\.[0-9]+-beta)\.\d+ /m)?.[1];
+assert(build && version, 'Missing public beta build or source tag');
+const tag = 'v' + version + '.' + build;
+const download = release + 'download/' + tag + '/';
+const dmg = download + 'Rove-' + version + '-macOS.dmg';
+const downloads = [dmg, dmg.replace(/\.dmg$/, '.zip'), download + 'SHA256SUMS', release + 'tag/' + tag];
+assert(readme.includes('git clone --branch ' + tag + ' '));
+const header = readme.split('\n## Install')[0];
+const linked = Array.from(header.matchAll(/\]\((https:\/\/github\.com\/zcuric\/Rove\/releases\/[^)]+)\)/g), m => m[1]);
+assert.deepEqual(linked.sort(), [...downloads].sort(), 'Mismatched README download links');
 const types = {'.mp4':'video/mp4','.vtt':'text/vtt','.txt':'text/plain','.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
 const root = path.resolve('site');
 const results = path.resolve('.build/SiteChecks');
@@ -46,6 +61,10 @@ async function pageTests(page) {
     await page.setViewport({width, height:width<700?844:920, deviceScaleFactor:1});
     await page.goto(url,{waitUntil:'load',timeout:33000});
     await page.evaluate(async () => {await document.fonts.ready; await Promise.all([...document.images].map(x=>{x.loading='eager';return x.decode()}))});
+    const releaseLinks = await page.$$eval('a[href]', (anchors, base) =>
+      anchors.map(a => a.href).filter(href => href.startsWith(base)), release);
+    assert.deepEqual(releaseLinks.sort(), [...downloads, dmg].sort(), 'Release links differ from README');
+    assert((await page.$eval('body', body => body.innerText)).includes(version.replace('-', ' ') + ' · Build ' + build + ' ·'));
     const dim = await page.evaluate(()=>{
       const body=document.body, w=innerWidth;
       const truncate=[...document.querySelectorAll('h1,h2,.actions a,.demo-foot button,.demo-search,.bench-controls button,.bar,.key-table dd,.button,.feature-nav button')].filter(e=>e.clientWidth+3<e.scrollWidth).map(e=>e.textContent.slice(0,20));
@@ -262,9 +281,14 @@ async function pageTests(page) {
     assert.match(await sel('.no-files'),/No matches/);
     await page.keyboard.press('Escape');
     assert.match(await sel(active),/Bay/);
+    assert(await page.$$eval('#edition button', buttons => buttons.length === 3 && buttons.every(button => {
+      const row = document.createRange();
+      row.selectNodeContents(button);
+      return row.getClientRects().length === 1 && button.scrollWidth <= button.clientWidth + 1;
+    })), 'Build selector clipped or wrapped at ' + width);
     await snap('chart','.bench');
-    assert.equal(await page.$eval('#edition [aria-pressed=true]',b=>b.dataset.edition),'38');
-    for (const edition of ['38','30']) {
+    assert.equal(await page.$eval('#edition [aria-pressed=true]',b=>b.dataset.edition),'39');
+    for (const edition of ['39','38','30']) {
       await click('[data-edition="'+edition+'"]');
       assert.equal(await page.$eval('#edition [aria-pressed=true]',b=>b.dataset.edition),edition);
       assert.equal(await page.$eval('#raw-run',a=>a.href),'https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-'+edition);
@@ -302,7 +326,7 @@ async function pageTests(page) {
               const ratio=parseFloat(document.querySelector('#ratio').textContent.replaceAll(',',''));
               return [actual,Object.values(data).map(row=>row[i]),document.querySelector('#takeaway').textContent,labels,Object.keys(data),ratio];
             },q,op,i,edition);
-            assert.equal(numbers[0].length,edition==='38'||op==='lookup'?2:4);
+            assert.equal(numbers[0].length,edition!=='30'||op==='lookup'?2:4);
             assert.deepEqual(numbers[3],numbers[4]);
             for(let n=0;n<numbers[0].length;n++) assert(Math.abs(numbers[0][n]-numbers[1][n])<0.0051);
             const [rove,finder]=numbers[1];
@@ -331,7 +355,7 @@ async function pageTests(page) {
       assert(Math.abs(duration-44)<.1 && subtitles>10);
     }
  }
- for (const [requested,expected] of [['30','30'],['38','38'],['unknown','38']]) {
+ for (const [requested,expected] of [['30','30'],['38','38'],['39','39'],['unknown','39']]) {
     await page.goto(url+'?build='+requested+'#speed',{waitUntil:'load',timeout:33000});
     assert.equal(await page.$eval('#edition [aria-pressed=true]', b=>b.dataset.edition),expected);
     assert.equal(await page.$$eval('#bars output', bars=>bars.length),expected==='30'?4:2);

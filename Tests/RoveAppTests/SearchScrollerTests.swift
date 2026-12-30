@@ -58,6 +58,65 @@ final class SearchScrollerTests: XCTestCase {
         }
     }
 
+    @MainActor func testStartingAndNarrowingNameSearchRebindsMaterializedCells() throws {
+        for style in [NSScroller.Style.legacy, .overlay] {
+            let list = List(style)
+            let (table, owner, pane) = (list.table, list.coordinator, list.pane)
+            owner.appearance = FileAppearance(Preferences.shared)
+            owner.columns = pane.columns
+            owner.adaptive = pane.adaptiveColumns
+            owner.order = pane.sort
+            owner.ascending = pane.asc
+            owner.previews = pane.listThumbnails
+            owner.autoSize = pane.autoSize
+
+            var records = list.records
+            records[0] = Entry(
+                url: list.root.appendingPathComponent("Album", isDirectory: true),
+                isDirectory: true, isLink: false, size: 0, modified: .now, dataless: true)
+            owner.install(records, in: table, layout: .browsing)
+            table.scrollToStart()
+            list.page.layoutSubtreeIfNeeded()
+            let width = list.width
+            let layout = FileList.RowLayout.names(parent: list.root.compactPath)
+            func name(_ row: Int) throws -> NameCell {
+                try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCell)
+            }
+            let folder = try name(0)
+            let arrow = try XCTUnwrap(folder.subviews.compactMap { $0 as? NSButton }.first)
+            XCTAssertFalse(arrow.isHidden)
+            let other = try name(1)
+            let sizeIndex = try XCTUnwrap(list.fields.firstIndex(of: .size))
+            let size = try XCTUnwrap(table.view(atColumn: sizeIndex, row: 1, makeIfNecessary: true) as? DetailCell)
+
+            // The folder stays at the top. It should lose its disclosure
+            // button and include the shared parent in the accessible value.
+            XCTAssertTrue(owner.refineNames(records, in: table, layout: layout))
+            XCTAssertTrue(try name(0) === folder)
+            XCTAssertTrue(arrow.isHidden)
+            XCTAssertEqual(folder.accessibilityValue() as? String, "Album " + list.root.compactPath)
+            XCTAssertEqual(list.page.autohidesScrollers, style != .legacy)
+
+            let fewer = Array(records.suffix(4))
+            XCTAssertTrue(owner.refineNames(fewer, in: table, layout: layout))
+            list.page.layoutSubtreeIfNeeded()
+            XCTAssertEqual(table.numberOfRows, 4)
+            XCTAssertEqual(list.width, width, accuracy: 0.1)
+            XCTAssertTrue(try name(1) === other)
+            XCTAssertEqual(other.accessibilityLabel(), fewer[1].name)
+            XCTAssertEqual(other.toolTip, fewer[1].url.compactPath)
+            XCTAssertEqual(size.accessibilityValue() as? String, fileSize(fewer[1].size))
+            XCTAssertEqual(try name(0).accessibilityLabel(), fewer[0].name)
+
+            owner.install(records, in: table, layout: .browsing)
+            list.page.layoutSubtreeIfNeeded()
+            let restored = try name(0)
+            XCTAssertEqual(restored.accessibilityValue() as? String, "Album")
+            XCTAssertTrue(restored.subviews.contains { $0 is NSButton && !$0.isHidden })
+            XCTAssertTrue(list.page.autohidesScrollers)
+        }
+    }
+
     @MainActor func testRefiningResultsKeepsExistingGutterAndAdaptiveColumns() {
         let list = List(.legacy)
         list.show(80, search: false)

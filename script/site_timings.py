@@ -53,7 +53,7 @@ if __name__ == "__main__":
     parser.add_argument("--check", action="store_true", help="Fail if the website chart differs from the archive")
     parser.add_argument("--output", type=Path, default=ROOT / "site" / "timings.js")
     args = parser.parse_args()
-    rendered = render(args.build or [38, 30])
+    rendered = render(args.build or [39, 38, 30])
     if args.check:
         if rendered != args.output.read_text(encoding="utf-8"):
             sys.exit("The timing data has changed. Regenerate it with script/site_timings.py.")

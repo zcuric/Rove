@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.39/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.39/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.39/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**Build 38** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.38)
+**Build 39** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.39)
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.38 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.39 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -414,6 +414,12 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 
 ## Performance
 
+### Typing in the current folder in build 39
+
+Rove reuses visible cells when you start or narrow a filename search. On an M3 Pro, the median time to update the table after the first character fell from **7.79 to 3.77 ms** in a folder of 1,000 files and from **9.78 to 5.52 ms** with 10,000 files. At 50,000 files the first character still took about **11.35 ms**, and its p95 rose from 41.80 to 47.71 ms. The next ten characters took 4.45 ms each at the median, down from 6.28 ms.
+
+These [5,760 edits](benchmarks/TYPING.md) compare builds 38 and 39 before drawing. The [Finder comparison](#folder-navigation-and-filename-lookup) includes the wait for the displayed result.
+
 ### Search and open folders in build 38
 
 The list keeps its column positions when search results shrink enough to hide a scroll bar. Rove also updates an open folder while an import is still running. On a watched local folder sorted by name, it can read a single changed file and update its row without rebuilding the name index. Multiple changes, an uncertain folder identity or a change that can reorder the list use a full read.
@@ -424,21 +430,21 @@ On an M3 Pro, keeping a subfolder search open across 100,000 generated files whi
 
 ### Folder navigation and filename lookup
 
-Build 38 was faster than Finder in **26 of 27 main comparisons**. It took at most a third as long in **21 of 27**. For opening folders and returning to the parent it reached 3× in **18 of 18**. Finder led on the [1,000-file lookup at p95](benchmarks/archive/build-38#where-finder-matched-or-beat-rove), taking 34.85 ms to Rove’s 46.82 ms.
+Build 39 was faster than Finder in **25 of 27 main comparisons**. It took at most a third as long in **20 of 27**. Rove led on all 18 measures of opening folders and returning to the parent. It reached 3× on **17 of 18**. Finder led on the [median and p95 for filename lookup in a 1,000-file folder](benchmarks/archive/build-39#where-finder-matched-or-beat-rove).
 
 The table gives **median milliseconds across 20 repeats**. Timing runs from the keypress through the visible result in a window measuring 1,200 × 720 points on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
 
 | Files | Reopen in Rove | Finder | Return in Rove | Finder | Find in Rove | Finder |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 22.21 | 155.12 | 14.12 | 95.17 | 24.64 | 27.72 |
-| 10,000 | 19.61 | 175.72 | 20.98 | 95.28 | 24.45 | 52.08 |
-| 50,000 | 18.94 | 302.87 | 18.58 | 102.20 | 27.14 | 802.92 |
+| 1,000 | 17.23 | 151.84 | 18.79 | 94.22 | 28.99 | 26.74 |
+| 10,000 | 22.88 | 167.51 | 17.15 | 88.02 | 23.28 | 44.83 |
+| 50,000 | 18.50 | 287.82 | 15.32 | 103.79 | 22.99 | 784.95 |
 
-Rove’s inspector can read a selected folder before it opens. With that preloading disabled, opening the 50,000-file folder for the first time took **198.657 ms** in a separate run. Finder’s first timed open took 286.584 ms. Both are single observations. On return, we check [both the parent name and the rows clearing](benchmarks/archive/build-38/returns.csv).
+Rove’s inspector can read a selected folder before it opens. With that preloading disabled, opening the 50,000-file folder for the first time took **116.059 ms** in a separate run. Finder’s first timed open took 288.237 ms. Both are single observations. On return, we check [both the parent name and the rows clearing](benchmarks/archive/build-39/returns.csv).
 
-Rove filters the open folder and ranks matches. Finder selects an item as you type. We timed the last character until the selected filename appeared on screen. Rove reached it first in **10 of 20** repeat pairs at 1,000 files, **20 of 20** at 10,000 and **20 of 20** at 50,000. Each app ran separately. Two extra 1,000-file sessions gave Rove **1 of 6** comparisons. Each session used the same generated prefixes. A difference of one display frame can change the ranking, especially for smaller folders.
+Rove filters the open folder and ranks matches. Finder selects an item as you type. We timed the last character until the selected filename appeared on screen. Rove reached it first in **9 of 20** repeat pairs at 1,000 files, **19 of 20** at 10,000 and **20 of 20** at 50,000. Each app ran separately. In two extra 1,000-file sessions, Finder led on **5 of 6** measures. Each session used the same generated prefixes. A difference of one display frame can change the ranking, especially for smaller folders.
 
-[Interactive comparison](https://zcuric.github.io/Rove/?build=38#speed) · [Recorded samples](benchmarks/archive/build-38) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
+[Interactive comparison](https://zcuric.github.io/Rove/?build=39#speed) · [Build 39 samples](benchmarks/archive/build-39) · [Previous run on build 38](https://zcuric.github.io/Rove/?build=38#speed) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
 
 ### ForkLift and Marta
 
