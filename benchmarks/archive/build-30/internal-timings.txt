@@ -1,0 +1,14 @@
+Rove: folder size on 20,000 files, 100 subfolders. Initial 0.0188505 seconds, median of 5 0.018609625 seconds.
+50k bounded inspector preview 0.047857083 seconds
+Full name median 7.0208e-05 seconds. Refined name median 5.416e-06 seconds.
+Rove: 50,000 empty JPEG fixtures, one directory. Unsorted listing 0.052470708 seconds. First search (one hit) 0.000168375 seconds. Median of 21 distinct searches 5.8333e-05 seconds. One-letter search returning 10000 of 50,000 hits 0.00068375 seconds.
+Quick Open tree, initial 0.045802375 seconds. Reopen with validation 0.001077416 seconds.
+Rove: 50,000 empty JPEG fixtures, 100 directories. Initial scan + search 0.046396375 seconds. Median of 21 distinct warm searches (one hit) 5.6625e-05 seconds. Broad search returning 10000 of 50,000 hits 0.002719958 seconds.
+1000 folders with one file. First 24 visible 3.055095672607422 ms, all 43.9000129699707 ms, 24 inspector cache hits 0.2599954605102539 ms
+Five isolated saves to visible folder. Cache refresh median 12.65875 ms
+12 JPEGs 3840 x 2160, uncached median 37.5995, range 34.7260–42.6019 ms, immediate hits median 0.0090, range 0.0060–0.0110 ms
+50k mixed-order Name sort median 4.264950752258301 ms
+50k mixed-order Date modified sort median 8.219003677368164 ms
+50k mixed-order Size sort median 10.567069053649902 ms
+Palette open + draw ms, median 0.9369850158691406, p95 1.1230707168579102
+Photo decode 43.48111152648926 ms, warm hit 0.007987022399902344 ms

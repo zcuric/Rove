@@ -1,0 +1,15 @@
+{
+  "macOS": "27.2.1",
+  "arch": "arm64",
+  "sha256": {
+    "dist/Rove.app/Contents/MacOS/Rove": "8a1a5fe543617084d76fbc46bdfcf8a884d41bbe25f85392d37db9d160afc03d",
+    "dist/Rove.app/Contents/Info.plist": "26c3e08d122e3cb59102ec507f65b991ce91dd72002e1f69bbdac3be773976f1",
+    "benchmarks/navigation.swift": "9d5c83338ee5aacffcfbfd10111396af050666b7696bded72e534fdfe607a6cb",
+    "benchmarks/fixtures.swift": "c5cb2fb6b418d551cb339d95c2914eafa075203196ab624ff4e18abe4601cfec",
+    "benchmarks/compare.py": "bf7035411ac105a779a26deedd7cddbbc93e0d7bab04e07984c35e59f144be51",
+    "benchmarks/report.py": "fe0b4ae3abd4eaf5fed238b52eb8cffad2b91a598a525b18e90c1a02d690a857",
+    "benchmarks/check_lookup_targets.c": "81319d00ef5c85629e26d3bdbcfb4f37239e8a90b0a9e2ad5c0cf29582eb723e",
+    "Sources/CRove/Index.c": "48f1ee65b0073a8de636b03a0d602ff11aae6da05e50b427aee370111f05aea7",
+    "Sources/CRove/include/CRove.h": "952a77177576187bdf07d55774cbb513baa05196886077a05b5e5349a4f508a5"
+  }
+}

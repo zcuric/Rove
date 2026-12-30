@@ -2,6 +2,8 @@
 
 These tests use real application windows on a single Mac. They time the actions that matter when moving through a folder tree. Internal search, sort, thumbnail and size timings are [reported separately](../README.md#performance).
 
+**[Build 30 verification](archive/build-30)** · [Split transfers](#checking-a-transfer-during-refresh) · [Folder sizes](FOLDER_SIZES.md) · [Memory in background tabs](INACTIVE_TABS.md)
+
 **[Build 29 vs Finder, ForkLift and Marta](archive/build-29)** · [Startup](archive/build-29/startup.csv) · [48 tabs across the top](archive/build-29/tabs.csv) · [48 vertical tabs](archive/build-29/vertical.csv) · [Reopening](archive/build-29/reopen.csv) · [Command palette](archive/build-29/palette-paired.csv) · [Open after selection](archive/build-29/rapid-entry.csv) · [Quick Open and fzf](archive/build-29/QUICK_OPEN.md)
 
 **[Build 27 vs Finder, ForkLift and Marta](archive/build-27)** · [Startup](archive/build-27/startup.csv) · [Reopening](archive/build-27/reopen.csv) · [Command palette](archive/build-27/palette-paired.csv) · [Open after selection](archive/build-27/rapid-entry.csv) · [Quick Open and fzf](archive/build-27/QUICK_OPEN.md)
@@ -122,6 +124,24 @@ swiftc -O -D CHECK_FRAMES .build/Comparison/frames/main.swift benchmarks/check_f
 .build/Comparison/frames/verify
 python3 -B -m unittest discover -s benchmarks
 ~~~
+
+### Checking a transfer during refresh
+
+The [split-transfer test](../script/verify_transfer.swift) checks which file actually moves. It needs Accessibility and keyboard event access. It verifies the app signature and runs a temporary copy with a separate bundle identifier, preferences and two generated folders. Leave the keyboard and pointer alone while it runs.
+
+~~~sh
+swift script/verify_transfer.swift dist/Rove.app
+swift script/verify_transfer.swift --stacked dist/Rove.app
+~~~
+
+Add `--intel` to test the Intel executable from a universal build under Rosetta.
+
+1. F6 moves **02 Payload.txt** into a folder with 15,002 items.
+2. The test waits for the move on disk and an empty source list. It selects **01 Candidate.txt** and confirms that the destination still shows the old row count.
+3. When the destination shows 15,003 items, the test reads the selected filename twice. It leaves that selection untouched and presses F6 to move the highlighted file back.
+4. The test checks the names and bytes on both sides. **01 Candidate.txt** must move back. **02 Payload.txt** must remain in the destination.
+
+Exit code 0 means the test verified the overlap and both files. Code 2 means the refresh was too fast to confirm the overlap. Repeat that run. Code 1 requires checking the reported error. The [automated selection tests](../Tests/RoveAppTests/SelectionContinuityTests.swift) also exercise the ordering directly, independent of how fast the folder loads.
 
 ### Run the Finder comparison
 

@@ -2,6 +2,10 @@
 
 Moving a file changes the total for at least two folders. The Size column, sort order and inspector share the same in-memory totals. After a successful operation Rove now tells that cache which paths changed, including the source and destination of a move. It can start counting immediately. The filesystem watcher stays active for external changes.
 
+## Build 30
+
+In [ten paired measurements](archive/build-30/committed-moves.csv) on 30 December 2026, both folder totals were correct after 0.98 ms at the median when Rove reported its move or undo directly. Waiting for file events alone took 103.63 ms. The direct update finished first in 10 of 10 pairs. A separate set of five external writes took 12.66 ms at the median, including the write. These figures measure the cache before display refresh.
+
 ## Build 29
 
 In [ten paired measurements](archive/build-29/committed-moves.csv) on 30 December 2026, both folder totals were correct after 1.10 ms at the median when Rove reported its move or undo directly. Waiting for file events alone took 112.05 ms. The direct update finished first in all ten pairs. A separate set of five external writes took 12.54 ms at the median, including the write. These figures measure the cache before display refresh.

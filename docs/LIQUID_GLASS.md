@@ -26,6 +26,14 @@ In this split, **Covers** in Production has focus. Search and keyboard commands 
 
 [Tab checks](../script/measure_startup.swift) with `--tabs 48 --check-tab-targets` verify the centers and edges of the last two tabs and their close buttons. [Appearance tests](../Tests/RoveAppTests/AppearanceTests.swift) check light, dark and increased-contrast color combinations. [Toolbar](../Tests/RoveAppTests/ToolbarTests.swift), [sidebar](../Tests/RoveAppTests/PlaceListTests.swift) and [tab](../Tests/RoveAppTests/TabGuardTests.swift) tests cover focus, labels, actions, overflow and sizing. Contrast checks on app colors can’t predict every wallpaper or material effect. Check the running app with your display settings.
 
+## Selection in build 30
+
+Click a file near the end of a long list and switch to Icons. The [icon grid](../Sources/Rove/FileGrid.swift) waits for the window’s width before it scrolls to the selection. Press Space and check the filename. Close the preview, search for a different file and press Escape. As long as the original listing is still valid, the first file should be selected and visible again.
+
+With two panes open, the active pane’s highlight shows what F5 will copy or F6 will move. The [transfer check](../benchmarks/README.md#checking-a-transfer-during-refresh) changes that selection while an incoming file is being added. Build 30 moved the newly selected file on both Apple silicon and Rosetta.
+
+We repeated the [folder and preview checks](../script/verify_folder_opening.swift) on both architectures. In the hidden-file check, we verified that all 40 cells across the two panes contained visible content, including the highlighted hidden row, in both split orientations.
+
 ## Checks on build 29
 
 On macOS 27.2.1 the 48-tab test covered all three sidebar positions with horizontal and vertical tabs, first in Liquid Glass and then in Classic. The 12 runs included 204 checks after launch, tab changes and window resizes. For each check, we verified the selected tab’s position and asked macOS which element receives a hit near the top, center and bottom of the tab and its close button.

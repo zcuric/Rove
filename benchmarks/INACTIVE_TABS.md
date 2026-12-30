@@ -18,6 +18,17 @@ The test visits the same generated folder in 18 tabs and selects a different fil
 
 **What the numbers mean.** Each `Pressure` line with a stage reports a stage, the number of tabs, the number of rows held by those tabs and the test process’s physical footprint in bytes. Files and rows are counted separately. The test has 10,000 files total. The memory reading includes the test runtime, shared caches and allocator behavior. It excludes drawing a browser window. The request time measures scheduling the cleanup. Restore times include waiting for a model update, sampled at roughly 1 ms intervals. Neither time measures display latency.
 
+## Build 30 on an M3 Pro
+
+In an isolated run on 30 December 2026, the [test process](archive/build-30/background-tabs.csv) used 41.5 MiB less memory after cleanup. The request took 0.44 ms. [Reloading a tab](archive/build-30/restore-times.csv) took 30.4 ms at the median over 17 returns. Every tab restored the expected selection.
+
+| Stage | Tabs | Retained rows | Physical footprint (MiB) |
+| --- | ---: | ---: | ---: |
+| First tab | 1 | 10,000 | 12.5 |
+| All tabs visited | 18 | 180,000 | 92.0 |
+| After cleanup | 18 | 10,000 | 50.5 |
+| After revisiting all tabs | 18 | 180,000 | 56.1 |
+
 ## Build 29 on an M3 Pro
 
 One isolated run on 30 December 2026 gave these [process readings](archive/build-29/background-tabs.csv).

@@ -1,0 +1,11 @@
+run,iteration,operation,events_only_ms,events_and_commit_ms
+full-suite,0,move,100.874208,0.447083
+full-suite,1,undo,149.883541,1.182041
+full-suite,2,move,82.856167,1.116958
+full-suite,3,undo,114.959083,0.758292
+full-suite,4,move,101.086959,0.767959
+full-suite,5,undo,85.841042,0.580542
+full-suite,6,move,106.168917,1.069459
+full-suite,7,undo,96.422916,0.889583
+full-suite,8,move,113.03375,1.321458
+full-suite,9,undo,111.6025,1.73

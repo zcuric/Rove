@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.29/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.29/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.29/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 29** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 30** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -21,7 +21,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.29 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.30 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -37,7 +37,9 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 
 ## Get started
 
-**New in build 29** · Press **⌃W**, release it and press **+** or **−** to resize a split. Use **=** to return to equal sizes. Browse large tab sets with **⌃Tab** and **⇧⌃Tab**. Use ↑ or ↓ and Space to preview files in a mixed command search.
+**New in build 30** · Select a different file while a transfer finishes and Rove keeps your choice. Press **Escape** in folder search to return to the files you had selected. Switch to **Icons** and the selection scrolls into view.
+
+**Keyboard shortcuts** · Press **⌃W**, release it and press **+** or **−** to resize a split. Use **=** to return to equal sizes. Browse large tab sets with **⌃Tab** and **⇧⌃Tab**. Use ↑ or ↓ and Space to preview files in a mixed command search.
 
 **Preview from any column** · Select a file in a neighboring column with the keyboard or an accessibility tool, then press **Space**. Rove shows a preview. Press **Space** again to return to the same selection.
 
@@ -108,6 +110,8 @@ Press **⌃W**, release it and press a second key. The guide shows the commands 
 
 Each tab holds up to two panes. **F5** copies the selection into the other pane and **F6** moves it. With one pane, **F5** opens Rename. While a transfer is running, both split shortcuts are disabled.
 
+**If you use split transfers, update to build 30.** In build 29, a refresh could replace your selection with an incoming file. Pressing F6 again could then move that file. Build 30 keeps a newer selection, including a deliberate click to deselect. If the highlight and the file list disagree, Rove stops the transfer. Check the highlighted names and try again.
+
 With macOS keyboard navigation enabled, **Tab** follows the window’s focus order. Press **⌃W**, release it and press **W** to switch panes. In a narrow side-by-side split, widen the window or stack the panes to bring the inspector back. Rove keeps your inspector preference.
 
 **⇧⌘.** shows or hides hidden files in both panes, even after swapping their positions. Rove dims dotfiles and files marked hidden by macOS. In List, Icons and Gallery, a single selected item stays in view as hidden files appear above it. If you scrolled away from the selection, Rove leaves you there.
@@ -164,6 +168,8 @@ In a single pane, the scope switch and Save Search button take the place of the 
 | `added:<24h` or `accessed:<2w` | Items with a recent date added or last access timestamp |
 
 Terms combine with AND. Kinds include `folder`, `file`, `image`, `audio`, `video`, `document` and `archive`. Use age units `m`, `h`, `d` and `w`. Size predicates use file size. Use the Size column to order folders by their recursive totals. Access dates depend on what the filesystem records.
+
+Press **Escape** to clear a folder search and return to the previous selection in List, Icons, Columns or Gallery. If Rove replaced the original folder listing during the search, it discards the old row positions to avoid selecting a different file.
 
 **⌘S** pins the current query, folder and scope. Reopen it from Pinned or ⌘K. Saved searches are local to Rove. Right-click the Back or Forward arrow to jump through history.
 
@@ -328,6 +334,8 @@ open dist/Rove.app
 
 **Test folder opening.** After building, `swift script/verify_folder_opening.swift` sends five folder requests through macOS to an isolated copy of the app. It checks startup, switching folders, repeated requests, and that your default folder app stayed the same. You can pass the path of a Rove app to check another local build. Put **--intel** before the path to check the Intel executable on an Intel Mac or a Mac with Rosetta installed. The test runner needs existing Accessibility access to read its test window’s title. This permission is optional for everyday browsing.
 
+**Test the timing of a second move.** Run `swift script/verify_transfer.swift` to select a different file while the destination is refreshing. The [test](benchmarks/README.md#checking-a-transfer-during-refresh) checks which file actually moves back and verifies both files’ contents.
+
 **Test reopening and transfers.** Run `swift script/verify_folder_opening.swift --reopen`. The test uses disposable files, checks both inspector totals and sends F5 and F6 to a table focused through Accessibility. It then closes the last window, requests a different folder and checks every row on the next reopen, including a renamed middle file. An edit that changes only the file size must update the inspector.
 
 **Test hidden rows.** Run `swift script/verify_folder_opening.swift --hidden` to restore temporary Documents and Desktop folders in a stacked split. The check adjusts the divider through the accessibility API, toggles hidden files, selects a hidden row and verifies all four columns on screen, then swaps panes and repeats. It uses existing Accessibility and Screen Recording access. It captures only the isolated test window and keeps the image in memory.
@@ -355,6 +363,8 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 **Check the search index.** Run `ROVE_BENCHMARK=1 ./script/swift_macos.sh test -c release --filter RefinementTests` to compare 15,300 edits with full scans of 4,096 generated filenames. The [test](Tests/RoveCoreTests/RefinementTests.swift) checks match counts and the order of every result as you type, backspace, change filters and vary the result limit. It needs no screen access or existing files.
 
 ## Performance
+
+[Build 30 verification](benchmarks/archive/build-30) covers split transfers, search, folder sizes and background tabs. The on-screen comparisons below are from build 29. [The live benchmark archive](https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-30) is separate from the installer.
 
 ### Folder navigation and filename lookup
 
@@ -388,25 +398,25 @@ With 48 folders and the last tab selected, the median time to the file list was 
 
 ### Inside Rove
 
-Build 29 passed **303 optimized Swift tests** and **30 checks of the benchmark tools**. One offscreen window test failed on an earlier run. It passed six isolated runs, two window test runs and five full reruns. The numbers below measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
+Build 30 passed **311 optimized Swift tests** and **30 checks of the benchmark tools**. In earlier runs we found that a drop test still targeted a detached table and that file events from test setup could affect two checks. We corrected those fixtures and repeated the suite. The [timings below](benchmarks/archive/build-30/internal-timings.txt) measure individual operations inside Rove. The separate on-screen tests include event delivery and display timing.
 
 | Local test workload | Elapsed time |
 | --- | ---: |
-| Read and index 50,000 empty files in one directory, before sorting | 44.21 ms |
+| Read and index 50,000 empty files in one directory, before sorting | 52.47 ms |
 | Current folder, 21 indexed searches with one match each | 0.058 ms median |
-| Full index / last letter after a narrow prefix, same 21 names | 0.0600 / 0.00492 ms median |
-| One letter matching 50,000 files, return the top 10,000 | 0.636 ms, one sample |
-| Recursive, first scan and query across 50,000 files in 100 directories | 44.15 ms |
-| Same recursive index, 21 more queries | 0.056 ms median |
-| Quick Open, first path search in the same 50,000-file tree / reopen and check 101 folders | 43.67 ms first / 1.04 ms median |
-| Sort 50,000 shuffled entries by name / modified / calculated size | 4.24 / 7.29 / 10.05 ms median |
-| Calculate the size of 20,000 files across 100 subfolders, five passes | 17.09 ms median |
-| Schedule 1,000 one-file folders, first 24 visible totals / all totals | 1.58 / 36.34 ms |
-| Inspector reuses the 24 cached totals | 0.659 ms total |
-| ⌘K command handling, field focus and AppKit draw, 24 runs | 0.95 ms median, 1.29 ms p95 |
-| 12 different 3840 × 2160 JPEGs, first preview decode / immediate reuse | 33.95 / 0.0075 ms median |
+| Full index / last letter after a narrow prefix, same 21 names | 0.0702 / 0.00542 ms median |
+| One letter matching 50,000 files, return the top 10,000 | 0.684 ms, one sample |
+| Recursive, first scan and query across 50,000 files in 100 directories | 46.40 ms |
+| Same recursive index, 21 more queries | 0.057 ms median |
+| Quick Open, first path search in the same 50,000-file tree / reopen and check 101 folders | 45.80 ms first / 1.08 ms median |
+| Sort 50,000 shuffled entries by name / modified / calculated size | 4.26 / 8.22 / 10.57 ms median |
+| Calculate the size of 20,000 files across 100 subfolders, five passes | 18.61 ms median |
+| Schedule 1,000 one-file folders, first 24 visible totals / all totals | 3.06 / 43.90 ms |
+| Inspector reuses the 24 cached totals | 0.260 ms total |
+| ⌘K command handling, field focus and AppKit draw, 24 runs | 0.94 ms median, 1.12 ms p95 |
+| 12 different 3840 × 2160 JPEGs, first preview decode / immediate reuse | 37.60 / 0.0090 ms median |
 
-The [folder-size test](benchmarks/FOLDER_SIZES.md) compares two caches on the same moves and undos. In [ten paired samples](benchmarks/archive/build-29/committed-moves.csv), the cache that waited for macOS file events took 112.05 ms to update both totals. The cache that also heard directly from Rove’s file operations took 1.10 ms. A separate direct-write test took 12.54 ms, including the write and macOS notification. All three figures are medians.
+The [folder-size test](benchmarks/FOLDER_SIZES.md) compares two caches on the same moves and undos. In [ten paired samples](benchmarks/archive/build-30/committed-moves.csv), the cache waiting for macOS file events took 103.63 ms to update both totals. The cache receiving direct updates from Rove’s file operations took 0.98 ms. A separate direct-write test took 12.66 ms, including the write and macOS notification. All three figures are medians.
 
 The Quick Open test starts with a new index on a tree the regular search test just read. It searches for `album24/ pht12345`, closes the picker index, then checks the root and all 100 subfolders on each of 21 more lookups with different numbers.
 
