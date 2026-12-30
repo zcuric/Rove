@@ -20,6 +20,37 @@ final class TabGuardTests: XCTestCase {
         addTeardownBlock { defaults.set(recent, forKey: "recent") }
     }
 
+    @MainActor func testDockingAtCompactWidthsKeepsBothTitlesInView() {
+        for room: CGFloat in [564, 620, 628, 650, 672, 703, 784, 1_000] {
+            let search = TabStrip.searchWidth(room: room, horizontalTabs: 2)
+            XCTAssertTrue((188...260).contains(search))
+            let available = room - search - 52
+            for split in 0...2 {
+                let (normal, wide) = TabStrip.widths(available, count: 2, split: split)
+                let total = normal * CGFloat(2 - split) + wide * CGFloat(split) + 4
+                if available >= 260 + CGFloat(split) * 64 {
+                    XCTAssertLessThanOrEqual(total, available)
+                }
+                XCTAssertTrue((128...168).contains(normal))
+                XCTAssertTrue((192...252).contains(wide))
+            }
+        }
+        let compact = TabStrip.widths(370, count: 2, split: 1)
+        XCTAssertLessThanOrEqual(compact.normal + compact.wide + 4, 370)
+        let spacious = TabStrip.widths(820, count: 2, split: 1)
+        XCTAssertEqual(spacious.normal, 168)
+        XCTAssertEqual(spacious.wide, 252)
+    }
+
+    @MainActor func testLargeTabSetsKeepUsableWidthsAndScrollWhenNecessary() {
+        let crowded = TabStrip.widths(570, count: 48, split: 12)
+        XCTAssertEqual(crowded.normal, 128)
+        XCTAssertEqual(crowded.wide, 192)
+        XCTAssertEqual(TabStrip.widths(106, count: 3, split: 1).wide, 106)
+        XCTAssertEqual(TabStrip.widths(0, count: 0, split: 0).normal, 0)
+        XCTAssertEqual(TabStrip.searchWidth(room: 500, horizontalTabs: 1), 260)
+    }
+
     @MainActor func testRepeatedCloseCannotCloseTheRemainingWindow() {
         _ = NSApplication.shared
         let w = Workspace(root: folder)

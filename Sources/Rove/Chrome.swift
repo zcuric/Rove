@@ -20,9 +20,19 @@ struct TabStrip: View {
         .ignoresSafeArea()
     }
 
+    /// Reserve room for two split tabs before filling out the search field.
+    /// Focusing search or docking a folder must not shift the search button.
+    static func searchWidth(room: CGFloat, horizontalTabs: Int) -> CGFloat {
+        // Two 192-point split tabs, a 4-point gap, the 34-point new-tab
+        // area, two 6-point gaps and the search field’s 6-point inset.
+        let reserve: CGFloat = horizontalTabs > 1 ? 440 : 216
+        return min(260, max(188, room - reserve))
+    }
+
     private func bar(width: CGFloat) -> some View {
         let lead = placement.leading
-        let searchWidth = min(260, max(188, width - lead - 216))
+        let horizontal = w.preferences.showTabBar && !(w.verticalTabs && w.sidebar)
+        let searchWidth = Self.searchWidth(room: width - lead, horizontalTabs: horizontal ? w.tabs.count : 0)
         return HStack(spacing: 6) {
             Tool(
                 "sidebar.left", w.label(.sidebar), detail: w.toolDetail(.sidebar), shortcut: Action.sidebar.hint,
@@ -32,7 +42,7 @@ struct TabStrip: View {
             }
             .padding(.trailing, w.sidebar ? 24 : 0)
             .frame(width: lead, alignment: .trailing)
-            if !w.preferences.showTabBar || (w.verticalTabs && w.sidebar) {
+            if !horizontal {
                 Text(w.page.tabTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .padding(.leading, 7)
                 Spacer(minLength: 4)
@@ -62,26 +72,44 @@ struct TabStrip: View {
         }
     }
 
-    private func layout(_ available: CGFloat, normal: CGFloat, wide: CGFloat) -> (CGFloat, SelectedTab?) {
-        var length: CGFloat = 0
-        var selected: SelectedTab?
+    /// A split needs room for two names. Shrink the tabs proportionally
+    /// down to a readable width, then scroll instead of clipping the label.
+    static func widths(_ available: CGFloat, count: Int, split: Int) -> (normal: CGFloat, wide: CGFloat) {
+        let space = max(0, available)
+        let usable = space - 4 * CGFloat(max(0, count - 1))
+        let units = CGFloat(max(1, count * 2 + split))
+        let unit = min(84, max(64, (usable / units).rounded(.down)))
+        return (min(space, unit * 2), min(space, unit * 3))
+    }
+
+    private func layout(_ available: CGFloat) -> (
+        normal: CGFloat, wide: CGFloat, total: CGFloat, selected: SelectedTab?
+    ) {
+        let current = w.currentID
+        var splits = 0
+        var position: (id: UUID, index: Int, preceding: Int, wide: Bool)?
         for (index, tab) in w.tabs.enumerated() {
-            if index != 0 { length += 4 }
-            let width = tab.showsBothFolders ? wide : normal
-            if tab.id == w.currentID {
-                selected = SelectedTab(id: tab.id, index: index, x: length, width: width, viewport: available)
-            }
-            length += width
+            let wide = tab.showsBothFolders
+            if tab.id == current { position = (tab.id, index, splits, wide) }
+            if wide { splits += 1 }
         }
-        return (length, selected)
+        let count = w.tabs.count
+        let (normal, wide) = Self.widths(available, count: count, split: splits)
+        func extent(_ tabs: Int, _ pairs: Int) -> CGFloat {
+            CGFloat(tabs - pairs) * normal + CGFloat(pairs) * wide + CGFloat(tabs) * 4
+        }
+        let selected = position.map {
+            SelectedTab(
+                id: $0.id, index: $0.index, x: extent($0.index, $0.preceding), width: $0.wide ? wide : normal,
+                viewport: available)
+        }
+        return (normal, wide, max(0, extent(count, splits) - 4), selected)
     }
 
     private var tabs: some View {
         GeometryReader { area in
             let available = max(0, area.size.width - 34)
-            let normal = min(available, 168)
-            let wide = min(available, 252)
-            let (total, selected) = layout(available, normal: normal, wide: wide)
+            let (normal, wide, total, selected) = layout(available)
             HStack(spacing: 4) {
                 if total <= available {
                     GlassGroup {
