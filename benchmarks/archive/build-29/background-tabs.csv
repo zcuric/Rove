@@ -1,0 +1,5 @@
+phase,tabs,rows,physical_footprint_bytes
+first,1,10000,13058936
+loaded,18,180000,95683520
+released,18,10000,51758016
+restored,18,180000,84083672

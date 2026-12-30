@@ -1,5 +1,7 @@
 # Quick Open and fzf
 
+[Build 29 comparison](archive/build-29/QUICK_OPEN.md) · [Build 29 raw timings](archive/build-29/quick-open-visible.csv)
+
 [Build 27 comparison](archive/build-27/QUICK_OPEN.md) · [Build 27 raw timings](archive/build-27/quick-open-visible.csv)
 
 [Build 26 comparison](archive/build-26/QUICK_OPEN.md) · [Build 26 raw timings](archive/build-26/quick-open-visible.csv)

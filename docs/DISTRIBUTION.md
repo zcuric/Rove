@@ -1,14 +1,14 @@
 # Packaging Rove for macOS
 
-The download in [v0.1.0-beta.27](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.27) is an ad hoc signed universal build. It has no Developer ID signature or Apple notarization ticket. Gatekeeper can block downloaded applications in this state. Review [Apple’s guidance](https://support.apple.com/en-us/102445), or build from source on your own Mac.
+The download in [v0.1.0-beta.29](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.29) is an ad hoc signed universal build. It has no Developer ID signature or Apple notarization ticket. Gatekeeper can block downloaded applications in this state. Review [Apple’s guidance](https://support.apple.com/en-us/102445), or build from source on your own Mac.
 
 ## Version numbers
 
-The 0.1.0 beta download is **build 27**. The first public tags used prototype numbers. [Version 4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) was build 14. The app identifier stays the same. Quit the old app and replace it in place.
+The 0.1.0 beta download is **build 29**. The first public tags used prototype numbers. [Version 4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) was build 14. The app identifier stays the same. Quit the old app and replace it in place.
 
-[Build 20](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta) remains available. Build 21 fixed a crash at the end of a drag. Build 22 added tab docking, the document reader and a fix for blank hidden rows. [Build 23](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.23) moved folder monitoring off the main thread. [Build 24](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.24) improved hidden-row selection, folder totals and typing latency. Build 25 was an internal build. [Build 26](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.26) added the native toolbar, faster startup, Markdown formatting and unified Space previews. Build 27 adds inline Space previews to file pickers, accessible pane resizing and reuse of the inspector’s in-progress folder scan.
+[Build 20](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta) remains available. Build 21 fixed a crash at the end of a drag. Build 22 added tab docking, the document reader and a fix for blank hidden rows. [Build 23](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.23) moved folder monitoring off the main thread. [Build 24](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.24) improved hidden-row selection, folder totals and typing latency. Build 25 was an internal build. [Build 26](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.26) added the native toolbar, faster startup, Markdown formatting and unified Space previews. [Build 27](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.27) added inline Space previews to file pickers, accessible pane resizing and reuse of the inspector’s in-progress folder scan. Build 28 was installed for local testing. Build 29 fixes split transfers and inspector totals, keeps the selected tab visible in large sessions and adds a layered icon. It also brings Space to adjacent columns and releases background listings under memory pressure.
 
-Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. Publish each subsequent beta as a separate GitHub prerelease, such as **v0.1.0-beta.27**, to keep previous tags and downloads intact.
+Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. Publish each subsequent beta as a separate GitHub prerelease, such as **v0.1.0-beta.29**, to keep previous tags and downloads intact.
 
 ## Build and install locally
 
@@ -20,6 +20,8 @@ open ~/Applications/Rove.app
 ~~~
 
 The installer verifies the application signature, stages a copy on the target volume and checks the copy before replacing anything. Run with **--replace** to update a closed Rove copy. Choose an alternate installation directory with **--to**. It leaves the macOS folder association alone.
+
+Xcode 26 and later compile [the layered app icon](../Resources/Rove.icon) with `actool`. The app bundle names the icon in its asset catalog and retains `Rove.icns` for earlier macOS versions. The DMG volume also uses that static icon. A local build with only Command Line Tools uses the static icon when `actool` is unavailable.
 
 ## Make the DMG and ZIP
 
