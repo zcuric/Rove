@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare
+import rapid_entry
 import report
 
 ROOT = Path(__file__).parent
@@ -28,6 +29,49 @@ def render(*flags):
 
 
 class MeasurementTests(unittest.TestCase):
+    def test_short_selection_intervals_are_balanced_and_complete(self):
+        launches = [["First process", 20], ["First process", 21]]
+        schedule = list(report.entry_schedule(20, 21))
+        self.assertEqual(len(schedule), 64)
+        for pause in ("0", "50", "100", "250"):
+            first = [row[1] for row in schedule[::2] if row[3] == pause]
+            self.assertEqual(sorted(first), ["20"] * 4 + ["21"] * 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / report.ENTRY_FILE
+            self.assertIsNone(report.rapid_entry(root, launches))
+            samples = [row + [f"{int(row[3]) + 3}.000", "45.000", "20.000", "820", "210", "12"]
+                       for row in schedule]
+
+            def save(rows):
+                with path.open("w", newline="") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(report.ENTRY_HEADER)
+                    writer.writerows(rows)
+
+            save(samples)
+            result = report.rapid_entry(root, launches)
+            self.assertEqual(len(result), 8)
+            self.assertEqual(result[-1], [250, 21, 8, "253.00", "45.00"])
+            save(samples[:3])
+            self.assertEqual(rapid_entry.completed(path, schedule), 3)
+            with self.assertRaises(ValueError):
+                report.rapid_entry(root, launches)
+            save(samples[::-1])
+            with self.assertRaises(ValueError):
+                rapid_entry.completed(path, schedule)
+
+    def test_rapid_entry_uses_only_the_initial_open_and_checks_all_three_bands(self):
+        expected = ["1", "22", "50000", "50"]
+        row = "rove,50000,0,80.100,16.600,1400,364,42"
+        delay = "selection to open ms 63.500"
+        self.assertEqual(rapid_entry.sample(["diagnostic", delay, row], expected)[4:7],
+                         ["63.500", "80.100", "16.600"])
+        for invalid in [[delay], [row], [delay, row, row], [delay, row.replace("364", "30")],
+                        [delay, row.replace("50000,0", "50000,1")], [delay.replace("63", "23"), row]]:
+            with self.assertRaises(ValueError):
+                rapid_entry.sample(invalid, expected)
+
     def test_schedule_covers_the_same_workloads_and_reverses_the_extra_pair(self):
         steps = list(compare.schedule())
         expected = {(test, app, n) for test, (_, _, apps) in report.SCENARIOS.items()

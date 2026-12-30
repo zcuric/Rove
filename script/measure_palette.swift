@@ -17,9 +17,9 @@ NSApp.setActivationPolicy(.prohibited)
 _ = NSScreen.main?.frame
 struct Stamp {
     let seconds: Double
-    let blue: Int
+    let highlight: Int
     let light: Int
-    var showsPalette: Bool { blue > 1000 && light > 130 }
+    var showsPalette: Bool { highlight >= 16 && light > 130 }
 }
 var tb = mach_timebase_info_data_t()
 mach_timebase_info(&tb)
@@ -41,16 +41,24 @@ final class Observer: NSObject, SCStreamOutput {
         let width = CVPixelBufferGetWidth(image)
         let height = CVPixelBufferGetHeight(image)
         let stride = CVPixelBufferGetBytesPerRow(image)
-        var blue = 0
+        let columns = (width * 38 / 100)..<(width * 60 / 100)
+        var highlight = 0
+        var run = 0
         var light = 0
         for y in (height * 15 / 100)..<(height * 35 / 100) {
-            for x in (width * 38 / 100)..<(width * 60 / 100) {
+            var filled = 0
+            for x in columns {
                 let i = y * stride + x * 4
-                if Int(buffer[i]) - Int(buffer[i + 2]) > 33 { blue += 1 }
+                // The selected row is a broad midtone against the dark
+                // canvas. Accept any system accent, including Graphite.
+                let peak = max(buffer[i], buffer[i + 1], buffer[i + 2])
+                if peak > 33 && peak < 128 { filled += 1 }
                 if buffer[i] > 137 && buffer[i + 2] > 137 { light += 1 }
             }
+            run = filled * 4 > columns.count * 3 ? run + 1 : 0
+            highlight = max(highlight, run)
         }
-        points.append(Stamp(seconds: Double(tick) * secondsPerTick, blue: blue, light: light))
+        points.append(Stamp(seconds: Double(tick) * secondsPerTick, highlight: highlight, light: light))
     }
 }
 enum Stop: Error {
@@ -125,7 +133,7 @@ enum Stop: Error {
     guard let window = target else { throw Stop.missingWindow }
     try await Task.sleep(nanoseconds: 1_000_000_000)
     // The sample app opens with no selection. In the center of the dark
-    // window, only the open palette has a blue highlight and bright labels.
+    // window, only the open palette has a wide selection band and bright labels.
     let params = SCStreamConfiguration()
     params.width = Int(window.frame.width)
     params.height = Int(window.frame.height)

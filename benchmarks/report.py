@@ -16,6 +16,8 @@ NAV = ["app", "items", "iteration", "open_ms", "up_ms", "changed_pixels", "min_b
 LOOKUP = ["app", "items", "iteration", "target", "selected_ms", "changed_pixels"]
 RECHECK = [("rove", "finder"), ("finder", "rove")]
 STARTUP_FILES = ("startup.csv", "reopen.csv")
+ENTRY_FILE = "rapid-entry.csv"
+ENTRY_HEADER = ["trial", "build", "items", "pause_ms", "selection_to_open_ms", *NAV[3:]]
 PICKER_FILES = ("quick-open-visible.csv", "quick-open-matcher.csv")
 PICKER_QUERIES = [("ledger-40137", 1), ("ldgr40137", 1), ("ldgr", 50000), ("ldg nr", 6252),
                   ("^ledger-4 !inbox", 8749), ("nrt .txt$", 2084)]
@@ -51,7 +53,7 @@ def recording(path, test, app, n):
 
 def export(logs, output, scenarios):
     """Extract only the known numeric row formats. Discard local diagnostic output."""
-    for optional in ("palette.csv", "recheck.csv", *PICKER_FILES, *STARTUP_FILES):
+    for optional in ("palette.csv", "recheck.csv", ENTRY_FILE, *PICKER_FILES, *STARTUP_FILES):
         if optional == "recheck.csv" and (logs / "Confirm").is_dir():
             continue
         require(not (output / optional).exists(),
@@ -271,6 +273,57 @@ def startup_table(summary):
         print("| " + " | ".join(map(str, row)) + " |")
 
 
+def entry_schedule(older, newer):
+    """Each pause runs four times in either build order, rotating which pause starts a trial."""
+    require(0 < older < newer, "Compare two ordered Rove builds")
+    pauses = (0, 50, 100, 250)
+    for trial in range(1, 9):
+        for offset in range(len(pauses)):
+            position = (offset + trial - 1) % len(pauses)
+            for build in ((older, newer) if (trial + position) % 2 else (newer, older)):
+                yield [str(trial), str(build), "50000", str(pauses[position])]
+
+
+def verify_entry(row, expected):
+    require(len(row) == len(ENTRY_HEADER) and row[:4] == expected, "Wrong rapid entry trial, build, size or pause")
+    require(all(re.fullmatch(r"\d+\.\d{3}", value) for value in row[4:7]), "Invalid rapid entry timestamp")
+    interval, opened, returned = map(float, row[4:7])
+    require(0 < interval and interval >= int(row[3]) - 1 and 0 < opened < 45000 and 0 < returned < 45000,
+            "Invalid rapid entry time")
+    pixels, weakest, frames = map(int, row[7:])
+    require(pixels >= 200 and 36 <= weakest <= pixels // 3 and frames > 0, "Incomplete rapid entry frame")
+
+
+def rapid_entry(results, launches):
+    path = results / ENTRY_FILE
+    if not path.exists():
+        return None
+    require(launches, "Rapid entry must use the same builds as the launch tests")
+    schedule = list(entry_schedule(launches[0][1], launches[1][1]))
+    with path.open(newline="") as stream:
+        reader = csv.reader(stream)
+        require(next(reader, None) == ENTRY_HEADER, "Bad rapid entry header")
+        rows = list(reader)
+    require(len(rows) == len(schedule), "Missing rapid entry trials")
+    groups = defaultdict(list)
+    for row, expected in zip(rows, schedule):
+        verify_entry(row, expected)
+        groups[int(row[3]), int(row[1])].append(tuple(map(float, row[4:6])))
+    return [[pause, build, len(times), *(f"{median(col):.2f}" for col in zip(*times))]
+            for (pause, build), times in sorted(groups.items())]
+
+
+def entry_table(entries):
+    print("\n### Open a folder shortly after selecting it\n")
+    print("Each sample opens the 50,000-file folder once in a new Rove process with the inspector enabled.")
+    print("The actual interval includes the foreground window check. Open time starts at the Open shortcut.")
+    print("Both times are medians in milliseconds. These runs are separate from the Finder comparison.\n")
+    print("| Requested pause (ms) | Build | Runs | Selection to open (ms) | Open to visible rows (ms) |")
+    print("| ---: | ---: | ---: | ---: | ---: |")
+    for row in entries:
+        print("| " + " | ".join(map(str, row)) + " |")
+
+
 def palette(path):
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
@@ -347,7 +400,7 @@ def picker_table(picker):
         print(f"| `{query}` | {count} | {rove} | {fzf} |")
 
 
-def write_chart(path, data, published, rechecks=(), picker=None, launches=None):
+def write_chart(path, data, published, rechecks=(), picker=None, launches=None, entries=None):
     """Make a local, offline view from the same validated numbers as the tables."""
     series = {}
     for operation, column in OPERATIONS:
@@ -368,6 +421,7 @@ def write_chart(path, data, published, rechecks=(), picker=None, launches=None):
     series["score"] = finder_score(data)
     series["picker"] = picker
     series["startup"] = launches
+    series["entry"] = entries
     series["control"] = {
         size: [f"{float(row['open_ms']):.2f}" for row in data["plain"][size, "rove"]]
         for size in SIZES
@@ -431,6 +485,9 @@ def main():
     launches = startup(args.results)
     if launches:
         startup_table(launches)
+    entries = rapid_entry(args.results, launches)
+    if entries:
+        entry_table(entries)
     if (args.results / "palette.csv").is_file():
         palette(args.results / "palette.csv")
     picker = quick_open(args.results)
@@ -438,7 +495,7 @@ def main():
         picker_table(picker)
     if args.html:
         published = args.results.resolve() == Path(__file__).resolve().parent / "results"
-        write_chart(args.html, data, published, rechecks, picker, launches)
+        write_chart(args.html, data, published, rechecks, picker, launches, entries)
     if args.check_finder:
         check_finder(data, rechecks)
 

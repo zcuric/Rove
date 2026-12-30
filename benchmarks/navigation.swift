@@ -224,14 +224,21 @@ func command(_ launch: String, _ args: [String]) throws {
 }
 
 let benchmarkID = "local.rove.test.navigation." + UUID().uuidString
-func prepareRove(_ scratch: URL, folder: URL) throws -> Process {
+func prepareRove(_ scratch: URL, folder: URL, release: URL? = nil) throws -> Process {
     let bundle = scratch.appendingPathComponent("RoveBench.app")
-    let source = root.appendingPathComponent("dist/Rove.app")
+    let source = release ?? root.appendingPathComponent("dist/Rove.app")
+    if let release {
+        guard release.pathExtension == "app" else { throw Failure.launch }
+        try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", release.path])
+    }
     try fm.copyItem(at: source, to: bundle)
     let plist = bundle.appendingPathComponent("Contents/Info.plist")
     guard
+        plist.resolvingSymlinksInPath()
+            == bundle.resolvingSymlinksInPath().appendingPathComponent("Contents/Info.plist"),
         var info = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
             as? [String: Any],
+        info["CFBundleIdentifier"] as? String == "local.rove.desktop",
         info["CFBundleExecutable"] as? String == "Rove"
     else { throw Failure.launch }
     info["CFBundleIdentifier"] = benchmarkID
@@ -416,14 +423,27 @@ func matches(_ title: String, _ expected: String) -> Bool {
 
 @MainActor func run() async throws {
     guard arguments.count >= 3, let product = Product(rawValue: arguments[0]), let size = Int(arguments[1]),
-        let runs = Int(arguments[2]), (1...51).contains(runs), [1000, 10000, 50000].contains(size)
+        let runs = Int(arguments[2]), [1000, 10000, 50000].contains(size)
     else { throw Failure.usage }
     let external = product == .fork || product == .marta
-    var supported = ["--trace"]
-    if external { supported.append("--down") } else { supported.append("--search") }
-    if product == .finder { supported.append("--list") }
-    if product == .rove { supported.append("--no-preload") }
-    guard arguments.dropFirst(external ? 4 : 3).allSatisfy({ supported.contains($0) }) else { throw Failure.usage }
+    // Measure the first entry only, before a long selection dwell can
+    // mask a second directory read. This is separate from compare.py.
+    var delay: Int?
+    var release: URL?
+    if runs == 0 {
+        guard product == .rove, (5...6).contains(arguments.count), arguments[3] == "--open-after",
+            let ms = Int(arguments[4]), (0...2000).contains(ms)
+        else { throw Failure.usage }
+        delay = ms
+        if arguments.count == 6 { release = URL(fileURLWithPath: arguments[5]) }
+    } else {
+        var supported = ["--trace"]
+        if external { supported.append("--down") } else { supported.append("--search") }
+        if product == .finder { supported.append("--list") }
+        if product == .rove { supported.append("--no-preload") }
+        guard (1...51).contains(runs), arguments.dropFirst(external ? 4 : 3).allSatisfy({ supported.contains($0) })
+        else { throw Failure.usage }
+    }
     guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
         throw Failure.permissions
     }
@@ -454,7 +474,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
     var pid: pid_t
     switch product {
     case .rove:
-        let launched = try prepareRove(scratch, folder: container)
+        let launched = try prepareRove(scratch, folder: container, release: release)
         test = launched
         pid = launched.processIdentifier
     case .finder:
@@ -550,7 +570,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
         }
     }
     try check(false)
-    if product == .rove { _ = post(pid, key: 125) }
+    if product == .rove && delay == nil { _ = post(pid, key: 125) }
     if arguments.contains("--down") { _ = post(pid, key: 125) }
     try await pause(420)
     func closeFixture() throws {
@@ -605,6 +625,12 @@ func matches(_ title: String, _ expected: String) -> Bool {
         print("target", product.rawValue, "size", size, "window", config.width, config.height)
         print("app,items,iteration,open_ms,up_ms,changed_pixels,min_band_pixels,frames")
         for i in 0...runs {
+            var selection: Double?
+            if let delay {
+                try check(false)
+                selection = post(pid, key: 125)
+                try await pause(delay)
+            }
             try check(false)
             _ = try observer.take()
             let open = product.enter(pid)
@@ -618,6 +644,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
             let up = product.leave(pid)
             let second = try await transition(start: up, minimum: 650, inside: false)
             try check(false)
+            if let selection { print("selection to open ms", String(format: "%.3f", open - selection)) }
             print(
                 "\(product.rawValue),\(size),\(i),\(String(format:"%.3f",first.elapsed)),\(String(format:"%.3f",second.elapsed)),\(first.count),\(first.contrast),\(first.captured)"
             )
@@ -632,6 +659,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
         throw error
     }
     try closeFixture()
+    guard !times.isEmpty else { return }
     let sorted = times.sorted()
     print("repeat open median", (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) * 0.5)
 }
