@@ -54,7 +54,7 @@ def run(folder, step):
     name, test, app, size = step
     log = folder / name
     if log.exists():
-        report.groups(test, report.recording(log, test, app, size), (app,), (size,))
+        report.groups(test, report.recording(log, test, app, size, strict=True), (app,), (size,))
         print(f"Keeping {name}", flush=True)
         return
     print(name, flush=True)
@@ -65,7 +65,7 @@ def run(folder, step):
         proc = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
     if proc.returncode:
         raise SystemExit(f"Interrupted session. See {temp} for details.")
-    rows = report.recording(temp, test, app, size)
+    rows = report.recording(temp, test, app, size, strict=True)
     report.groups(test, rows, (app,), (size,))
     temp.rename(log)
 

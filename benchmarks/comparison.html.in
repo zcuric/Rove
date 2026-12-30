@@ -171,14 +171,15 @@ footer { font-size: 13px; padding: 0 3px }
         <thead><tr><th>Action</th><th>Build</th><th>Runs</th><th>Window (ms)</th><th>Files ready (ms)</th></tr></thead>
         <tbody id="startup-rows"></tbody>
     </table></div>
+    <p id="tab-check" hidden>With 48 tabs, the final folder opens. After timing, the test checks all rows and verifies that the center of the selected tab can receive a click.</p>
     <p>Each newly signed copy opened the same 14-file folder. New processes alternated order.
     Reopening kept the process alive. Every second reopening included a newly added file.</p>
 </details>
 <details id="commands" hidden>
     <summary>Command palette after pressing ⌘K</summary>
-    <p>Each build launches six times and opens the palette 12 times per launch. The first press in each new
-    process is separate. Delivery runs from the event timestamp until Rove receives the shortcut. Handling
-    covers the work from receipt through field focus and the first draw request. Ready measures both steps
+    <p>Each build launches six times. The test allows the window to settle before the first of 12 presses
+    in each process. Delivery includes routing to the shortcut handler. Handling covers the work from
+    that point through field focus and the first draw request. Ready measures both steps
     together for each key. Visible runs from posting the key to the first stable frame showing the palette.</p>
     <div class="scroll"><table aria-label="Command palette response in milliseconds">
         <thead><tr><th>Press</th><th>Build</th><th>Runs</th><th>Delivery (ms)</th><th>Handling (ms)</th>
@@ -288,7 +289,9 @@ function render() {
     const controls = data.control[size];
     const description = {
         open_ms: 'The inspector can prepare a selected folder. With preloading off, a separate Rove run took '+controls[0]+' ms on its first visit, then '+controls[1]+' and '+controls[2]+' ms on repeat visits. Finder visited once to set list view before its initial timed open.',
-        up_ms: 'Each app went back to the same parent folder, which contains one visible child. The timer stops when the filename area settles.',
+        up_ms: data.checksName
+            ? 'The timer stops when both the child filenames have cleared and the one folder name in the parent has appeared. Both must stay stable.'
+            : 'This earlier test timed the disappearance of child filenames. It verified the parent folder separately after timing.',
         selected_ms: 'Rove filters the current folder. Finder uses type-to-select. Timing starts at the last character of a unique prefix and ends at the verified selection. Earlier input can still be processing. Spotlight is excluded.'
     };
     get('note').textContent = description[operation];
@@ -349,6 +352,7 @@ function populate(id, rows) {
 }
 if (data.startup) {
     populate('startup-rows', data.startup);
+    get('tab-check').hidden = data.startup.length <= 6;
     get('startup').hidden = false;
 }
 if (commands) {

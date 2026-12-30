@@ -56,7 +56,7 @@ func pause(_ ms: Int) async throws { try await Task.sleep(nanoseconds: UInt64(ms
 
 // Run after the timed portion. A restored folder can be correct even if the
 // strip has scrolled to the first tab and left its selection offscreen.
-func selectedTabIsVisible(in window: AXUIElement, vertical: Bool) -> Bool {
+func selectedTabIsVisible(in window: AXUIElement, app: AXUIElement, vertical: Bool) -> Bool {
     func rect(_ view: AXUIElement) -> CGRect? {
         var r = CGRect.zero
         guard let p = read(view, kAXPositionAttribute), let s = read(view, kAXSizeAttribute),
@@ -76,7 +76,21 @@ func selectedTabIsVisible(in window: AXUIElement, vertical: Bool) -> Bool {
                 (read(view, kAXHelpAttribute) as? String)?.hasSuffix("/Sample") == true,
                 let tab = rect(view), bounds.contains(tab)
             else { return false }
-            return vertical ? tab.minX < bounds.minX + 200 : tab.minY < bounds.minY + 52
+            guard vertical ? tab.minX < bounds.minX + 200 : tab.minY < bounds.minY + 52 else { return false }
+            // The window can contain a tab that is clipped by a nested scroll
+            // view. Verify a hit in the middle actually reaches that button.
+            var result: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(tab.midX), Float(tab.midY), &result) == .success
+            else { return false }
+            for _ in 0..<6 {
+                guard let hit = result else { return false }
+                if CFEqual(hit, view) { return true }
+                guard let parent = read(hit, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else {
+                    return false
+                }
+                result = (parent as! AXUIElement)
+            }
+            return false
         }
         return children(view).contains { find($0, depth: depth + 1) }
     }
@@ -187,7 +201,7 @@ final class Sample {
                         else { throw Failure.wrongRows }
                         if tabs.count > 1 {
                             try await pause(120)
-                            guard selectedTabIsVisible(in: win, vertical: vertical) else {
+                            guard selectedTabIsVisible(in: win, app: app, vertical: vertical) else {
                                 throw Failure.selectedTabNotVisible
                             }
                         }

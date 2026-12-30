@@ -21,6 +21,7 @@ let tickMS = Double(clockInfo.numer) / Double(clockInfo.denom) * 1.0e-6
 struct Frame {
     let ms: Double
     let luma: [UInt8]
+    let label: [UInt8]
 }
 
 struct Region {
@@ -35,13 +36,17 @@ final class Sampler: NSObject, SCStreamOutput {
     let queue = DispatchQueue(label: "rove.benchmark.frames", qos: .userInitiated)
     let region: Region
     private var frames = [Frame]()
+    private let label: CGRect?
 
-    init(_ region: Region) { self.region = region }
+    init(_ region: Region, label: CGRect? = nil) {
+        self.region = region
+        self.label = label
+    }
 
     /// Waiting longer must not credit a blank or unchanged window as fast.
     /// After the normal settling interval, extend the recording only if
     /// filename pixels have not arrived in all three bands yet.
-    func completed(start: Double, minimum: Int) async throws -> Timing {
+    func completed(start: Double, minimum: Int, returningTo: [UInt8]?) async throws -> Timing {
         try await pause(minimum)
         while Double(mach_absolute_time()) * tickMS - start < 45_000 {
             let pair: (Frame, Frame)? = queue.sync {
@@ -56,11 +61,13 @@ final class Sampler: NSObject, SCStreamOutput {
                 for i in 0..<(third * 3) where abs(Int(first.luma[i]) - Int(last.luma[i])) >= 45 {
                     changed[i / third] += 1
                 }
-                if changed.reduce(0, +) >= 200 && changed.allSatisfy({ $0 >= 36 }) {
+                if changed.reduce(0, +) >= 200, changed.allSatisfy({ $0 >= 36 }),
+                    returningTo == nil || ParentInk(reference: returningTo, from: first.label, to: last.label) != nil
+                {
                     let preview = queue.sync { frames }
-                    let metric = try Timing.measure(preview, start: start)
+                    let metric = try Timing.measure(preview, start: start, returningTo: returningTo)
                     if Double(mach_absolute_time()) * tickMS - start >= metric.elapsed + 180 {
-                        return try Timing.measure(take(), start: start)
+                        return try Timing.measure(take(), start: start, returningTo: returningTo)
                     }
                 }
             }
@@ -71,7 +78,7 @@ final class Sampler: NSObject, SCStreamOutput {
         print("Timeout. Complete frames before / after key", count, "/", captured.count - count)
         // Distinguish a missing capture from a window that never changed.
         // Retain the same timing and pixel requirements on every run.
-        _ = try Timing.measure(captured, start: start)
+        _ = try Timing.measure(captured, start: start, returningTo: returningTo)
         throw Failure.unsettled
     }
 
@@ -107,19 +114,60 @@ final class Sampler: NSObject, SCStreamOutput {
             let row = base + y * rowBytes
             for x in left..<right { bytes.append(row[x * 4 + 1]) }
         }
-        frames.append(Frame(ms: Double(tick) * tickMS, luma: bytes))
+        var name = [UInt8]()
+        if let label, label.minX >= 0, label.minY >= 0, label.maxX <= CGFloat(width), label.maxY <= CGFloat(height) {
+            name.reserveCapacity(Int(label.width * label.height))
+            for y in Int(label.minY)..<Int(label.maxY) {
+                let row = base + y * rowBytes
+                for x in Int(label.minX)..<Int(label.maxX) { name.append(row[x * 4 + 1]) }
+            }
+        }
+        frames.append(Frame(ms: Double(tick) * tickMS, luma: bytes, label: name))
+    }
+}
+
+/// Sample the distinct strokes of the sole parent filename. Looking at
+/// the highlight alone would also match an empty selected row.
+struct ParentInk {
+    let offsets: [Int]
+    let reference: [UInt8]
+
+    init?(reference original: [UInt8]?, from: [UInt8], to: [UInt8]) {
+        guard let original, original.count == to.count, from.count == to.count, !from.isEmpty else { return nil }
+        let base = Int(original.sorted()[original.count / 2])
+        let background = Int(to.sorted()[to.count / 2])
+        let mask = original.indices.filter { abs(Int(original[$0]) - base) >= 45 }
+        let strokes = mask.filter { abs(Int(to[$0]) - background) >= 45 }
+        // A different first row, or an empty row with the same highlight,
+        // must never qualify just because the child rows disappeared.
+        guard strokes.count * 100 >= mask.count * 70 else { return nil }
+        let glyphs = strokes.filter { abs(Int(to[$0]) - Int(from[$0])) >= 45 }
+        guard glyphs.count >= 20 else { return nil }
+        offsets = glyphs
+        reference = to
+    }
+
+    func visible(_ values: [UInt8]) -> Bool {
+        guard values.count == reference.count else { return false }
+        let matches = offsets.reduce(0) { count, i in
+            count + (abs(Int(values[i]) - Int(reference[i])) <= 26 ? 1 : 0)
+        }
+        return matches * 100 >= offsets.count * 90
     }
 }
 
 struct Timing {
-    let elapsed: Double
+    let listMS: Double
+    let labelMS: Double
+    let labelPixels: Int
+    var elapsed: Double { max(listMS, labelMS) }
     let count: Int
     let contrast: Int
     let captured: Int
 
     /// A valid match has new high-contrast content spread over three bands.
-    /// This ignores highlights, the path label, the first row and the footer.
-    static func measure(_ values: [Frame], start: Double) throws -> Timing {
+    /// On return also require the parent filename, above these bands.
+    static func measure(_ values: [Frame], start: Double, returningTo: [UInt8]?) throws -> Timing {
         guard let from = values.last(where: { $0.ms < start }), let to = values.last,
             to.ms > start, !from.luma.isEmpty, from.luma.count == to.luma.count
         else { throw Failure.noFrames }
@@ -140,8 +188,18 @@ struct Timing {
             }
             print("Ready %", measures.joined(separator: " "))
         }
+        let label = ParentInk(reference: returningTo, from: from.label, to: to.label)
+        guard returningTo == nil || label != nil else { throw Failure.invalidTransition }
         var stable: Double?
+        var shown: Double?
         for frame in frames {
+            if let label {
+                if label.visible(frame.label) {
+                    if shown == nil { shown = frame.ms }
+                } else {
+                    shown = nil
+                }
+            }
             let matched = bands.allSatisfy { band in
                 var correct = 0
                 for index in band where abs(Int(frame.luma[index]) - Int(to.luma[index])) <= 26 { correct += 1 }
@@ -153,9 +211,10 @@ struct Timing {
                 stable = nil
             }
         }
-        guard let stable, stable >= start else { throw Failure.unsettled }
+        guard let stable, stable >= start, returningTo == nil || shown != nil else { throw Failure.unsettled }
         return Timing(
-            elapsed: stable - start, count: changed.count, contrast: bands.map(\.count).min()!, captured: frames.count)
+            listMS: stable - start, labelMS: (shown ?? start) - start, labelPixels: label?.offsets.count ?? 0,
+            count: changed.count, contrast: bands.map(\.count).min()!, captured: frames.count)
     }
 }
 
@@ -393,6 +452,49 @@ func matches(_ title: String, _ expected: String) -> Bool {
     title.components(separatedBy: CharacterSet.alphanumerics.inverted).contains(expected)
 }
 
+/// Find the generated folder name before timing. Each app draws its first
+/// row at a different offset. No images or recognized text leave this helper.
+@MainActor func parentLabel(_ window: SCWindow, marker: String) async throws -> CGRect {
+    let c = SCStreamConfiguration()
+    c.width = Int(window.frame.width) * 2
+    c.height = Int(window.frame.height) * 2
+    c.showsCursor = false
+    c.ignoreShadowsSingleWindow = true
+    let img = try await SCScreenshotManager.captureImage(
+        contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: c)
+    guard let region = img.cropping(to: CGRect(x: 0, y: 0, width: img.width * 11 / 20, height: img.height / 3)) else {
+        throw Failure.wrongWindow
+    }
+    let text = VNRecognizeTextRequest()
+    text.recognitionLevel = .accurate
+    text.usesLanguageCorrection = false
+    text.customWords = [marker]
+    try VNImageRequestHandler(cgImage: region).perform([text])
+    let matches = try (text.results ?? []).compactMap { observation -> CGRect? in
+        for line in observation.topCandidates(2) {
+            guard let found = line.string.range(of: marker, options: .caseInsensitive),
+                let bounds = try line.boundingBox(for: found)?.boundingBox
+            else { continue }
+            let scale = CGSize(width: Double(region.width) / 2, height: Double(region.height) / 2)
+            let rect = CGRect(
+                x: bounds.minX * scale.width, y: (1 - bounds.maxY) * scale.height,
+                width: bounds.width * scale.width, height: bounds.height * scale.height)
+            if (42...200).contains(rect.width), (7...25).contains(rect.height) {
+                return rect.insetBy(dx: -1, dy: -2).integral
+            }
+        }
+        return nil
+    }
+    guard matches.count == 1, let result = matches.first, result.minX >= 0, result.minY > 20,
+        result.maxX < window.frame.width, result.maxY < window.frame.height / 3
+    else {
+        print("Parent marker check", marker, matches.count, matches)
+        throw Failure.wrongWindow
+    }
+    print("Parent name area", marker, result)
+    return result
+}
+
 /// Marta has a custom pane that does not expose a path through AX.
 /// Inspect only the active pane's breadcrumb and the first few rows, locally.
 @MainActor func verifyMarta(_ window: SCWindow, marker: String) async throws {
@@ -599,11 +701,13 @@ func matches(_ title: String, _ expected: String) -> Bool {
         area.x = product == .rove ? 0.192 : 0.14
         area.width = product == .rove ? 0.245 : 0.335
     }
-    let observer = Sampler(area)
-    func transition(start: Double, minimum: Int, inside: Bool) async throws -> Timing {
+    let label = search ? nil : try await parentLabel(window, marker: folder.lastPathComponent)
+    let observer = Sampler(area, label: label)
+    func transition(start: Double, minimum: Int, parent: [UInt8]? = nil) async throws -> Timing {
         do {
-            return try await observer.completed(start: start, minimum: minimum)
+            return try await observer.completed(start: start, minimum: minimum, returningTo: parent)
         } catch {
+            let inside = parent == nil
             let reached = (try? check(inside)) != nil
             print(inside ? "Open" : "Return", "failed. Target window verified", reached)
             throw error
@@ -632,18 +736,21 @@ func matches(_ title: String, _ expected: String) -> Bool {
                 try await pause(delay)
             }
             try check(false)
-            _ = try observer.take()
+            guard let parent = try observer.take().last?.label, !parent.isEmpty else { throw Failure.noFrames }
             let open = product.enter(pid)
             let first = try await transition(
-                start: open, minimum: size <= 1000 ? 740 : size <= 10000 ? 1350 : 2800, inside: true)
+                start: open, minimum: size <= 1000 ? 740 : size <= 10000 ? 1350 : 2800)
             try check(true)
             if i == 0, product == .marta {
                 try await verifyMarta(window, marker: folder.lastPathComponent)
                 try await pause(500)
             }
             let up = product.leave(pid)
-            let second = try await transition(start: up, minimum: 650, inside: false)
+            let second = try await transition(start: up, minimum: 650, parent: parent)
             try check(false)
+            let cleared = String(format: "%.3f", second.listMS)
+            let shown = String(format: "%.3f", second.labelMS)
+            print("return_timing,\(product.rawValue),\(size),\(i),\(cleared),\(shown),\(second.labelPixels)")
             if let selection { print("selection to open ms", String(format: "%.3f", open - selection)) }
             print(
                 "\(product.rawValue),\(size),\(i),\(String(format:"%.3f",first.elapsed)),\(String(format:"%.3f",second.elapsed)),\(first.count),\(first.contrast),\(first.captured)"
@@ -664,19 +771,23 @@ func matches(_ title: String, _ expected: String) -> Bool {
     print("repeat open median", (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) * 0.5)
 }
 
-_ = NSApplication.shared
-NSApp.setActivationPolicy(.prohibited)
-Task { @MainActor in
-    do {
-        #if QUICK_OPEN
-            try await quickOpenRun()
-        #else
-            try await run()
-        #endif
-        exit(0)
-    } catch {
-        print("Navigation benchmark failed:", error)
-        exit(1)
+#if CHECK_FRAMES
+    try verifyFrameTimings()
+#else
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+        do {
+            #if QUICK_OPEN
+                try await quickOpenRun()
+            #else
+                try await run()
+            #endif
+            exit(0)
+        } catch {
+            print("Navigation benchmark failed:", error)
+            exit(1)
+        }
     }
-}
-RunLoop.main.run()
+    RunLoop.main.run()
+#endif

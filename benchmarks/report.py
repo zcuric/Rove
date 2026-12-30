@@ -14,8 +14,11 @@ APPS = {"rove": "Rove", "finder": "Finder", "fork": "ForkLift", "marta": "Marta"
 SIZES = (1000, 10000, 50000)
 NAV = ["app", "items", "iteration", "open_ms", "up_ms", "changed_pixels", "min_band_pixels", "frames"]
 LOOKUP = ["app", "items", "iteration", "target", "selected_ms", "changed_pixels"]
+RETURN_FILE = "returns.csv"
+RETURN_HEADER = ["session", "app", "items", "iteration", "cleared_ms", "name_ms", "name_pixels"]
 RECHECK = [("rove", "finder"), ("finder", "rove")]
 STARTUP_FILES = ("startup.csv", "reopen.csv")
+TAB_FILES = ("tabs.csv", "vertical.csv")
 ENTRY_FILE = "rapid-entry.csv"
 ENTRY_HEADER = ["trial", "build", "items", "pause_ms", "selection_to_open_ms", *NAV[3:]]
 PICKER_FILES = ("quick-open-visible.csv", "quick-open-matcher.csv")
@@ -32,7 +35,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def recording(path, test, app, n):
+def check_return(details, test, sample):
+    require(set(details) == set(RETURN_HEADER) and details["session"] == test
+            and all(sample[k] == details[k] for k in ("app", "items", "iteration")),
+            "Missing or misordered parent timing")
+    fields = [details[key] for key in ("cleared_ms", "name_ms")]
+    require(all(re.fullmatch(r"\d+\.\d{3}", value or "") and 0 < float(value) < 45000 for value in fields),
+            "Invalid parent timing")
+    pixels = details["name_pixels"]
+    require(re.fullmatch(r"\d+", pixels or "") and int(pixels) >= 20, "Insufficient parent filename pixels")
+    require(max(map(float, fields)) == float(sample["up_ms"]), "Return counted before both conditions were met")
+
+
+def recording(path, test, app, n, *, returns=None, strict=False):
     header = SCENARIOS[test][1]
     text = path.read_text()
     require("benchmark failed" not in text, f"Incomplete recording in {path.name}")
@@ -48,25 +63,54 @@ def recording(path, test, app, n):
                 continue
             pattern = r"ledger-\d{5}" if column == "target" else r"\d+(?:\.\d{3})?"
             require(re.fullmatch(pattern, value), f"Unexpected field in {path.name}")
-    return [dict(zip(header, row)) for row in extracted]
+    samples = [dict(zip(header, row)) for row in extracted]
+    if test != "lookup" and (strict or "return_timing," in text or "Parent name area" in text):
+        parts = [row for row in csv.reader(text.splitlines()) if row and row[0] == "return_timing"]
+        require(len(parts) == len(samples), f"Incomplete parent timing in {path.name}")
+        for sample, row in zip(samples, parts):
+            require(len(row) == len(RETURN_HEADER), f"Partial parent timing in {path.name}")
+            item = dict(zip(RETURN_HEADER, [test, *row[1:]]))
+            check_return(item, test, sample)
+            if returns is not None:
+                returns.append(item)
+    return samples
+
+
+def verify_returns(path, data, finder_only=False):
+    if not path.exists():
+        return  # Build 27 and earlier recorded the middle bands only.
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        require(reader.fieldnames == RETURN_HEADER, "Bad return timing header")
+        rows = [r for r in reader if not finder_only or r["app"] not in ("fork", "marta")]
+    expected = [(test, sample) for test in ("open", "plain")
+                for group in data[test].values() for sample in group]
+    require(len(rows) == len(expected), "Incomplete parent timing table")
+    for details, (test, sample) in zip(rows, expected):
+        check_return(details, test, sample)
 
 
 def export(logs, output, scenarios):
     """Extract only the known numeric row formats. Discard local diagnostic output."""
-    for optional in ("palette.csv", "recheck.csv", ENTRY_FILE, *PICKER_FILES, *STARTUP_FILES):
+    for optional in (RETURN_FILE, "palette.csv", "recheck.csv", ENTRY_FILE, *PICKER_FILES, *STARTUP_FILES, *TAB_FILES):
         if optional == "recheck.csv" and (logs / "Confirm").is_dir():
             continue
         require(not (output / optional).exists(),
                 f"Choose a fresh CSV directory to avoid mixing new timings with {optional}")
     checked = {}
+    returns = []
     for test, (filename, header, apps) in scenarios.items():
         rows = []
         for n in SIZES:
             for app in apps:
                 path = logs / f"release-{test}-{app}-{n}.log"
-                rows.extend(recording(path, test, app, n))
+                rows.extend(recording(path, test, app, n, returns=returns))
         groups(test, rows, apps)
         checked[filename] = (header, rows)
+    if returns:
+        expected = sum(len(checked[scenarios[t][0]][1]) for t in ("open", "plain"))
+        require(len(returns) == expected, "Cannot mix current and earlier parent timing methods")
+        checked[RETURN_FILE] = (RETURN_HEADER, returns)
     if (logs / "Confirm").is_dir():
         rows = []
         for trial, order in enumerate(RECHECK, 1):
@@ -224,13 +268,14 @@ def report(data, column, label):
 def startup(results):
     """Check the alternating two-build comparison and the independent reopen runs."""
     launch, reopen = (results / filename for filename in STARTUP_FILES)
-    if not launch.exists() and not reopen.exists():
+    tabs = [results / filename for filename in TAB_FILES]
+    if not any(path.exists() for path in [launch, reopen, *tabs]):
         return None
     require(launch.is_file() and reopen.is_file(), "Missing launch or reopen run")
     samples = defaultdict(list)
     labels = ("First process", "Subsequent processes", "Reopen without an addition", "Reopen after adding a file")
 
-    def verify(path, expected, builds):
+    def verify(path, expected, builds, offset=0):
         with path.open(newline="") as stream:
             reader = csv.reader(stream)
             require(next(reader, None) == ["event", "variant", "build", "trial", "reopen", "window_ms", "file_list_ms"],
@@ -244,8 +289,8 @@ def startup(results):
             require(build > 0 and build == builds.setdefault(position, build), "Mismatched startup build")
             window, listing = map(float, row[5:])
             require(0 < window <= listing < 6100, "Invalid startup time")
-            if path == launch:
-                group = 0 if trial == 1 else 1
+            if path != reopen:
+                group = offset + (0 if trial == 1 else 1)
             elif attempt:
                 group = 3 if attempt % 2 == 0 else 2
             else:
@@ -253,9 +298,15 @@ def startup(results):
             samples[group, build].append((window, listing))
 
     versions = {}
-    verify(launch, [((trial + i - 1) % 2, trial, 0) for trial in range(1, 12) for i in range(2)], versions)
+    new_processes = [((trial + i - 1) % 2, trial, 0) for trial in range(1, 12) for i in range(2)]
+    verify(launch, new_processes, versions)
     require(versions[1] > versions[0], "Compare an earlier and a later build")
     verify(reopen, [(0, trial, attempt) for trial in (1, 2) for attempt in range(7)], {0: versions[1]})
+    if any(path.exists() for path in tabs):
+        require(all(path.is_file() for path in tabs), "Missing horizontal or vertical tabs run")
+        for path, layout in zip(tabs, ("horizontal", "vertical")):
+            verify(path, new_processes, versions, len(labels))
+            labels += (f"48 {layout} tabs · first", f"48 {layout} tabs · repeats")
     summary = []
     for (group, build), times in sorted(samples.items()):
         summary.append([labels[group], build, len(times), *(f"{median(column):.2f}" for column in zip(*times))])
@@ -267,6 +318,8 @@ def startup_table(summary):
     print("Medians in milliseconds for the same 14-file folder. Each build starts once in a newly signed test copy,")
     print("then starts ten new processes. The two builds alternate order. Disk caches are left intact.")
     print("Reopenings use two separate processes and verify the file count and first filename after each change.\n")
+    if len(summary) > 6:
+        print("The 48-tab sessions restore the final folder. The tab hit test runs after timing.\n")
     print("| Action | Build | Runs | Window (ms) | Files ready (ms) |")
     print("| --- | ---: | ---: | ---: | ---: |")
     for row in summary:
@@ -400,7 +453,7 @@ def picker_table(picker):
         print(f"| `{query}` | {count} | {rove} | {fzf} |")
 
 
-def write_chart(path, data, published, rechecks=(), picker=None, launches=None, entries=None):
+def write_chart(path, data, published, rechecks=(), picker=None, launches=None, entries=None, checks_name=False):
     """Make a local, offline view from the same validated numbers as the tables."""
     series = {}
     for operation, column in OPERATIONS:
@@ -418,6 +471,7 @@ def write_chart(path, data, published, rechecks=(), picker=None, launches=None, 
                         "ratios": [f"{v / r:.2f}" for v, r in zip(summary, baseline)],
                     }
             series[column][size] = chart
+    series["checksName"] = checks_name
     series["score"] = finder_score(data)
     series["picker"] = picker
     series["startup"] = launches
@@ -464,6 +518,7 @@ def main():
             if args.finder_only and test == "open":
                 rows = (r for r in reader if r["app"] not in ("fork", "marta"))
             data[test] = groups(test, rows, apps)
+    verify_returns(args.results / RETURN_FILE, data, args.finder_only)
     print("# Rove 0.1.0 beta measurements")
     print("\nSee the [test method and raw samples](README.md) for what each operation includes.")
     print("A ratio above 1 means Rove took less time. Values below 1 favor the other app.")
@@ -495,7 +550,8 @@ def main():
         picker_table(picker)
     if args.html:
         published = args.results.resolve() == Path(__file__).resolve().parent / "results"
-        write_chart(args.html, data, published, rechecks, picker, launches, entries)
+        write_chart(args.html, data, published, rechecks, picker, launches, entries,
+                    checks_name=(args.results / RETURN_FILE).is_file())
     if args.check_finder:
         check_finder(data, rechecks)
 

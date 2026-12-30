@@ -99,6 +99,10 @@ class MeasurementTests(unittest.TestCase):
             writer.writeheader()
             writer.writerows(rows)
             if test != "lookup":
+                # The old sample files predate the separate parent timing.
+                # Exercise the new importer with both signals on the same frame.
+                for r in rows:
+                    raw.write(f"return_timing,{app},{n},{r['iteration']},{r['up_ms']},{r['up_ms']},125\n")
                 raw.write("repeat open median " + str(report.metric(rows, "open_ms")[1]))
             stdout.write(raw.getvalue().encode())
             return compare.subprocess.CompletedProcess(command, 0)
@@ -114,6 +118,7 @@ class MeasurementTests(unittest.TestCase):
                              {name for name, *_ in sessions})
             data = destination / "data"
             render("--finder-only", "--logs", str(destination), "--results", str(data))
+            self.assertEqual(len((data / report.RETURN_FILE).read_text().splitlines()), 1 + 6 * 21 + 3 * 3)
             self.assertIn("Repeat the 1,000-file lookup", render("--finder-only", "--results", str(data)))
 
     def test_interrupted_recordings_never_replace_a_complete_comparison(self):
@@ -143,10 +148,52 @@ class MeasurementTests(unittest.TestCase):
                 self.assertEqual(process.call_count, 2)
                 self.assertEqual(report.recording(destination / name, test, app, n), samples)
 
+    def test_returns_wait_for_both_the_filename_and_cleared_list(self):
+        for cleared, label in [("14.000", "40.000"), ("40.000", "14.000"), ("40.000", "40.000")]:
+            sample = dict(zip(report.NAV, "rove,1000,0,9.000,40.000,250,51,2".split(",")))
+            details = dict(zip(report.RETURN_HEADER, ["open", "rove", "1000", "0", cleared, label, "128"]))
+            report.check_return(details, "open", sample)
+            with self.assertRaises(ValueError):
+                report.check_return(details, "open", {**sample, "up_ms": "13.000"})
+            for field, value in [("name_pixels", "19"), ("name_pixels", "20.5"), ("name_ms", "nan"),
+                                 ("name_ms", "0.000"), ("cleared_ms", "0.000"), ("cleared_ms", "-1.0"),
+                                 ("app", "finder"), ("session", "plain"), ("items", "10000"), ("iteration", "3")]:
+                with self.assertRaises(ValueError):
+                    report.check_return({**details, field: value}, "open", sample)
+
+    def test_missing_or_unexpected_parent_timing_fails_before_publication(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "session.log"
+            sample = "rove,1000,0,10.000,41.000,250,51,2"
+            detail = "return_timing,rove,1000,0,14.000,41.000,127"
+            base = ",".join(report.NAV) + "\n" + sample + "\nrepeat open median 10.0\n"
+            log.write_text(base)
+            self.assertEqual(len(report.recording(log, "open", "rove", 1000)), 1)  # legacy
+            with self.assertRaises(ValueError):
+                report.recording(log, "open", "rove", 1000, strict=True)
+            for broken in ["Parent name area", detail + "\n" + detail, detail + ",extra", detail[:-4],
+                           detail.replace("41.000", "44.000"), detail.replace("rove", "marta")]:
+                log.write_text(base + broken)
+                with self.assertRaises(ValueError):
+                    report.recording(log, "open", "rove", 1000)
+            log.write_text(base + detail)
+            returns = []
+            samples = report.recording(log, "open", "rove", 1000, returns=returns, strict=True)
+            table = Path(folder) / report.RETURN_FILE
+            data = {"open": {(1000, "rove"): samples}, "plain": {}}
+            with table.open("w", newline="") as out:
+                writer = csv.DictWriter(out, fieldnames=report.RETURN_HEADER)
+                writer.writeheader()
+                writer.writerows(returns)
+            report.verify_returns(table, data)
+            table.write_text(table.read_text().replace("41.000", "40.000"))
+            with self.assertRaises(ValueError):
+                report.verify_returns(table, data)
+
     def test_import_never_combines_new_recordings_with_old_optional_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("palette.csv", "recheck.csv", *report.PICKER_FILES, *report.STARTUP_FILES):
+            for name in (report.RETURN_FILE, "palette.csv", "recheck.csv", *report.PICKER_FILES, *report.STARTUP_FILES, *report.TAB_FILES):
                 stale = root / name
                 stale.write_text("stale")
                 with self.assertRaisesRegex(ValueError, "fresh CSV directory"):
@@ -247,6 +294,18 @@ class MeasurementTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     report.startup(root)
             reopen.write_text(header + "".join(returns))
+            across, vertical = (root / name for name in report.TAB_FILES)
+            across.write_text(header + "".join(launches))
+            with self.assertRaisesRegex(ValueError, "Missing horizontal"):
+                report.startup(root)
+            vertical.write_text(header + "".join(launches).replace(",1,2,", ",1,3,"))
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                report.startup(root)
+            vertical.write_text(header + "".join(launches))
+            tabs = report.startup(root)
+            self.assertEqual(tabs[:6], rows)
+            self.assertEqual([r[2] for r in tabs[6:]], [1, 1, 10, 10] * 2)
+            self.assertEqual(tabs[-1], ["48 vertical tabs · repeats", 2, 10, "75.00", "106.50"])
             launch.write_text(header + "".join(launches[::-1]))
             with self.assertRaisesRegex(ValueError, "order"):
                 report.startup(root)
