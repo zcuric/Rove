@@ -114,7 +114,8 @@ h3 { font-weight: 565; letter-spacing: -.035em; font-size: clamp(1.38rem,2vw,2re
 .inline { color:var(--blue); text-decoration:underline; text-underline-offset:.2em }
 .inline:hover { text-decoration-thickness:2px }
 .demo-note { display:flex; justify-content:space-between; align-items:baseline; gap:18px; margin-top:24px; color:var(--muted); font-size:.95rem }
-.demo-note > button { white-space:nowrap; color:var(--ink); text-decoration:none }
+.sample-controls { display:flex; gap:18px; white-space:nowrap }
+.sample-controls button { min-height:36px; color:var(--ink); text-decoration:none }
 .demo-note svg { margin-right:6px; margin-top:-.15em }
 .theater { background: #0c2032; color:#f9f8f6; --muted:#dae4ee; overflow:hidden }
 .movie { position:relative; border-radius:clamp(12px,1.6vw,32px); overflow:hidden; background:#142c45 }
