@@ -48,7 +48,7 @@ async function pageTests(page) {
     await page.evaluate(async () => {await document.fonts.ready; await Promise.all([...document.images].map(x=>{x.loading='eager';return x.decode()}))});
     const dim = await page.evaluate(()=>{
       const body=document.body, w=innerWidth;
-      const truncate=[...document.querySelectorAll('h1,h2,.actions a,.demo-foot button,.demo-search,.bar,.key-table dd,.button,.feature-nav button')].filter(e=>e.clientWidth+3<e.scrollWidth).map(e=>e.textContent.slice(0,20));
+      const truncate=[...document.querySelectorAll('h1,h2,.actions a,.demo-foot button,.demo-search,.bench-controls button,.bar,.key-table dd,.button,.feature-nav button')].filter(e=>e.clientWidth+3<e.scrollWidth).map(e=>e.textContent.slice(0,20));
       return [body.scrollWidth-w,document.documentElement.scrollWidth-w,truncate.join(','),Math.round(document.querySelector('.showcase').getBoundingClientRect().bottom)];
     });
     console.log(width,...dim);
@@ -263,34 +263,53 @@ async function pageTests(page) {
     await page.keyboard.press('Escape');
     assert.match(await sel(active),/Bay/);
     await snap('chart','.bench');
-    const verdict = await page.evaluate(() => {
-      const expected=Object.values(window.roveTimings.series).flatMap(table=>Object.values(table)).flatMap(group=>group.Rove.map((v,i)=>v/group.Finder[i]));
-      return [window.roveTimings.score.wins,Math.max(...expected),document.querySelector('#score').textContent];
-    });
-    assert(verdict[2].includes(verdict[0]+' of 27'));
-    await click('#compare-finder');
-    assert.match(await sel('#compare-finder'),/repeat opens/);
-    const chosen=await page.evaluate(() => {
-      const row=window.roveTimings.series[document.querySelector('#task').value][document.querySelector('#quantity [aria-pressed=true]').dataset.val];
-      const i=['first','median','p95'].indexOf(document.querySelector('#stat').value);
-      return row.Rove[i]/row.Finder[i];
-    });
-    assert(Math.abs(chosen-verdict[1])<.000001);
-    await click('#compare-finder');
-    assert.match(await sel('#takeaway'),/repeat opens/);
-    for (const q of [1000,10000,50000]) {
-      await click('[data-val="'+q+'"]');
-      for (const op of ['open','lookup','up']) {
-        await page.select('#task',op);
-        for (const [i,metric] of ['first','median','p95'].entries()) {
-          await page.select('#stat',metric);
-          const numbers=await page.evaluate((q,op,i)=>{
-            const data=window.roveTimings.series[op][q];
-            const actual=[...document.querySelectorAll('#bars output')].map(e=>parseFloat(e.textContent.replaceAll(',','')));
-            return [actual,Object.values(data).map(row=>row[i]),document.querySelector('#takeaway').textContent];
-          },q,op,i);
-          assert.equal(numbers[0].length,op==='lookup'?2:4);
-          for(let n=0;n<numbers[0].length;n++) assert(Math.abs(numbers[0][n]-numbers[1][n])<0.0051);
+    assert.equal(await page.$eval('#edition [aria-pressed=true]',b=>b.dataset.edition),'38');
+    for (const edition of ['38','30']) {
+      await click('[data-edition="'+edition+'"]');
+      assert.equal(await page.$eval('#edition [aria-pressed=true]',b=>b.dataset.edition),edition);
+      assert.equal(await page.$eval('#raw-run',a=>a.href),'https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-'+edition);
+      assert.equal(new URL(page.url()).searchParams.get('build'),edition);
+      assert((await sel('#bench-build')).includes(edition));
+      await click('[data-val="50000"]');
+      await page.select('#task','open');
+      await page.select('#stat','median');
+      await snap('chart-'+edition,'.bench');
+      const verdict = await page.evaluate(edition => {
+        const expected=Object.values(window.roveRuns[edition].series).flatMap(table=>Object.values(table)).flatMap(group=>group.Rove.map((v,i)=>v/group.Finder[i]));
+        return [window.roveRuns[edition].score.wins,Math.max(...expected),document.querySelector('#score').textContent];
+      },edition);
+      assert(verdict[2].includes(verdict[0]+' of 27'));
+      await click('#compare-finder');
+      assert.match(await sel('#compare-finder'),/repeat opens/);
+      const chosen=await page.evaluate(edition => {
+        const row=window.roveRuns[edition].series[document.querySelector('#task').value][document.querySelector('#quantity [aria-pressed=true]').dataset.val];
+        const i=['first','median','p95'].indexOf(document.querySelector('#stat').value);
+        return row.Rove[i]/row.Finder[i];
+      },edition);
+      assert(Math.abs(chosen-verdict[1])<.000001);
+      await click('#compare-finder');
+      assert.match(await sel('#takeaway'),/repeat opens/);
+      for (const q of [1000,10000,50000]) {
+        await click('[data-val="'+q+'"]');
+        for (const op of ['open','lookup','up']) {
+          await page.select('#task',op);
+          for (const [i,metric] of ['first','median','p95'].entries()) {
+            await page.select('#stat',metric);
+            const numbers=await page.evaluate((q,op,i,edition)=>{
+              const data=window.roveRuns[edition].series[op][q];
+              const actual=[...document.querySelectorAll('#bars output')].map(e=>parseFloat(e.textContent.replaceAll(',','')));
+              const labels=[...document.querySelectorAll('#bars .bar > span')].map(e=>e.textContent);
+              const ratio=parseFloat(document.querySelector('#ratio').textContent.replaceAll(',',''));
+              return [actual,Object.values(data).map(row=>row[i]),document.querySelector('#takeaway').textContent,labels,Object.keys(data),ratio];
+            },q,op,i,edition);
+            assert.equal(numbers[0].length,edition==='38'||op==='lookup'?2:4);
+            assert.deepEqual(numbers[3],numbers[4]);
+            for(let n=0;n<numbers[0].length;n++) assert(Math.abs(numbers[0][n]-numbers[1][n])<0.0051);
+            const [rove,finder]=numbers[1];
+            const ratio=Math.max(rove,finder)/Math.min(rove,finder);
+            assert(Math.abs(numbers[5]-ratio)<0.0051);
+            assert(numbers[2].startsWith(ratio<1.005?'Nearly tied':rove<finder?'as fast as Finder':'Finder’s speed advantage'));
+          }
         }
       }
     }
@@ -311,6 +330,11 @@ async function pageTests(page) {
       const [duration,subtitles]=await page.$eval('#story',v=>{v.pause();return [v.duration,v.textTracks[0].cues.length]});
       assert(Math.abs(duration-44)<.1 && subtitles>10);
     }
+ }
+ for (const [requested,expected] of [['30','30'],['38','38'],['unknown','38']]) {
+    await page.goto(url+'?build='+requested+'#speed',{waitUntil:'load',timeout:33000});
+    assert.equal(await page.$eval('#edition [aria-pressed=true]', b=>b.dataset.edition),expected);
+    assert.equal(await page.$$eval('#bars output', bars=>bars.length),expected==='30'?4:2);
  }
  console.log('Failures',errors);
  assert.equal(errors.length,0);

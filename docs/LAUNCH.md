@@ -21,7 +21,7 @@ Attach the explainer. The visual description is “A blue folder opens to show a
 > I opened a folder of 50,000 generated files 20 more times on one Mac. Median time to visible rows was 298.29 ms in Finder and 15.48 ms in Rove with the inspector on. Warm cache, build 30.
 >
 > First opens and slower results are here.
-> https://zcuric.github.io/Rove/#speed
+> https://zcuric.github.io/Rove/?build=30#speed
 
 Attach the side-by-side opening clip. The visual description is “Two separately recorded filename columns open at the same command. Rove displays names first on the repeat. A chart shows both medians on the same zero-based scale.”
 

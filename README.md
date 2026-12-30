@@ -424,25 +424,25 @@ On an M3 Pro, keeping a subfolder search open across 100,000 generated files whi
 
 ### Folder navigation and filename lookup
 
-Build 30 was faster than Finder in **26 of 27 main comparisons** on this Mac. Rove reached **at least 3× in 20**, including 17 of 18 measurements for opening folders and returning to their parents with the inspector enabled. Rove won 5 of 6 additional 1,000-file lookup comparisons.
-
-The 10,000-file initial lookup took 64.416 ms for Rove and 51.258 ms for Finder. In [extra session 1](benchmarks/archive/build-30/recheck.csv), the initial lookup took 41.08 ms for Rove and 23.50 ms for Finder.
+Build 38 was faster than Finder in **26 of 27 main comparisons**. It took at most a third as long in **21 of 27**. For opening folders and returning to the parent it reached 3× in **18 of 18**. Finder led on the [1,000-file lookup at p95](benchmarks/archive/build-38#where-finder-matched-or-beat-rove), taking 34.85 ms to Rove’s 46.82 ms.
 
 The table gives **median milliseconds across 20 repeats**. Timing runs from the keypress through the visible result in a window measuring 1,200 × 720 points on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
 
 | Files | Reopen in Rove | Finder | Return in Rove | Finder | Find in Rove | Finder |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 19.85 | 162.32 | 15.13 | 102.73 | 25.14 | 29.31 |
-| 10,000 | 14.65 | 179.61 | 19.70 | 97.10 | 48.15 | 58.53 |
-| 50,000 | 15.48 | 298.29 | 15.12 | 107.13 | 46.64 | 770.52 |
+| 1,000 | 22.21 | 155.12 | 14.12 | 95.17 | 24.64 | 27.72 |
+| 10,000 | 19.61 | 175.72 | 20.98 | 95.28 | 24.45 | 52.08 |
+| 50,000 | 18.94 | 302.87 | 18.58 | 102.20 | 27.14 | 802.92 |
 
-Rove can prepare a selected folder in the inspector and reuse a previous visit. With preloading disabled, opening the 50,000-file folder for the first time took **94.772 ms** in a separate run. Finder’s first open took 299.610 ms. Those are single samples. In the [short-interval test](benchmarks/archive/build-30/rapid-entry.csv), opening the same folder immediately after selection took 283.46 ms in build 30 and 259.48 ms in build 29 at the median. On return, we check [both the parent name and the rows clearing](benchmarks/archive/build-30/returns.csv).
+Rove’s inspector can read a selected folder before it opens. With that preloading disabled, opening the 50,000-file folder for the first time took **198.657 ms** in a separate run. Finder’s first timed open took 286.584 ms. Both are single observations. On return, we check [both the parent name and the rows clearing](benchmarks/archive/build-38/returns.csv).
 
-Filename lookup compares Rove’s current-folder filter and Finder’s type-to-select. We timed the last character of a unique prefix through the first stable frame showing the selected file. Rove showed the new selection sooner in 14 of 20 repeat pairs at 1,000 files, 18 of 20 at 10,000 files and 20 of 20 at 50,000 files. Each app ran separately. Smaller folders can be close enough that display timing changes the winner.
+Rove filters the open folder and ranks matches. Finder selects an item as you type. We timed the last character until the selected filename appeared on screen. Rove reached it first in **10 of 20** repeat pairs at 1,000 files, **20 of 20** at 10,000 and **20 of 20** at 50,000. Each app ran separately. Two extra 1,000-file sessions gave Rove **1 of 6** comparisons. Each session used the same generated prefixes. A difference of one display frame can change the ranking, especially for smaller folders.
 
-Rove led on 18 of 18 navigation measures against ForkLift and 18 of 18 against Marta. Rove reached 3× on 18 against ForkLift and 9 against Marta. We compared opening folders and going back in the active pane.
+[Interactive comparison](https://zcuric.github.io/Rove/?build=38#speed) · [Recorded samples](benchmarks/archive/build-38) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
 
-[Build 30 results and samples](benchmarks/archive/build-30) · [Interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/Rove-0.1.0-beta-30-Benchmarks.html) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
+### ForkLift and Marta
+
+In the [build 30 comparison](benchmarks/archive/build-30) Rove led on all 18 navigation measures against both ForkLift and Marta. It reached 3× on all 18 against ForkLift and nine against Marta. We compared opening folders and going back in the active pane. The [film](https://zcuric.github.io/Rove/#film) uses this [earlier set of measurements](https://zcuric.github.io/Rove/?build=30#speed).
 
 ### Startup
 
