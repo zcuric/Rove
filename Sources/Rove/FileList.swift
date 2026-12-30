@@ -262,6 +262,35 @@ struct FileList: NSViewRepresentable {
         }
         required init?(coder: NSCoder) { fatalError() }
 
+        // In the legacy style, hiding the vertical scroller gives its space to
+        // Name. Every date, size and sometimes the set of columns then jumps.
+        // Keep the existing gutter until the search ends. Overlay scrollers
+        // take no space and always use the system's normal behavior.
+        func updateScrollers(searching: Bool) {
+            guard searching, scrollerStyle == .legacy, hasVerticalScroller else {
+                guard !autohidesScrollers else { return }
+                autohidesScrollers = true
+                hasHorizontalScroller = true
+                return
+            }
+            guard autohidesScrollers, verticalScroller?.isHidden == false else { return }
+            if horizontalScroller?.isHidden == true { hasHorizontalScroller = false }
+            autohidesScrollers = false
+        }
+
+        // AppKit has a single auto-hide flag for both axes. While the
+        // vertical gutter is reserved, show the horizontal bar only on overflow.
+        func fitHorizontalScroller(to columnWidth: CGFloat? = nil) {
+            guard !autohidesScrollers else { return }
+            if scrollerStyle != .legacy {
+                updateScrollers(searching: false)
+                return
+            }
+            let width = columnWidth ?? files.tableColumns.reduce(0) { $0 + $1.width }
+            let overflow = width > contentView.bounds.width + 0.1
+            if hasHorizontalScroller != overflow { hasHorizontalScroller = overflow }
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? {
             alphaValue > 0 ? super.hitTest(point) : nil
         }
@@ -399,16 +428,28 @@ struct FileList: NSViewRepresentable {
         // Adding a filter can leave every result unchanged. Match the row
         // layout too, even when the pane reuses its previous revision.
         let layout = RowLayout(pane)
-        let reload =
-            c.appearance != appearance || c.revision != revision || c.autoSize != pane.autoSize
-            || c.previews != pane.listThumbnails || needsLayout || (c.layout != layout && !pane.loading)
+        let restyle =
+            c.appearance != appearance || c.autoSize != pane.autoSize || c.previews != pane.listThumbnails
+            || needsLayout || (c.layout != layout && !pane.loading)
+        let reload = restyle || c.revision != revision
         if reload {
+            let previous = c.revision
             c.appearance = appearance
             c.autoSize = pane.autoSize
             c.previews = pane.listThumbnails
             c.revision = revision
             table.spring.revision = c.revision
-            c.install(pane.rows, in: table, layout: layout)
+            if !restyle, layout == .browsing, c.layout == .browsing, previous &+ 1 == revision,
+                let change = pane.fileUpdate, change.revision == revision,
+                pane.rows.indices.contains(change.row), table.numberOfRows == pane.rows.count
+            {
+                c.rows = pane.rows
+                table.reloadData(
+                    forRowIndexes: IndexSet(integer: change.row),
+                    columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+            } else {
+                c.install(pane.rows, in: table, layout: layout)
+            }
         }
         if table.selectedRowIndexes != pane.selectedRows {
             table.selectRowIndexes(pane.selectedRows, byExtendingSelection: false)
@@ -453,6 +494,7 @@ struct FileList: NSViewRepresentable {
         var order = Order.name, ascending = true
         var inventoryVersion = -1
         private var fitting = false
+        private var fittedWidth: CGFloat?
         private var presentingRows = false
         private var visibleRows = [String: Int]()
 
@@ -526,6 +568,8 @@ struct FileList: NSViewRepresentable {
         // Switch row geometry together with the first matching rows. The
         // next SwiftUI pass sees the same layout and revision.
         func install(_ entries: [Entry], in table: FileTable, layout: RowLayout) {
+            let page = table.enclosingScrollView as? Page
+            if layout != .browsing { page?.updateScrollers(searching: true) }
             self.layout = layout
             namesInstalled = layout.sharedParent == nil ? nil : .now
             rows = entries
@@ -533,6 +577,9 @@ struct FileList: NSViewRepresentable {
             let height = layout == .details ? max(43, base + 15) : base
             if table.rowHeight != height { table.rowHeight = height }
             table.reloadData()
+            // Restore auto-hiding only once the original rows occupy the
+            // clip. Releasing it earlier can rebuild adaptive columns twice.
+            if layout == .browsing { page?.updateScrollers(searching: false) }
         }
 
         /// A refinement can drop thousands of matches below the fold without
@@ -566,7 +613,10 @@ struct FileList: NSViewRepresentable {
                     changed.insert(row)
                 }
             }
-            guard retained > changed.count else { return false }
+            // When the list narrows to a single different file we can
+            // replace that row in place, even though no other rows survive.
+            let singleResult = countChanged && entries.count == 1 && changed.contains(0)
+            guard singleResult || retained > changed.count else { return false }
 
             rows = entries
             if countChanged { table.noteNumberOfRowsChanged() }
@@ -614,8 +664,10 @@ struct FileList: NSViewRepresentable {
         }
 
         @objc private func resized() {
-            guard pane.listView === table else { return }
-            fit()
+            guard pane.listView === table, let clip = table?.enclosingScrollView?.contentView else { return }
+            // Showing a horizontal bar only changes height. Fitting again
+            // would undo the wider Name column that made the bar necessary.
+            if clip.bounds.width != fittedWidth { fit() }
             viewportChanged()
         }
         @objc func viewportChanged() {
@@ -646,6 +698,7 @@ struct FileList: NSViewRepresentable {
             fitting = true
             defer { fitting = false }
             let width = scroll.contentView.bounds.width
+            fittedWidth = width
             let desired = columns.filter { field in
                 guard adaptive else { return true }
                 switch field {
@@ -677,6 +730,7 @@ struct FileList: NSViewRepresentable {
             if abs(table.frame.width - full) > 0.1 {
                 table.setFrameSize(NSSize(width: full, height: table.frame.height))
             }
+            (scroll as? Page)?.fitHorizontalScroller(to: full)
             table.headerView?.needsDisplay = true
         }
 
@@ -687,7 +741,11 @@ struct FileList: NSViewRepresentable {
                 return
             }
             defaults.set(column.width, forKey: "column." + column.field.rawValue)
-            if column.field != .name { fit() }
+            if column.field == .name {
+                (table?.enclosingScrollView as? Page)?.fitHorizontalScroller()
+            } else {
+                fit()
+            }
         }
 
         func tableViewColumnDidMove(_ notification: Notification) {

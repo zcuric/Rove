@@ -59,7 +59,7 @@ extension Pane {
             guard !Task.isCancelled, let self else { return }
             self.sizeTimer = nil
             guard self.displayed, self.sort.usesTotals, !self.loading else { return }
-            if self.reordering != nil || self.recheckingSearch {
+            if self.reordering != nil || self.checkingChanges {
                 self.sortAgain = true
             } else {
                 self.resort(automatic: true)
@@ -68,8 +68,8 @@ extension Pane {
     }
 
     func resort(automatic: Bool = false) {
-        if loading || recheckingSearch {
-            reload(backgroundCheck: recheckingSearch)
+        if loading || checkingChanges {
+            reload(backgroundCheck: checkingChanges)
             return
         }
         // This sort already takes the latest totals. Only changes arriving

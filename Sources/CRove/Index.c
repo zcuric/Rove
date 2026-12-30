@@ -295,16 +295,94 @@ static bool package(const char *name) {
 // these fields on files but is omitted entirely on directories.
 #pragma pack(push, 4)
 typedef struct {
-    uint32_t length;
-    attribute_set_t returned;
-    uint32_t error;
-    attrreference_t name;
     fsobj_type_t type;
     struct timespec created, modified, accessed;
     uint32_t owner, permissions, flags;
     struct timespec added;
+} FileInfo;
+
+typedef struct {
+    uint32_t length;
+    attribute_set_t returned;
+    uint32_t error;
+    attrreference_t name;
+    FileInfo info;
 } Attributes;
+
+typedef struct {
+    uint32_t length;
+    attribute_set_t returned;
+    FileInfo info;
+    uint32_t links;
+    off_t size;
+} FileAttributes;
 #pragma pack(pop)
+
+static const attrgroup_t metadataFields =
+    ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_OBJTYPE | ATTR_CMN_CRTIME | ATTR_CMN_MODTIME |
+    ATTR_CMN_ACCTIME | ATTR_CMN_OWNERID | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_ADDEDTIME;
+
+static void setMetadata(Row *item, attrgroup_t common, const FileInfo *a, off_t size) {
+    item->dataless = (common & ATTR_CMN_FLAGS) && (a->flags & SF_DATALESS);
+    item->size = size;
+    item->modified = common & ATTR_CMN_MODTIME ? a->modified.tv_sec + a->modified.tv_nsec * 1e-9 : 0;
+    item->created = common & ATTR_CMN_CRTIME ? a->created.tv_sec + a->created.tv_nsec * 1e-9 : 0;
+    item->accessed = common & ATTR_CMN_ACCTIME ? a->accessed.tv_sec + a->accessed.tv_nsec * 1e-9 : 0;
+    item->added = common & ATTR_CMN_ADDEDTIME ? a->added.tv_sec + a->added.tv_nsec * 1e-9 : 0;
+    item->owner = common & ATTR_CMN_OWNERID ? a->owner : UINT32_MAX;
+    item->permissions = common & ATTR_CMN_ACCESSMASK ? a->permissions & 07777 : UINT16_MAX;
+}
+
+// Only an exact path in a finished index can trigger a read. Updates
+// involving links, visibility, replacement or incomplete data need a full scan.
+uint32_t rove_refresh_file(RoveIndex *index, const char *path) {
+    if (!index || !index->done || !path || strncmp(index->root, path, index->prefix) ||
+        (index->recursive && !rove_picker_folders(index))) return UINT32_MAX;
+    const char *relative = path + index->prefix;
+    size_t length = strlen(relative);
+    if (!length || length + index->prefix >= MAXPATHLEN) return UINT32_MAX;
+    const char *slash = strrchr(relative, '/');
+    if (slash && !index->recursive) return UINT32_MAX;
+    const char *name = slash ? slash + 1 : relative;
+    for (uint32_t i = 0; i < index->count; i++) {
+        Row *row = &index->rows[i];
+        if (row->length != length || strcmp(index->names + row->name, name)) continue;
+        if (slash) {
+            char candidate[MAXPATHLEN];
+            relativePath(index, i, candidate);
+            if (strcmp(candidate, relative)) continue;
+        }
+        if (row->directory || row->package || row->link || row->dataless) return UINT32_MAX;
+        struct attrlist attrs = {
+            .bitmapcount = ATTR_BIT_MAP_COUNT,
+            .commonattr = metadataFields,
+            .fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_DATALENGTH
+        };
+        FileAttributes a;
+        int status;
+        if (slash) {
+            // Keep the same no-follow rule as the tree walker, including
+            // intermediate directories replaced after the stamp check.
+            int root = open(index->root, O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+            if (root < 0) return UINT32_MAX;
+            status = getattrlistat(root, relative, &attrs, &a, sizeof(a),
+                                   FSOPT_NOFOLLOW_ANY | FSOPT_PACK_INVAL_ATTRS);
+            close(root);
+        } else {
+            status = getattrlist(path, &attrs, &a, sizeof(a), FSOPT_NOFOLLOW | FSOPT_PACK_INVAL_ATTRS);
+        }
+        if (status || a.length != sizeof(a) || a.returned.commonattr != attrs.commonattr ||
+            a.returned.fileattr != attrs.fileattr || a.info.type != VREG || a.links != 1 ||
+            (a.info.flags & SF_DATALESS) || row->hidden != (name[0] == '.' || (a.info.flags & UF_HIDDEN)))
+            return UINT32_MAX;
+        Row updated = *row;
+        setMetadata(&updated, a.returned.commonattr, &a.info, a.size);
+        if (updated.created != row->created) return UINT32_MAX;
+        *row = updated;
+        return i;
+    }
+    return UINT32_MAX;
+}
 
 // Removing accents can move a capital relative to its original UTF-8 byte
 // position. Keep a case-preserving key only for mixed-case names that need
@@ -345,7 +423,7 @@ static int append(RoveIndex *index, const Attributes *a) {
         index->skipped++;
         return 0;
     }
-    bool hidden = name[0] == '.' || (common & ATTR_CMN_FLAGS && a->flags & UF_HIDDEN);
+    bool hidden = name[0] == '.' || (common & ATTR_CMN_FLAGS && a->info.flags & UF_HIDDEN);
     if (!index->hidden && hidden) return 0;
     size_t length = strlen(name);
     size_t pathLength = length + (index->parent == ROOT ? 0 : index->rows[index->parent].length + 1);
@@ -357,7 +435,7 @@ static int append(RoveIndex *index, const Attributes *a) {
     // handful of names. Retain a bounded sample instead of building a full index.
     if (index->previewLimit) {
         index->preview.count++;
-        if (hasSize && a->type == VREG) {
+        if (hasSize && a->info.type == VREG) {
             off_t bytes;
             memcpy(&bytes, (const char *)a + sizeof(*a), sizeof(bytes));
             if (bytes > 0 && bytes <= INT64_MAX - index->preview.bytes) index->preview.bytes += bytes;
@@ -403,19 +481,13 @@ static int append(RoveIndex *index, const Attributes *a) {
         memcpy(index->names + item->folded, folded, extra);
     }
     index->nameCount = required;
-    item->directory = a->type == VDIR && !package(folded);
-    item->package = a->type == VDIR && !item->directory;
-    item->link = a->type == VLNK;
-    item->dataless = (common & ATTR_CMN_FLAGS) && (a->flags & SF_DATALESS);
+    item->directory = a->info.type == VDIR && !package(folded);
+    item->package = a->info.type == VDIR && !item->directory;
+    item->link = a->info.type == VLNK;
     item->hidden = hidden;
-    item->size = 0;
-    if (hasSize) memcpy(&item->size, (const char *)a + sizeof(*a), sizeof(off_t));
-    item->modified = common & ATTR_CMN_MODTIME ? a->modified.tv_sec + a->modified.tv_nsec * 1e-9 : 0;
-    item->created = common & ATTR_CMN_CRTIME ? a->created.tv_sec + a->created.tv_nsec * 1e-9 : 0;
-    item->accessed = common & ATTR_CMN_ACCTIME ? a->accessed.tv_sec + a->accessed.tv_nsec * 1e-9 : 0;
-    item->added = common & ATTR_CMN_ADDEDTIME ? a->added.tv_sec + a->added.tv_nsec * 1e-9 : 0;
-    item->owner = common & ATTR_CMN_OWNERID ? a->owner : UINT32_MAX;
-    item->permissions = common & ATTR_CMN_ACCESSMASK ? a->permissions & 07777 : UINT16_MAX;
+    off_t size = 0;
+    if (hasSize) memcpy(&size, (const char *)a + sizeof(*a), sizeof(size));
+    setMetadata(item, common, &a->info, size);
     return 0;
 }
 
@@ -508,9 +580,7 @@ int rove_step(RoveIndex *index) {
 
     struct attrlist attrs = {
         .bitmapcount = ATTR_BIT_MAP_COUNT,
-        .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ERROR | ATTR_CMN_NAME |
-                      ATTR_CMN_OBJTYPE | ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_ACCTIME |
-                      ATTR_CMN_OWNERID | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_ADDEDTIME,
+        .commonattr = metadataFields | ATTR_CMN_ERROR | ATTR_CMN_NAME,
         .fileattr = ATTR_FILE_DATALENGTH
     };
     int count = getattrlistbulk(index->fd, &attrs, index->buffer, sizeof(index->buffer), FSOPT_PACK_INVAL_ATTRS);

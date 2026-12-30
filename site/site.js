@@ -57,7 +57,7 @@
     button.addEventListener('click', () => {
       for (const b of slideButtons) b.setAttribute('aria-pressed', String(b === button));
       const [src, alt, text] = slides[Number(button.dataset.slide)];
-      img.src = 'art/' + src + '.png' + (src === 'quick-open' ? '?v=34' : '');
+      img.src = 'art/' + src + '.png' + (src === 'quick-open' ? '?v=34' : src === 'settings' ? '?v=38' : '');
       img.alt = alt;
       const [width, height] = src === 'settings' ? [740, 520] :
         src === 'quick-open' ? [2240, 1504] : [2700, 1720];

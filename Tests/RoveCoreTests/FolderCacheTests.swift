@@ -4,6 +4,32 @@ import XCTest
 @testable import RoveCore
 
 final class FolderCacheTests: XCTestCase {
+    func testOneFileUpdatePreservesFoldersAndHandlesOverflowAndShrinkage() throws {
+        func item(_ name: String, _ size: Int64, folder: Bool = false, link: Bool = false) -> Entry {
+            Entry(
+                url: URL(fileURLWithPath: "/" + name, isDirectory: folder),
+                isDirectory: folder, isLink: link, size: size, modified: .distantPast)
+        }
+        let before = item("Log", 10)
+        let box = item("Library", 0, folder: true)
+        let old = FolderInventory(entries: [before, item("Other", 2), box])
+        let grown = item("Log", 48)
+        let change = try XCTUnwrap(old.replacingDirectFile(before, with: grown))
+        XCTAssertEqual(old.directBytes, 12)
+        XCTAssertEqual(change.directBytes, 50)
+        XCTAssertEqual(change.membership, old.membership)
+        XCTAssertEqual(change.paths, [box.id])
+        XCTAssertEqual(change.replacingDirectFile(grown, with: item("Log", 0))?.directBytes, 2)
+        XCTAssertNil(old.replacingDirectFile(before, with: item("Renamed", 10)))
+        XCTAssertNil(old.replacingDirectFile(before, with: item("Log", 10, link: true)))
+        XCTAssertNil(old.replacingDirectFile(before, with: item("Log", 0, folder: true)))
+        XCTAssertNil(old.replacingDirectFile(item("Log", 20), with: before))
+        let large = item("Log", Int64.max)
+        let full = try XCTUnwrap(old.replacingDirectFile(before, with: large))
+        XCTAssertEqual(full.directBytes, Int64.max)
+        XCTAssertNil(full.replacingDirectFile(large, with: before))
+    }
+
     @MainActor func testCommittedMoveExpiresNestedRowsAndIndependentMetersOnce() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -66,6 +92,20 @@ final class FolderCacheTests: XCTestCase {
         XCTAssertEqual(meter.result?.bytes, 64)
     }
 
+    // Fixture creation can arrive long after a fixed delay on a busy Mac.
+    // Wait for the last write before counting any subsequent notifications.
+    @MainActor private func finishSetup(in folder: URL, name: String, bytes: Int) async throws {
+        let written = expectation(description: "fixture creation delivered")
+        written.assertForOverFulfill = false
+        let watch = try XCTUnwrap(
+            TreeWatch(folder) { paths in
+                if paths?.contains(where: { $0.hasSuffix("/" + name) }) == true { written.fulfill() }
+            })
+        try Data(count: bytes).write(to: folder.appendingPathComponent(name))
+        await fulfillment(of: [written], timeout: 5)
+        XCTAssertTrue(watch.isValid)
+    }
+
     @MainActor func testBurstOfWritesSettlesAtTheLatestSizeWithoutRecountingSiblings() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -78,8 +118,7 @@ final class FolderCacheTests: XCTestCase {
         // The first scalar can combine with the preceding slash in a Swift String.
         let file = branch.appendingPathComponent("\u{301}latest")
         try Data(count: 2).write(to: file)
-        try Data(count: 5).write(to: stable.appendingPathComponent("original"))
-        try await Task.sleep(for: .milliseconds(350))
+        try await finishSetup(in: stable, name: "original", bytes: 5)
         let cache = FolderSizeCache(parallelism: 1)
         let id = UUID()
         defer { cache.untrack(id) }
@@ -136,9 +175,7 @@ final class FolderCacheTests: XCTestCase {
             try fm.createDirectory(at: url.appendingPathComponent("deep"), withIntermediateDirectories: true)
             try Data(count: i + 1).write(to: url.appendingPathComponent("deep/file"))
         }
-        // FSEvents may coalesce fixture creation with the first watched batch.
-        // Drain it before making assertions about repeat notification counts.
-        try await Task.sleep(for: .milliseconds(350))
+        try await finishSetup(in: root, name: ".ready", bytes: 0)
         let cache = FolderSizeCache(parallelism: 1)
         let client = UUID()
         let second = UUID()
@@ -261,15 +298,7 @@ final class FolderCacheTests: XCTestCase {
         let parent = root.appendingPathComponent("Album", isDirectory: true)
         let child = parent.appendingPathComponent("Export", isDirectory: true)
         try fm.createDirectory(at: child, withIntermediateDirectories: true)
-        let written = expectation(description: "fixture creation delivered")
-        written.assertForOverFulfill = false
-        let watch = try XCTUnwrap(
-            TreeWatch(child) { paths in
-                if paths?.contains(where: { $0.hasSuffix("/track") }) == true { written.fulfill() }
-            })
-        try Data(count: 55).write(to: child.appendingPathComponent("track"))
-        await fulfillment(of: [written], timeout: 5)
-        XCTAssertTrue(watch.isValid)
+        try await finishSetup(in: child, name: "track", bytes: 55)
 
         // Inspect the deepest folder first, as when another pane is already
         // open there. Each ancestor then has its own event stream.

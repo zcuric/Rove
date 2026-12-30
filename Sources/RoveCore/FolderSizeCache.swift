@@ -41,7 +41,7 @@ import Observation
 public struct FolderInventory: Sendable {
     let paths: [String]
     let membership: Set<String>
-    public let directBytes: Int64
+    public private(set) var directBytes: Int64
     public var isEmpty: Bool { paths.isEmpty }
     public var count: Int { paths.count }
 
@@ -49,6 +49,19 @@ public struct FolderInventory: Sendable {
         self.paths = paths
         membership = Set(paths)
         directBytes = 0
+    }
+
+    /// For an unexpanded listing whose only edit is one direct file.
+    /// Keep the set of child folders and adjust just the byte count.
+    /// A saturated total cannot be decremented safely, so rebuild instead.
+    public func replacingDirectFile(_ old: Entry, with new: Entry) -> Self? {
+        guard old.id == new.id, !old.needsTotal, !new.needsTotal, !old.isLink, !new.isLink,
+            old.size >= 0, new.size >= 0, old.size <= directBytes, directBytes < Int64.max
+        else { return nil }
+        let otherBytes = directBytes - old.size
+        var result = self
+        result.directBytes = otherBytes + min(new.size, Int64.max - otherBytes)
+        return result
     }
 
     public init(entries: [Entry], depths: [UInt16] = [], include: (String) -> Bool = { _ in true }) {

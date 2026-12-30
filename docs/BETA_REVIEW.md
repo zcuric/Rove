@@ -53,20 +53,31 @@ In build 31, the same gestures worked on a horizontal tab, a vertical tab and th
 
 APFS supports exclusive rename. For filesystems that reject that operation, Rove coordinates the move with other cooperating clients and asks Foundation to reject existing names. A process that ignores coordination, hardware failure, and filesystem-specific behavior remain reasons to keep backups. A disk image measures filesystem behavior. Physical drive speed and reliability need separate hardware tests.
 
+## Watching an open folder in build 38
+
+A read-only review by Claude Code (Opus 5.6, high effort) covered the directory monitors, the search index, selection, the AppKit list and the Settings window. It flagged four paths to measure. We used generated files and the same release-mode harness on the old and new builds. The numbers below come from the tests we ran after the review.
+
+- **An import could keep the list stale.** Build 37 restarted a 200 ms timer every time it saw another change. A new file every 50 ms kept the timer from firing. Build 38 schedules a check on the first write, keeps the current list usable and combines updates that arrive during that read. A direct write to a single regular file can use the existing name index. A change to an unrelated hidden file need not refresh the preview.
+- **Subfolder queries could spend too much time rescanning.** When only one file changes, Rove can validate the recorded directories and update the indexed file. A new name, an uncertain change or missing directory records can still require a full walk. The delay after a slow read now reflects its cost. A manual refresh or a new query can interrupt the wait. See [CPU time and the delay before new matches appeared](../benchmarks/LIVE_FOLDERS.md).
+- **Matching a selection to a large replacement list could block the main thread.** The worker now handles the ordinary case. A click during the scan takes precedence over the saved selection. [Live folder tests](../Tests/RoveAppTests/LiveFolderTests.swift) check selection, sorting, file sizes, two hard-linked names and the selected preview.
+- **Clearing a search could lay out the columns twice.** The list now restores the rows before it releases the reserved scroll bar space. The packaged app test narrowed 73 matches to one four times and deleted the final character after each edit. The Name column changed from 401 to 418 points in all four trials on build 37. It stayed at 401 on build 38. Escape restored the original selection. See [edit timings and width measurements](../benchmarks/EDITING.md).
+
+The review found no performance issue in the Settings search index. The [Settings check](../script/verify_welcome.swift) also passed on build 38. These checks cover one Mac and a finite set of workloads.
+
 ## Searching while files change
 
 Build 34 keeps the first useful results in the toolbar search while a recursive scan finishes. Further typing keeps the old list visible until matching rows arrive. A pending Return belongs to the newest query. Stop discards it. A change to the selected file or a new match must still appear.
 
-We ran the same [window check](../script/verify_tags.swift) against builds 33, 34, 35 and 37 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
+We ran the same [window check](../script/verify_tags.swift) against builds 33, 34, 35, 37 and 38 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
 
-| Observation | Build 33 | Build 34 | Build 35 | Build 37 |
-| --- | ---: | ---: | ---: | ---: |
-| Background writes | 98 | 103 | 105 | 102 |
-| Sampled frames during editing | 158 | 193 | 176 | 179 |
-| Large changes in the sampled list area | 34 | 0 | 0 | 0 |
-| Large changes in the sampled inspector area | 34 | 0 | 0 | 0 |
-| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 | 0 of 342 |
-| Empty lists or lost search focus | 0 | 0 | 0 | 0 |
+| Observation | Build 33 | Build 34 | Build 35 | Build 37 | Build 38 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Background writes | 98 | 103 | 105 | 102 | 104 |
+| Sampled frames during editing | 158 | 193 | 176 | 179 | 197 |
+| Large changes in the sampled list area | 34 | 0 | 0 | 0 | 0 |
+| Large changes in the sampled inspector area | 34 | 0 | 0 | 0 | 0 |
+| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 | 0 of 342 | 0 of 350 |
+| Empty lists or lost search focus | 0 | 0 | 0 | 0 | 0 |
 
 A large change affected at least 8% of the sampled pixels between adjacent frames. The selection counts describe observations rather than distinct actions. The test samples part of a single window, so it can miss other changes. The separate `--subfolders` mode inserts a new matching track and checks that it appears without losing the selection. The `--shortcuts` mode checks macOS tag metadata, Undo, Quick Open, capital P and Space.
 

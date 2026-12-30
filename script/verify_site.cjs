@@ -61,13 +61,15 @@ async function pageTests(page) {
     const click=async s=>{await page.waitForSelector(s,{visible:true,timeout:2200}); await page.click(s)};
     const active='.active [aria-selected=true]';
     const snap=async (name,tag='.sandbox')=>{if([1440,393,320].includes(width))await (await page.$(tag)).screenshot({path:path.join(out,name+width+'.png')})};
-    if(width===1440||width===393) {
-      await page.evaluate(axe);
+    if(width===1440||width===393) await page.evaluate(axe);
+    const checkAccessibility = async (label='') => {
+      if(width!==1440 && width!==393) return;
       const issues=await page.evaluate(async ()=>(await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})).violations.map(v=>[v.id,v.nodes.length,v.nodes.slice(0,5).map(n=>n.target[0]),v.nodes[0].failureSummary]));
-      fs.writeFileSync(path.join(out,'a11y'+width+'.json'),JSON.stringify(issues,null,2));
-      if(issues.length) console.log('axe',issues.map(t=>t.slice(0,2)));
+      fs.writeFileSync(path.join(out,'a11y'+label+width+'.json'),JSON.stringify(issues,null,2));
+      if(issues.length) console.log('axe',label,issues.map(t=>t.slice(0,2)));
       if(issues.length)errors.push(issues.map(t=>t.slice(0,2)));
-    }
+    };
+    await checkAccessibility();
     if(width<=680) {
       await page.focus('.nav-toggle');
       await page.keyboard.press('Enter');
@@ -80,6 +82,51 @@ async function pageTests(page) {
       assert.equal(await page.evaluate(()=>document.activeElement.matches('.nav-toggle')),true);
     }
     await snap('demo');
+    await click('#sample-customize');
+    const settings = '#sample-settings', dark = () => page.$eval('.sandbox',n=>n.classList.contains('dark-sample'));
+    const fieldName = () => sel('[data-file=field] .fname > span:last-child');
+    const option = value => click(settings+' label:has(input[value='+value+'])');
+    const rowHeight = () => page.$eval('.sample-file',n=>n.offsetHeight);
+    const fits = () => page.$eval(settings,dialog => dialog.open && dialog.scrollWidth<=dialog.clientWidth &&
+      [...dialog.querySelectorAll('label,button')].every(n=>n.scrollWidth<=n.clientWidth+1));
+    assert.ok(await fits());
+    await checkAccessibility('settings');
+    await option('dark');
+    await option('compact');
+    await click('#settings-hidden');
+    await click('#settings-extensions');
+    assert.ok(await fits());
+    await snap('settings',settings);
+    await checkAccessibility('settings-dark');
+    await click('#sample-settings button');
+    assert.ok(await dark());
+    assert.equal(await rowHeight(),32);
+    assert.equal(await fieldName(),'Field notes');
+    assert.equal(await sel('.sample-file[data-file=hidden] .fname > span:last-child'),'.location');
+    assert.equal(await page.$eval('[data-do=hidden]',b=>b.getAttribute('aria-pressed')),'true');
+    await snap('dark');
+    await checkAccessibility('dark');
+    await click('[data-do=hidden]');
+    assert.equal(await page.$eval('.active [role=listbox]',n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:',',metaKey:true,bubbles:true,cancelable:true}))),false);
+    assert.equal(await page.$eval('#settings-hidden',n=>n.checked),false);
+    await option('spacious');
+    assert.equal(await rowHeight(),48);
+    await option('system');
+    const media = value => page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'},{name:'prefers-color-scheme',value}]);
+    for (const scheme of ['light','dark']) {
+      await media(scheme);
+      await page.waitForFunction(d=>document.querySelector('.sandbox').classList.contains('dark-sample')===d, {timeout:1800}, scheme==='dark');
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>!document.querySelector('#sample-settings').open && document.activeElement.matches('.active [role=listbox]'),{timeout:1800});
+    await page.type('#query','.md');
+    assert.match(await sel(active),/Field notes/);
+    await click('#restart');
+    assert.equal(await dark(),false);
+    assert.equal(await rowHeight(),40);
+    assert.equal(await fieldName(),'Field notes.md');
+    assert.equal(await page.$('[data-file=hidden]'),null);
+    await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
     if(await page.$eval('[data-folder="1"]',b=>!!b.offsetWidth)){
       await click('[data-do=collect]');
       assert.match(await sel('#demo-info'),/Choose a folder/);

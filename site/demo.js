@@ -62,11 +62,14 @@
     const keys = list(pane);
     if (!keys.includes(pane.selected)) pane.selected = keys[0] || null;
     const name = folderNames[pane.id];
+    const hideExtensions = $('#settings-extensions').checked;
     const row = k => {
       const [filename, , size, date] = files[k];
+      const end = filename.lastIndexOf('.');
+      const label = hideExtensions && end > 0 ? filename.slice(0, end) : filename;
       return '<div class="sample-file" id="row-' + index + '-' + k + '" data-file="' + k +
         '" role="option" aria-selected="' + (pane.selected === k) + '" draggable="true">' +
-        '<span class="fname">' + glyph(k) + '<span>' + filename + '</span></span>' +
+        '<span class="fname">' + glyph(k) + '<span title="' + filename + '">' + label + '</span></span>' +
         '<span class="date">' + date + '</span><span class="size">' + size + '</span></div>';
     };
     return '<section class="sample-pane ' + (active === index ? 'active' : '') + '" data-pane="' + index + '" aria-label="' + name + '">' +
@@ -364,7 +367,47 @@
   prompt.addEventListener('input',findSamples);
   prompt.addEventListener('pointerdown',() => { navigated = false; });
   $('#try-picker').addEventListener('click',event => showPicker('cover', true, event.currentTarget));
+  const settings = $('#sample-settings');
+  const customize = $('#sample-customize');
+  const controls = settings.querySelector('form');
+  const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+  function applyAppearance() {
+    const look = controls.elements.namedItem('look').value;
+    const dark = look === 'dark' || look === 'system' && systemTheme.matches;
+    sandbox.classList.toggle('dark-sample', dark);
+    settings.classList.toggle('dark-sample', dark);
+    const spacing = controls.elements.namedItem('spacing').value;
+    sandbox.dataset.spacing = settings.dataset.spacing = spacing;
+  }
+  function showSettings(origin) {
+    if (!picker.hidden) hidePicker(false);
+    if (!dialog.hidden) closePreview();
+    $('#settings-hidden').checked = showHidden;
+    // Showing hidden files can replace a listbox while the dialog is open.
+    settings.addEventListener('close', () => {
+      if (origin.matches('[role=listbox]')) focusList();
+      else origin.focus({preventScroll:true});
+    }, {once:true});
+    settings.showModal();
+  }
+  customize.addEventListener('click', () => showSettings(customize));
+  systemTheme.addEventListener('change', applyAppearance);
+  controls.addEventListener('change', event => {
+    if (event.target.type === 'radio') applyAppearance();
+    else {
+      showHidden = $('#settings-hidden').checked;
+      redraw('', false);
+    }
+  });
+  settings.addEventListener('click', event => {
+    if (event.target !== settings) return;
+    const rect = settings.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) settings.close();
+  });
   function reset(focus) {
+    controls.reset();
+    applyAppearance();
     if (!picker.hidden) hidePicker(false);
     if (!dialog.hidden) closePreview();
     directories = [['glow','field','bay','route','packing','tide','hidden'], ['edit'], ['edit','print','field'], ['coast']];
@@ -460,6 +503,8 @@
       else if (['ArrowDown', 'ArrowRight'].includes(key)) move(1);
       else if (['ArrowUp', 'ArrowLeft'].includes(key)) move(-1);
       else return;
+    } else if ((inList || editing) && event.metaKey && !event.shiftKey && !event.altKey && key === ',') {
+      showSettings(event.target);
     } else if (inList && event.metaKey && !event.shiftKey && !event.altKey && key.toLowerCase() === 'p') {
       showPicker(current().query, false, event.target);
     } else if ((inList || editing) && event.metaKey && event.altKey && event.code === 'KeyF') {

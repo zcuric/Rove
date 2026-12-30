@@ -125,6 +125,19 @@ final class SearchRowTests: XCTestCase {
         XCTAssertEqual(table.numberOfRows, 95)
         for row in [45, 67, 94] { try verify(row, entries[row]) }
 
+        // The last letter can leave a single hit that used to be offscreen.
+        // Narrowing and deleting that letter must update every displayed field.
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        XCTAssertTrue(coordinator.refineNames([entries[67]], in: table, layout: layout))
+        XCTAssertEqual(table.numberOfRows, 1)
+        XCTAssertEqual(table.selectedRowIndexes, [0])
+        try verify(0, entries[67])
+        if !coordinator.refineNames(entries, in: table, layout: layout) {
+            coordinator.install(entries, in: table, layout: layout)
+        }
+        XCTAssertEqual(table.numberOfRows, 95)
+        for row in [0, 1, 67, 94] { try verify(row, entries[row]) }
+
         let reversed = Array(entries.reversed())
         XCTAssertFalse(coordinator.refineNames(reversed, in: table, layout: layout))
         XCTAssertFalse(coordinator.refineNames(entries, in: table, layout: .names(parent: "/Other")))

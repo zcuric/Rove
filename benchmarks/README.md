@@ -2,6 +2,8 @@
 
 These tests use real application windows on a single Mac. They time the actions that matter when moving through a folder tree. Internal search, sort, thumbnail and size timings are [reported separately](../README.md#performance).
 
+**[Build 38 folder updates](LIVE_FOLDERS.md)** · [Search edits and column widths](EDITING.md)
+
 **[Build 34 indexed filename search](SPOTLIGHT.md)** · [Stability during subfolder search](../docs/BETA_REVIEW.md#searching-while-files-change)
 
 **[Build 30 vs Finder, ForkLift and Marta](archive/build-30)** · [Startup](archive/build-30/startup.csv) · [48 tabs across the top](archive/build-30/tabs.csv) · [48 vertical tabs](archive/build-30/vertical.csv) · [Reopening](archive/build-30/reopen.csv) · [Command palette](archive/build-30/palette-paired.csv) · [Open after selection](archive/build-30/rapid-entry.csv) · [Quick Open and fzf](archive/build-30/QUICK_OPEN.md)

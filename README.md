@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**Build 37** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.37)
+**Build 38** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.38)
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.37 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.38 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -82,6 +82,8 @@ With the icon theme enabled, a red note marks music files such as MP3, FLAC and 
 Press **⌘,** for Settings. **⌘F** focuses the sidebar search. Enter a label such as `Window material`, a keyword like `hidden`, or a supported app name such as `Rex` or `Codex`. Use the arrows to choose a section and press Return. Use **⌘[** and **⌘]** to go back and forward. Rove remembers the last page when you reopen Settings.
 
 [![Rove Appearance settings with System, Light and Dark previews](site/art/settings.png)](site/art/settings.png)
+
+[Try a few settings in the browser](https://zcuric.github.io/Rove/#demo). Choose **Settings** below the sample folder. Change the theme or row spacing, show hidden files or hide filename extensions. These choices last only in the demo. **Reset demo** restores the original samples and appearance.
 
 The **Shortcuts** page groups keys by task. Search for a command or type a key combination such as `cmd p`, `control p` or `⌘P`. The guide follows your Rove or Finder preset. The same key can have different meanings in a file list and an open picker.
 
@@ -404,13 +406,21 @@ ROVE_BENCHMARK=1 ROVE_UI_FIXTURE="$PWD/.build/RoveUI/QA" ROVE_GHOSTTY_PROBE=1 \
 
 Window tests write only their own window renders to **.build/RoveUI/Screens**. The optional external probe needs Ghostty installed and briefly opens a separate instance with a test command. Local PTY and argument tests do not invoke AI providers. Without the environment flags, the opt-in checks skip.
 
-**Check the toolbar and tags.** Run `xcrun swift -O script/verify_tags.swift --subfolders dist/Rove.app` on an idle Mac with Accessibility access. The check creates a disposable copy of the app, searches a generated album and verifies that the list, selection and editor stay in place while files change. Use `--shortcuts` instead to test Finder tags, Undo, Quick Open, capital P and Space. Use `--frames` with Screen Recording access to sample only the isolated test window during repeated edits. The frame check keeps samples in memory and saves no images.
+**Check the toolbar and tags.** Run `xcrun swift -O script/verify_tags.swift --subfolders dist/Rove.app` on an idle Mac with Accessibility access. The check creates a disposable copy of the app, searches a generated album and verifies that the list, selection and editor stay in place while files change. Use `--columns` to check column positions, selection and Escape while narrowing 73 matches to one and deleting the last letter. Use `--shortcuts` to test Finder tags, Undo, Quick Open, capital P and Space. Use `--frames` with Screen Recording access to sample only the isolated test window during repeated edits. The frame check keeps samples in memory and saves no images.
 
 **Check Spotlight.** Run `ROVE_TEST_SPOTLIGHT=1 ./script/swift_macos.sh test -c release --filter FinderIntegrationTests` on a Mac where Spotlight has indexed TextEdit. The ordinary suite uses synthetic metadata and exercises cancellation without requiring the system index.
 
 **Check the search index.** Run `ROVE_BENCHMARK=1 ./script/swift_macos.sh test -c release --filter RefinementTests` to compare 15,300 edits with full scans of 4,096 generated filenames. The [test](Tests/RoveCoreTests/RefinementTests.swift) checks match counts and the order of every result as you type, backspace, change filters and vary the result limit. It needs no screen access or existing files.
 
 ## Performance
+
+### Search and open folders in build 38
+
+The list keeps its column positions when search results shrink enough to hide a scroll bar. Rove also updates an open folder while an import is still running. On a watched local folder sorted by name, it can read a single changed file and update its row without rebuilding the name index. Multiple changes, an uncertain folder identity or a change that can reorder the list use a full read.
+
+On an M3 Pro, keeping a subfolder search open across 100,000 generated files while a log changed took **84% less process CPU time than build 37**. Across two runs per build, the mean fell from 4,235.5 to 694 ms in about 31 seconds. In a separate 50,000-item folder, build 38 showed 33 and 39 of 40 new files before the write loop ended. Build 37 showed none until the loop stopped. The extra updates raised average CPU time during that import from 186.5 to 432.5 ms.
+
+[Editing a search in builds 37 and 38](benchmarks/EDITING.md) · [Watching a busy folder](benchmarks/LIVE_FOLDERS.md)
 
 ### Folder navigation and filename lookup
 

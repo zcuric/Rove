@@ -95,10 +95,23 @@ public final class FileIndex: @unchecked Sendable {
         return (FolderPreview(count: count, directBytes: info.bytes, sample: Array(entries.prefix(8))), entries)
     }
 
-    public func invalidate() {
+    /// A single file event may leave the directory names intact. Retain
+    /// only a complete tree, with a mandatory check before its next use.
+    /// Never wait on a worker or carry an earlier, unverified edit forward.
+    public func invalidate(recheckingFile path: String? = nil) {
         let old = cacheLock.withLock {
-            defer { cache = nil }
-            return cache
+            let previous = cache
+            cache = nil
+            if let path, let previous, let tree = previous.tree, tree.scanLock.try() {
+                defer { tree.scanLock.unlock() }
+                if tree.finished, tree.use == .shared, tree.pendingFile == nil {
+                    let fresh = Folder(root: previous.root, hidden: previous.hidden)
+                    tree.pendingFile = path
+                    fresh.tree = tree
+                    cache = fresh
+                }
+            }
+            return previous
         }
         if let old {
             // Releasing thousands of URL objects can stall keyboard input.
@@ -157,6 +170,34 @@ public final class FileIndex: @unchecked Sendable {
             slot.finished = true
             return try cursor.makeListing(nameOrder)
         }
+    }
+
+    /// A single file event in a directory whose identity and timestamps are
+    /// unchanged. The caller must relist on nil. Keep the table, name index
+    /// and file predicates on the same version under the existing scan lock.
+    public func refreshFile(
+        _ path: String, in root: URL, hidden: Bool, rows: [Entry]
+    ) -> (entries: [Entry], row: Int)? {
+        let direct: Cache? = cacheLock.withLock {
+            guard let cache, cache.root == root, cache.hidden == hidden else { return nil }
+            return cache.direct
+        }
+        guard let direct, direct.scanLock.try() else { return nil }
+        defer { direct.scanLock.unlock() }
+        guard !Task.isCancelled, direct.finished, direct.use == .shared,
+            let cursor = direct.cursor, let listing = cursor.listing, listing.entries == rows,
+            let source = cursor.refreshFile(path)
+        else { return nil }
+        let row = Int(listing.positions?[Int(source)] ?? source)
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let info = rove_read(cursor.handle, source, &buffer)
+        let next = Entry(path: rows[row].id, metadata: info)
+        var entries = rows
+        if entries[row] != next {
+            entries[row] = next
+            cursor.listing = Cursor.Listing(entries: entries, positions: listing.positions)
+        }
+        return (entries, row)
     }
 
     /// Call from a background task. Progress is delivered synchronously on that
@@ -242,6 +283,18 @@ public final class FileIndex: @unchecked Sendable {
             // Browser watches catch direct changes. Also bound staleness when a
             // different app modifies a deeply nested item outside that watch.
             var scan = slot.cursor == nil || slot.expires < .now || (!paths && slot.use != .shared)
+            let pending = slot.pendingFile
+            slot.pendingFile = nil
+            if !scan, let path = pending, let cursor = slot.cursor {
+                do {
+                    scan = try !cursor.foldersUnchanged() || cursor.refreshFile(path) == nil
+                } catch {
+                    // A cancelled validation cannot leave a stale cursor
+                    // available to a concurrent picker or a later query.
+                    slot.cursor = nil
+                    throw error
+                }
+            }
             if !scan, slot.use == .parked, let cursor = slot.cursor {
                 scan = try !cursor.foldersUnchanged()
                 slot.use = .namesOnly
@@ -249,7 +302,9 @@ public final class FileIndex: @unchecked Sendable {
             if scan {
                 slot.cursor = nil
                 let fresh = try Cursor(root: root, hidden: hidden, recursive: recursive)
-                if paths { rove_track_picker(fresh.handle) }
+                // Collect stamps only for Quick Open or after the first
+                // live edit. An ordinary cold search does no extra work.
+                if paths || pending != nil { rove_track_picker(fresh.handle) }
                 slot.cursor = fresh
             }
             guard let cursor = slot.cursor else { throw POSIXError(.ENOMEM) }
@@ -325,12 +380,13 @@ public final class FileIndex: @unchecked Sendable {
             }
         }
         var finished = false
+        var pendingFile: String?
         var expires = Date.distantFuture
 
         func parkForPicker() -> Bool {
             guard scanLock.try() else { return false }
             defer { scanLock.unlock() }
-            guard finished, let cursor, rove_picker_folders(cursor.handle) > 0, expires > .now,
+            guard finished, pendingFile == nil, let cursor, rove_picker_folders(cursor.handle) > 0, expires > .now,
                 cursor.textIndex == nil, cursor.tagsByRow.isEmpty, cursor.untagged.isEmpty
             else { return false }
 
@@ -384,6 +440,16 @@ private final class Cursor {
     }
 
     deinit { rove_destroy(handle) }
+
+    func refreshFile(_ path: String) -> UInt32? {
+        guard !path.utf8.contains(0) else { return nil }
+        let source = rove_refresh_file(handle, path)
+        guard source < count else { return nil }
+        textIndex = nil
+        tagsByRow[source] = nil
+        untagged.remove(Int(source))
+        return source
+    }
 
     func foldersUnchanged() throws -> Bool {
         let total = rove_picker_folders(handle)

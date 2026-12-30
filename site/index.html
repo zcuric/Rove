@@ -18,17 +18,29 @@
   <link rel="icon" type="image/png" href="art/rove-128.png?v=33">
   <link rel="apple-touch-icon" href="art/rove-256.png?v=33">
   <link rel="stylesheet" href="font.css">
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="demo.css?v=35">
+  <link rel="stylesheet" href="style.css?v=38">
+  <link rel="stylesheet" href="demo.css?v=38">
   <script defer src="timings.js"></script>
-  <script defer src="site.js?v=37"></script>
-  <script defer src="demo.js?v=35"></script>
+  <script defer src="site.js?v=38"></script>
+  <script defer src="demo.js?v=38"></script>
 </head>
 <body>
   <svg class="marks" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
     <symbol id="play" viewBox="0 0 24 24"><path d="M7.5 4v16L20 12z" fill="currentColor" stroke-width="1"/></symbol>
+    <symbol id="look-window" viewBox="0 0 124 72">
+      <path d="M0 0h124v72H0z" fill="currentColor" stroke="none"/>
+      <path d="M0 0h124v13H0zM0 13h33v59H0z" fill="#869ebf" opacity=".17" stroke="none"/>
+      <g stroke="none"><circle cx="7" cy="7" r="1.7" fill="#ff635c"/><circle cx="12" cy="7" r="1.7" fill="#ffbf3b"/><circle cx="17" cy="7" r="1.7" fill="#29c84c"/>
+        <rect x="4" y="25" width="25" height="9" rx="2" fill="#308aff" opacity=".25"/>
+        <rect x="36" y="34" width="84" height="10" rx="2" fill="#308aff" opacity=".25"/>
+        <path d="M40 25h3l1 1h3v5h-7zM40 36h3l1 1h3v5h-7z" fill="#25beff"/>
+      </g>
+      <path d="M7 20h13M7 30h17M7 40h10M7 50h14M40 7h17M93 7h22M40 18h20M101 18h14M53 28h20M53 39h35M53 50h28M53 61h17M106 28h9M106 39h9M106 50h9M106 61h9" opacity=".78"/>
+      <path d="M43 48v4M43 59v4" stroke-width="4" stroke-linecap="square" opacity=".62"/>
+    </symbol>
+    <clipPath id="look-half"><rect x="62" width="62" height="72"/></clipPath>
     <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
     <symbol id="split" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M12 5v14"/></symbol>
     <symbol id="shelf" viewBox="0 0 24 24"><path d="M3 13v6h18v-6l-4-8H7l-4 8Zm0 0h5l1 2h6l1-2h5"/></symbol>
@@ -50,7 +62,7 @@
         <h1 class="ts-title" id="headline">Find it.<br>Keep your<br> place.</h1>
         <p>A file manager for Mac. Search the folder you’re in, preview with Space and go back to the exact file you left.</p>
         <div class="actions">
-          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
           <a class="film-link" href="#film"><svg><use href="#play"/></svg>Watch the film</a>
         </div>
         <p class="compat">0.1.0 beta · macOS 14+ · Apple silicon and Intel<br>Ad hoc signed. <a href="#download-mac">No Apple notarization.</a></p>
@@ -120,7 +132,39 @@
         </div>
         <div class="demo-preview" tabindex="-1" role="group" aria-label="File preview" hidden></div>
       </div>
-      <div class="demo-note"><p><b>Interactive browser demo.</b> This demo only uses sample files. In the Mac app, Quick Open starts with the Spotlight index.</p><button id="restart" class="inline"><svg><use href="#restore"/></svg>Reset demo</button></div>
+      <div class="demo-note">
+        <p><b>Interactive browser demo.</b> Only the sample files change. On Mac, Quick Open searches Spotlight.</p>
+        <div class="sample-controls">
+          <button type="button" class="inline" id="sample-customize" aria-haspopup="dialog" aria-keyshortcuts="Meta+,"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Settings</button>
+          <button type="button" id="restart" class="inline"><svg aria-hidden="true"><use href="#restore"/></svg>Reset demo</button>
+        </div>
+      </div>
+      <dialog id="sample-settings" aria-labelledby="sample-settings-title" aria-describedby="sample-settings-note">
+        <form method="dialog">
+          <header><img src="art/rove-128.png" width="32" height="32" alt=""><h3 id="sample-settings-title">Demo Settings</h3><button type="submit">Done</button></header>
+          <fieldset>
+            <legend>Window style</legend>
+            <div class="look-options">
+              <label><input type="radio" name="look" value="system"><svg class="look-mini" aria-hidden="true" viewBox="0 0 124 72"><use href="#look-window"/><use href="#look-window" class="look-night" clip-path="url(#look-half)"/></svg>System</label>
+              <label><input type="radio" name="look" value="light" checked><svg class="look-mini" aria-hidden="true" viewBox="0 0 124 72"><use href="#look-window"/></svg>Light</label>
+              <label><input type="radio" name="look" value="dark"><svg class="look-mini" aria-hidden="true" viewBox="0 0 124 72"><use href="#look-window" class="look-night"/></svg>Dark</label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Row spacing</legend>
+            <div class="row-options">
+              <label><input type="radio" name="spacing" value="compact">Compact</label>
+              <label><input type="radio" name="spacing" value="standard" checked>Standard</label>
+              <label><input type="radio" name="spacing" value="spacious">Spacious</label>
+            </div>
+          </fieldset>
+          <div class="sample-switches">
+            <label>Show hidden files<input id="settings-hidden" type="checkbox" role="switch"></label>
+            <label>Hide filename extensions<input id="settings-extensions" type="checkbox" role="switch"></label>
+          </div>
+          <p id="sample-settings-note">These settings apply only to the demo. Search still matches full filenames.</p>
+        </form>
+      </dialog>
       <noscript>Enable JavaScript to try the sample folder or watch the recorded demonstration below.</noscript>
     </section>
 
@@ -239,13 +283,13 @@
     <section id="download-mac" class="download-area" aria-labelledby="download-title">
       <img src="art/rove-256.png?v=33" loading="lazy" width="116" height="116" alt="">
       <h2 class="ts-title" id="download-title">Take Rove for a spin.</h2>
-      <p>0.1.0 beta · Build 37 · macOS 14 or later</p>
-      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+      <p>0.1.0 beta · Build 38 · macOS 14 or later</p>
+      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
       <p class="notice">Ad hoc signed. This beta has no Apple notarization.<br>Gatekeeper may block the download. <a href="https://support.apple.com/en-us/102445">Learn why</a></p>
       <div class="alt-downloads">
-        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.zip">ZIP</a>
-        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/SHA256SUMS">Checksums</a>
-        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.37">Release notes</a>
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/Rove-0.1.0-beta-macOS.zip">ZIP</a>
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.38/SHA256SUMS">Checksums</a>
+        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.38">Release notes</a>
         <a href="https://github.com/zcuric/Rove#install">Install guide</a>
       </div>
     </section>

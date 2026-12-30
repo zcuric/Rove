@@ -95,6 +95,7 @@ final class DirectoryWatch: @unchecked Sendable {
     private let queue: DispatchQueue
     var needsWatch: Bool { descriptor == nil }
     var tracking: Bool { descriptor != nil && events?.isValid == true }
+    var listingStamp: DirectoryWatch.Stamp? { tracking ? stamp : nil }
     var onChange: (([String]?) -> Void)?
 
     init(_ url: URL, queue: DispatchQueue = .global(qos: .userInitiated)) {

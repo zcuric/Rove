@@ -1,6 +1,8 @@
 // From the repository root, leave the keyboard and pointer idle and run
 // swift script/verify_tags.swift [--shortcuts] [--screenshots NEW_DIRECTORY] [dist/Rove.app]
 // swift script/verify_tags.swift --subfolders [--screenshots NEW_DIRECTORY] [dist/Rove.app]
+// swift script/verify_tags.swift --columns [--screenshots NEW_DIRECTORY] [dist/Rove.app]
+// --columns alternates between 73 matches and one, checking column edges and selection.
 // --subfolders runs only the toolbar search check, using generated, tagged WAVs.
 // xcrun swift -O script/verify_tags.swift --frames [dist/Rove.app]
 // --frames checks visible changes during repeated edits and never saves images.
@@ -13,7 +15,7 @@ import ScreenCaptureKit
 
 enum Failure: Error {
     case usage, permissions, badBundle, signature, interrupted, unexpectedWindow, unexpectedFocus
-    case missingPalette, fixture, captureTarget, quit, unstableResults
+    case missingPalette, fixture, captureTarget, quit, unstableResults, unstableColumns
     case timeout(String)
 }
 
@@ -611,7 +613,64 @@ final class FrameProbe: NSObject, SCStreamOutput, @unchecked Sendable {
         try await capture("updated", window)
     }
 
-    func exercise(red: String, alsoShortcuts: Bool, subfolders: Bool) async throws {
+    func checkColumns(_ window: AXUIElement) async throws {
+        func sampleList() -> AXUIElement? {
+            guard let list = find(window, role: kAXTableRole) ?? find(window, role: kAXOutlineRole),
+                let rows = rows(list), rows.count == 74, rows.contains(where: { find($0, label: note) != nil })
+            else { return nil }
+            return list
+        }
+        try await wait("Generated sample list", window) { sampleList() != nil }
+        guard let list = sampleList(), let row = rows(list)?.first(where: { find($0, label: note) != nil }) else {
+            throw Failure.fixture
+        }
+        try check(window)
+        guard AXUIElementSetAttributeValue(list, kAXSelectedRowsAttribute as CFString, [row] as CFArray) == .success,
+            AXUIElementSetAttributeValue(list, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+        else { throw Failure.unexpectedFocus }
+        try await wait("Selected original note", window, until: selected)
+        try await key(window, 3, .maskCommand)
+        try await wait("Current folder search", window) { editing("") }
+        func edges() throws -> [CGFloat] {
+            guard let columns = attr(list, kAXColumnsAttribute) as? [AXUIElement], columns.count > 1 else {
+                throw Failure.fixture
+            }
+            return try columns.flatMap { column in
+                let frame = try rect(column)
+                return [frame.minX, frame.maxX]
+            }
+        }
+        try await key(window, 35, text: "p", expecting: { editing("") })
+        try await key(window, 34, text: "i", expecting: { editing("p") })
+        try await key(window, 14, text: "e", expecting: { editing("pi") })
+        try await key(window, 15, text: "r", expecting: { editing("pie") })
+        try await wait("Many matches", window) { editing("pier") && rows(list)?.count == 73 }
+        try await capture("01-filtered", window)
+        let before = try edges()
+        var shifts = 0
+        for pass in 0..<4 {
+            try await key(window, 45, text: "n", expecting: { editing("pier") })
+            try await wait("One matching note", window) {
+                guard editing("piern"), rows(list)?.count == 1,
+                    let items = attr(list, kAXSelectedRowsAttribute) as? [AXUIElement], items.count == 1
+                else { return false }
+                return find(items[0], label: note) != nil
+            }
+            if pass == 0 { try await capture("02-narrow", window) }
+            let after = try edges()
+            if pass == 0 { print("Name widths", before[1] - before[0], after[1] - after[0]) }
+            if before != after { shifts += 1 }
+            try await key(window, 51, expecting: { editing("piern") })
+            try await wait("Matches after Delete", window) { editing("pier") && rows(list)?.count == 73 }
+            if try edges() != before { shifts += 1 }
+        }
+        try await key(window, 53, expecting: { editing("pier") })
+        try await wait("Original list and selection", window) { rows(list)?.count == 74 && selected() }
+        print("Verified 4 edits, 4 deletions and restored selection. Column shifts", shifts)
+        guard shifts == 0 else { throw Failure.unstableColumns }
+    }
+
+    func exercise(red: String, alsoShortcuts: Bool, subfolders: Bool, columns: Bool) async throws {
         for _ in 0..<90 {
             guard inputs == inputCounts(), !app.isTerminated else { throw Failure.interrupted }
             if app.isActive, windows.count == 1, let window = windows.first,
@@ -622,6 +681,7 @@ final class FrameProbe: NSObject, SCStreamOutput, @unchecked Sendable {
             try await Task.sleep(for: .milliseconds(80))
         }
         guard let window = windows.first else { throw Failure.unexpectedWindow }
+        if columns { return try await checkColumns(window) }
         if subfolders { return try await subfolderSearch(window) }
         func pair() -> (AXUIElement, AXUIElement)? {
             guard let table = find(window, role: kAXTableRole) ?? find(window, role: kAXOutlineRole),
@@ -676,12 +736,14 @@ final class FrameProbe: NSObject, SCStreamOutput, @unchecked Sendable {
 @MainActor func verify() async throws {
     var args = Array(CommandLine.arguments.dropFirst())
     let shortcuts = args.contains("--shortcuts")
+    let columns = args.contains("--columns")
     let frames = args.contains("--frames")
     let subfolders = frames || args.contains("--subfolders")
-    guard !subfolders || !shortcuts, !frames || (!args.contains("--screenshots") && !args.contains("--subfolders"))
+    guard !columns || (!shortcuts && !subfolders), !subfolders || !shortcuts,
+        !frames || (!args.contains("--screenshots") && !args.contains("--subfolders"))
     else { throw Failure.usage }
     if frames && !CGPreflightScreenCaptureAccess() { throw Failure.permissions }
-    args.removeAll { $0 == "--shortcuts" || $0 == "--subfolders" || $0 == "--frames" }
+    args.removeAll { $0 == "--columns" || $0 == "--shortcuts" || $0 == "--subfolders" || $0 == "--frames" }
     var output: URL?
     if args.first == "--screenshots" {
         guard args.count >= 2, !args[1].isEmpty, !args[1].hasPrefix("-") else { throw Failure.usage }
@@ -735,6 +797,11 @@ final class FrameProbe: NSObject, SCStreamOutput, @unchecked Sendable {
             try sample.write(to: folder.appendingPathComponent(name), options: .withoutOverwriting)
         }
     }
+    if columns {
+        for i in 1...72 {
+            try sample.write(to: folder.appendingPathComponent("Pier sample \(i).md"), options: .withoutOverwriting)
+        }
+    }
     if let output { try fm.createDirectory(at: output, withIntermediateDirectories: false) }
     let config = NSWorkspace.OpenConfiguration()
     config.addsToRecentItems = false
@@ -760,7 +827,9 @@ final class FrameProbe: NSObject, SCStreamOutput, @unchecked Sendable {
     AXUIElementSetMessagingTimeout(ax, 0.6)
     let test = TestWindow(app: app, ax: ax, folder: folder, inputs: counts, output: output, frames: frames)
     var failure: Error?
-    do { try await test.exercise(red: labels[6], alsoShortcuts: shortcuts, subfolders: subfolders) } catch {
+    do {
+        try await test.exercise(red: labels[6], alsoShortcuts: shortcuts, subfolders: subfolders, columns: columns)
+    } catch {
         failure = error
     }
     if !app.isTerminated { app.terminate() }

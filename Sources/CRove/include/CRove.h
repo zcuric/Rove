@@ -34,6 +34,9 @@ void rove_destroy(RoveIndex *index);
 bool rove_can_affect_recursive_search(const char *path, const char *root, bool hidden);
 int rove_step(RoveIndex *index); // 1 more, 0 done, or negative errno
 uint32_t rove_count(const RoveIndex *index);
+// Call after checking the directory stamp (all folder stamps for a tree).
+// Returns the affected scan row, or UINT32_MAX if the caller must relist.
+uint32_t rove_refresh_file(RoveIndex *index, const char *path);
 uint32_t rove_skipped(const RoveIndex *index);
 // Borrow name bytes from a finished direct listing until the cursor is destroyed.
 // Returns NULL if the stored bytes cannot reproduce the standalone name sort.

@@ -32,6 +32,116 @@ final class SearchTests: XCTestCase {
         return url
     }
 
+    func testRecheckingNestedFileKeepsNamesDistinctAndRefreshesMetadata() throws {
+        for dir in ["East", "West"] { try folder(dir) }
+        let source = try file("East/Book.txt", 1)
+        let other = try file("West/Book.txt", 4)
+        _ = try search("book")
+        try Data(count: 2).write(to: source)
+        index.invalidate(recheckingFile: source.path)
+        XCTAssertEqual(try search("book").entries.first { $0.id == source.path }?.size, 2)
+        for size in [11, 0, 29] {
+            try Data(count: size).write(to: source)
+            index.invalidate(recheckingFile: source.path)
+            let rows = try search("book").entries
+            XCTAssertEqual(rows.count, 2)
+            XCTAssertEqual(rows.first { $0.id == other.path }?.size, 4)
+            XCTAssertEqual(rows.first { $0.id == source.path }?.size, Int64(size))
+        }
+        try Data("olderterm".utf8).write(to: other)
+        index.invalidate(recheckingFile: other.path)
+        XCTAssertEqual(try search("text:olderterm").entries.map(\.id), [other.path])
+        try Data("newerterm".utf8).write(to: other)
+        index.invalidate(recheckingFile: other.path)
+        XCTAssertTrue(try search("text:olderterm").entries.isEmpty)
+        XCTAssertEqual(try search("text:newerterm").entries.map(\.id), [other.path])
+    }
+
+    func testNestedCheckRelistsAfterOtherFolderChangesOrTwoUnverifiedWrites() throws {
+        try folder("East")
+        try folder("West")
+        let log = try file("East/Log.txt", 5)
+        let other = try file("West/Log.txt", 9)
+        _ = try search("log")
+        index.invalidate(recheckingFile: log.path)
+        _ = try search("log")
+        // A second directory can change before its own notification arrives.
+        let extra = try file("West/Log copy.txt", 4)
+        try Data(count: 8).write(to: log)
+        index.invalidate(recheckingFile: log.path)
+        XCTAssertEqual(Set(try search("log").entries.map(\.id)), Set([log.path, other.path, extra.path]))
+        try Data(count: 55).write(to: other)
+        index.invalidate(recheckingFile: other.path)
+        try Data(count: 11).write(to: extra)
+        index.invalidate(recheckingFile: extra.path)
+        let rows = try search("log").entries
+        XCTAssertEqual(rows.first { $0.id == other.path }?.size, 55)
+        XCTAssertEqual(rows.first { $0.id == extra.path }?.size, 11)
+        try fm.removeItem(at: log)
+        index.invalidate(recheckingFile: log.path)
+        XCTAssertFalse(try search("log").entries.contains { $0.id == log.path })
+    }
+
+    func testWeaklyReportedNestedChangeCannotReuseTheDirectFolderIndex() throws {
+        try folder("Notes")
+        let direct = try file("Note.txt", 3)
+        _ = try index.list(root, hidden: false, nameOrder: (true, true))
+        let child = try file("Notes/Note.txt")
+        _ = try search("note")
+        try Data(count: 9).write(to: direct)
+        index.invalidate(recheckingFile: child.path)
+        XCTAssertNil(index.cachedNameSearch(root, query: "note", hidden: false))
+        XCTAssertEqual(try search("note", recursive: false).entries.first { $0.id == direct.path }?.size, 9)
+    }
+
+    func testRefreshingOneFileUpdatesSortedListingAndIndexTogether() throws {
+        for name in ["Item 2.txt", "Item 15.txt", "Item 100.txt"] { try file(name, 3) }
+        let target = try file("Item 12.txt")
+        try Data("oldterm".utf8).write(to: target)
+        for ascending in [true, false] {
+            let order = (ascending, false)
+            let current = try index.list(root, hidden: false, nameOrder: order)
+            let row = try XCTUnwrap(current.firstIndex { $0.id == target.path })
+            let prefix = ascending ? "oldterm" : "newterm"
+            let replacement = ascending ? "newterm" : "oldterm"
+            XCTAssertEqual(try names("text:" + prefix, recursive: false), [target.lastPathComponent])
+            try Data((replacement + " extra words").utf8).write(to: target)
+            try fm.setAttributes([.posixPermissions: ascending ? 0o640 : 0o600], ofItemAtPath: target.path)
+            let result = try XCTUnwrap(index.refreshFile(target.path, in: root, hidden: false, rows: current))
+            let fresh = try FileIndex().list(root, hidden: false, nameOrder: order)
+            XCTAssertEqual(result.row, row)
+            XCTAssertEqual(result.entries[row], fresh[row])
+            XCTAssertEqual(result.entries.map(\.id), current.map(\.id))
+            XCTAssertEqual(index.cachedNameSearch(root, query: "12", hidden: false)?.entries.first, fresh[row])
+            XCTAssertEqual(try search("Item 12", recursive: false).entries.first, fresh[row])
+            XCTAssertEqual(try names("size:>12", recursive: false), [target.lastPathComponent])
+            XCTAssertTrue(try names("text:" + prefix, recursive: false).isEmpty)
+            XCTAssertEqual(try names("text:" + replacement, recursive: false), [target.lastPathComponent])
+            XCTAssertNil(index.refreshFile(target.path, in: root, hidden: false, rows: current))
+        }
+    }
+
+    func testTargetedRefreshFallsBackWhenIdentityOrShapeIsUncertain() throws {
+        let target = try file("Note.txt", 1)
+        let child = try folder("Child")
+        let nested = try file("Child/Note.txt")
+        let alias = root.appendingPathComponent("Sym")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: target)
+        let linked = root.appendingPathComponent("Hard")
+        try fm.linkItem(at: target, to: linked)
+        let rows = try index.list(root, hidden: false, nameOrder: (true, true))
+        for path in [target.path, linked.path, child.path, nested.path, alias.path, target.path + "\0more"] {
+            XCTAssertNil(index.refreshFile(path, in: root, hidden: false, rows: rows))
+        }
+        try fm.removeItem(at: target)
+        XCTAssertNil(index.refreshFile(target.path, in: root, hidden: false, rows: rows))
+        try fm.moveItem(at: alias, to: target)
+        XCTAssertNil(index.refreshFile(target.path, in: root, hidden: false, rows: rows))
+        XCTAssertNil(index.refreshFile(linked.path, in: root, hidden: true, rows: rows))
+        index.invalidate()
+        XCTAssertNil(index.refreshFile(linked.path, in: root, hidden: false, rows: rows))
+    }
+
     func testOpeningAPreviewCanLiftTheRowLimitBeforeAnyRowWasDropped() throws {
         for i in 1...58 { try file("Ledger \(i).pdf", i) }
         try file(".hidden")

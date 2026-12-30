@@ -76,8 +76,8 @@ final class Pane: Identifiable {
             // A new Subfolders session must see edits even when macOS has
             // yet to deliver them. Keep the current folder's index hot.
             if oldValue && !includesChildren {
-                if treeChanged || recheckingSearch {
-                    resetTreeCheck()
+                if treeChanged || checkingChanges {
+                    resetWatchChanges()
                 } else {
                     index.invalidateSubfolders()
                 }
@@ -207,6 +207,9 @@ final class Pane: Identifiable {
     }
     var selected: [Entry] { selection.compactMap { rows.indices.contains($0) ? rows[$0] : nil } }
     var revision = 0
+    // A view can use this hint only when moving from the immediately
+    // preceding revision. A hidden or reconfigured view always reloads.
+    @ObservationIgnored private(set) var fileUpdate: (revision: Int, row: Int)?
     var columns = defaults.stringArray(forKey: "columns")?.compactMap(Order.init(rawValue:)) ?? Order.standard {
         didSet {
             guard !applyingView else { return }
@@ -296,13 +299,15 @@ final class Pane: Identifiable {
     @ObservationIgnored private var pendingArrows = 0
     @ObservationIgnored private var submit: (() -> Void)?
     @ObservationIgnored private var work: Task<Void, Never>?
-    @ObservationIgnored private var debounce: Task<Void, Never>?
-    // Filesystem changes can arrive faster than a recursive scan completes.
+    @ObservationIgnored private var refreshTimer: Task<Void, Never>?
+    @ObservationIgnored private var nextCheck: (recursive: Bool, time: ContinuousClock.Instant)?
+    // Filesystem changes can arrive faster than a scan completes.
     // Keep at most one follow-up, and leave the visible result set in place.
     @ObservationIgnored private(set) var treeChanged = false
     @ObservationIgnored private var stoppedSearch = false
-    @ObservationIgnored private(set) var recheckingSearch = false
+    @ObservationIgnored private(set) var checkingChanges = false
     @ObservationIgnored private var changedPreview: String?
+    @ObservationIgnored private var changedFile: String?
     @ObservationIgnored private var watcher: DirectoryMonitor?
     @ObservationIgnored private(set) var index = FileIndex()
     @ObservationIgnored weak var listView: NSView?
@@ -374,7 +379,7 @@ final class Pane: Identifiable {
 
     deinit {
         work?.cancel()
-        debounce?.cancel()
+        refreshTimer?.cancel()
         reordering?.cancel()
         sizeTimer?.cancel()
     }
@@ -445,10 +450,10 @@ final class Pane: Identifiable {
         if let watcher, !searching, unfiltered == nil || !watcher.tracking {
             needsRefresh = true
         }
-        if loading || recheckingSearch || treeChanged || debounce != nil || reordering != nil {
+        if loading || checkingChanges || treeChanged || refreshTimer != nil || reordering != nil {
             needsRefresh = true
-            debounce?.cancel()
-            debounce = nil
+            refreshTimer?.cancel()
+            refreshTimer = nil
             reordering?.cancel()
             reordering = nil
             sortID = UUID()
@@ -511,8 +516,8 @@ final class Pane: Identifiable {
     /// A hidden tab keeps its ready-to-display rows. Changes coalesce to a
     /// single refresh next time it appears, even during a build or bulk copy.
     func refresh(select: [URL]? = nil) {
-        debounce?.cancel()
-        debounce = nil
+        refreshTimer?.cancel()
+        refreshTimer = nil
         // A parent refresh can arrive before the child monitor reports a
         // write. The child's directory timestamp may not change at all.
         if let item = firstSelected, item.isDirectory {
@@ -581,6 +586,7 @@ final class Pane: Identifiable {
     }
 
     private func watch(_ existing: DirectoryMonitor? = nil) {
+        nextCheck = nil
         watcher = existing ?? DirectoryMonitor(root)
         // Directory descriptors miss edits to the contents of existing files.
         let path = root.path
@@ -589,6 +595,19 @@ final class Pane: Identifiable {
         let physical = alias ? "/private" + prefix : prefix
         watcher?.onChange = { [weak self] paths in
             guard let self, self.root.path == path, !self.needsRefresh else { return }
+            // A write to a dotfile directly under this root cannot affect
+            // any visible row. A rename or deletion also sends a directory
+            // event. Keep that event and any uncertain paths.
+            if !self.hidden, self.watcher?.tracking == true, let paths, !paths.isEmpty,
+                paths.allSatisfy({ event in
+                    let start = alias && event.hasPrefix(physical) ? physical : prefix
+                    guard event.hasPrefix(start) else { return false }
+                    let name = event.dropFirst(start.count)
+                    return name.first == "." && name != "." && name != ".." && !name.contains("/")
+                })
+            {
+                return
+            }
             TagBadges.shared.invalidate(paths: paths ?? [path])
             if self.searching && self.recursive
                 || paths?.contains(where: { path in
@@ -600,14 +619,8 @@ final class Pane: Identifiable {
                     return !self.expanded.isEmpty && self.expanded.contains(prefix + relative[..<end])
                 }) != false
             {
-                if self.searching && self.recursive, paths == nil {
-                    // FSEvents lost a batch or the monitored directory was
-                    // replaced. The selected file's metadata may have changed.
-                    self.changedPreview = self.firstSelected?.id
-                }
                 if self.searching && self.recursive, let paths {
-                    // Use the scanner's own rules. A home-folder search should
-                    // not restart for every cache or log written under Library.
+                    // Ignore writes in branches excluded by the recursive scanner.
                     guard
                         paths.isEmpty
                             || paths.contains(where: { event in
@@ -615,16 +628,28 @@ final class Pane: Identifiable {
                                 return FileIndex.canAffectRecursiveSearch(file, root: path, hidden: self.hidden)
                             })
                     else { return }
-                    if let id = self.firstSelected?.id {
-                        let item = alias ? "/private" + id : id
-                        if paths.contains(where: {
+                }
+                // A directory descriptor reports only the root for a sibling
+                // insertion. File events identify the actual preview to reload.
+                // Treat a lost batch or an unavailable watch as uncertain.
+                if let id = self.firstSelected?.id {
+                    let item = alias ? "/private" + id : id
+                    if self.watcher?.tracking != true || paths?.isEmpty != false
+                        || paths?.contains(where: {
                             $0 == id || $0 == item || $0.hasPrefix(id + "/") || $0.hasPrefix(item + "/")
-                        }) {
-                            self.changedPreview = id
-                        }
+                        }) == true
+                    {
+                        self.changedPreview = id
                     }
                 }
-                self.changed()
+                var file: String?
+                if !self.searching || self.recursive, paths?.count == 1, let event = paths?.first {
+                    let logical = alias && event.hasPrefix(physical) ? String(event.dropFirst(8)) : event
+                    if logical.hasPrefix(prefix), self.recursive || !logical.dropFirst(prefix.count).contains("/") {
+                        file = logical
+                    }
+                }
+                self.changed(file: file)
             } else {
                 // Invalidate the cached tree conservatively. Only wake an
                 // open picker for a path its scanner can actually include.
@@ -655,55 +680,77 @@ final class Pane: Identifiable {
         }
     }
 
-    private func changed() {
+    private func changed(file: String?) {
         guard displayed else {
             needsRefresh = true
             return
         }
-        if searching && recursive {
-            if stoppedSearch {
-                index.invalidate()
-                unfiltered = nil
-                return
-            }
-            treeChanged = true
-            scheduleSearchCheck()
+        if searching && recursive && stoppedSearch {
+            index.invalidate()
+            unfiltered = nil
             return
         }
-        debounce?.cancel()
-        debounce = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            guard let self else { return }
-            self.debounce = nil
-            if self.searching && self.recursive { self.changed() } else { self.refresh() }
-        }
+        // A root event, multiple names or an uncertain batch requires the
+        // full reader. A repeated write to one known file can stay local.
+        if !treeChanged { changedFile = file } else if changedFile != file { changedFile = nil }
+        treeChanged = true
+        scheduleWatchCheck()
     }
 
-    private func resetTreeCheck() {
-        debounce?.cancel()
-        debounce = nil
+    private func resetWatchChanges() {
+        refreshTimer?.cancel()
+        refreshTimer = nil
         treeChanged = false
-        recheckingSearch = false
+        checkingChanges = false
+        changedFile = nil
         changedPreview = nil
         index.invalidate()
         unfiltered = nil
     }
 
-    private func scheduleSearchCheck() {
-        guard treeChanged, displayed, debounce == nil, !loading, !recheckingSearch else { return }
-        // Throttle from the first edit. A continuous stream of writes should
-        // neither cancel an in-flight search nor postpone a real change forever.
-        debounce = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+    // Leave time for typing and other work between expensive walks. The
+    // delay is measured from the first edit or the end of the current scan.
+    nonisolated static func watchDelay(after cost: Duration, recursive: Bool) -> Duration {
+        let minimum = Duration.milliseconds(recursive ? 650 : 200)
+        let maximum = Duration.seconds(recursive ? 3 : 1)
+        return min(maximum, max(minimum, cost * 8))
+    }
+
+    // A single, known file can skip the initial coalescing delay. The
+    // worker must still verify the stamp, name and current metadata.
+    private var pendingFileUpdate: (path: String, stamp: DirectoryWatch.Stamp)? {
+        guard !searching, order == .name, mode != .list || expanded.isEmpty, outline == nil,
+            unfiltered != nil, let changedFile, let stamp = watcher?.listingStamp
+        else { return nil }
+        return (changedFile, stamp)
+    }
+
+    nonisolated static func watchDeadline(
+        now: ContinuousClock.Instant, recursive: Bool, singleFile: Bool,
+        next: (recursive: Bool, time: ContinuousClock.Instant)?
+    ) -> ContinuousClock.Instant {
+        // Check a known file as soon as the event arrives. Subsequent
+        // notifications still obey the same limit as a full directory read.
+        let first = singleFile && !recursive ? now : now.advanced(by: watchDelay(after: .zero, recursive: recursive))
+        guard let next, next.recursive == recursive else { return first }
+        return max(first, next.time)
+    }
+
+    private func scheduleWatchCheck() {
+        guard treeChanged, displayed, refreshTimer == nil, !loading, !checkingChanges else { return }
+        let deep = searching && recursive
+        // Back off only during sustained writes. A single change after idle
+        // should never pay for an expensive walk that finished long ago.
+        let deadline = Self.watchDeadline(
+            now: .now, recursive: deep, singleFile: pendingFileUpdate != nil, next: nextCheck)
+        // Do not restart the timer on subsequent events. A write during
+        // a running check arms just one follow-up when the result arrives.
+        refreshTimer = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
             guard let self, !Task.isCancelled else { return }
-            self.debounce = nil
-            guard self.treeChanged, self.displayed, !self.loading, !self.recheckingSearch else { return }
-            if self.searching && self.recursive {
-                self.reload(invalidate: true, backgroundCheck: true)
-            } else {
-                self.refresh()
-            }
+            self.refreshTimer = nil
+            guard self.treeChanged, self.displayed, !self.loading, !self.checkingChanges else { return }
+            self.reload(invalidate: true, backgroundCheck: true)
         }
     }
 
@@ -724,8 +771,8 @@ final class Pane: Identifiable {
         }
         expanded.removeAll()
         outline = nil
-        debounce?.cancel()
-        debounce = nil
+        refreshTimer?.cancel()
+        refreshTimer = nil
         spot = Location(root: folder)
         watch()
         reload(reset: true, invalidate: true)
@@ -745,8 +792,8 @@ final class Pane: Identifiable {
                 reload(reset: true)
             }
         } else {
-            debounce?.cancel()
-            debounce = nil
+            refreshTimer?.cancel()
+            refreshTimer = nil
             spot = origin.location
             expanded = origin.expanded
             outline = nil
@@ -792,8 +839,8 @@ final class Pane: Identifiable {
             expanded.removeAll()
             outline = nil
             restoreFolderView()
-            debounce?.cancel()
-            debounce = nil
+            refreshTimer?.cancel()
+            refreshTimer = nil
             owner?.record(root)
             if opening == nil, !target.searching,
                 let snapshot = ready ?? owner?.library.history.take(DirectoryHistory.Key(self))
@@ -816,8 +863,9 @@ final class Pane: Identifiable {
     }
 
     var canKeepListing: Bool {
-        displayed && !loading && !needsRefresh && error == nil && !searching && !order.usesTotals
-            && spring == nil && expanded.isEmpty && outline == nil && reordering == nil && debounce == nil
+        displayed && !loading && !needsRefresh && !checkingChanges && !treeChanged
+            && error == nil && !searching && !order.usesTotals
+            && spring == nil && expanded.isEmpty && outline == nil && reordering == nil && refreshTimer == nil
             && watcher?.path == root.path && unfiltered != nil
     }
 
@@ -919,7 +967,7 @@ final class Pane: Identifiable {
         }
     }
     private func rememberBrowsingSelection() {
-        browsingSelection = unfiltered != nil && !loading && debounce == nil && !needsRefresh ? selection : []
+        browsingSelection = unfiltered != nil && !loading && refreshTimer == nil && !needsRefresh ? selection : []
     }
 
     func clearSearch() {
@@ -946,7 +994,7 @@ final class Pane: Identifiable {
         resort()
     }
     func stop() {
-        if treeChanged || recheckingSearch { resetTreeCheck() }
+        if treeChanged || checkingChanges { resetWatchChanges() }
         stoppedSearch = searching && recursive
         // Before the first answer any visible rows still describe the
         // previous query. Stop must never make that stale page actionable.
@@ -1006,10 +1054,12 @@ final class Pane: Identifiable {
     ) {
         work?.cancel()
         stoppedSearch = false
-        // An edit before the watcher throttle fires must not consume the
-        // stale recursive cursor, even when Return follows the edit immediately.
-        if treeChanged && !invalidate && searching && recursive { resetTreeCheck() }
-        recheckingSearch = backgroundCheck
+        // A new query must not consume a stale cursor while a check is queued.
+        if !invalidate && (treeChanged || checkingChanges) && (reset || (searching && recursive)) {
+            resetWatchChanges()
+        }
+        checkingChanges = backgroundCheck
+        let checkStart = backgroundCheck ? ContinuousClock.now : nil
         reordering?.cancel()
         reordering = nil
         sortID = UUID()
@@ -1034,14 +1084,28 @@ final class Pane: Identifiable {
         let cachedRoots = disclosure && !loading && unfiltered != nil ? (outline?.roots ?? unfiltered) : nil
         let cachedOutline = cachedRoots != nil ? outline : nil
         if disclosure { unfiltered = nil }
+        let oneFile = backgroundCheck && invalidate ? pendingFileUpdate : nil
         if invalidate {
-            if !backgroundCheck || (changedPreview != nil && changedPreview == firstSelected?.id) {
+            refreshTimer?.cancel()
+            refreshTimer = nil
+            if !backgroundCheck {
+                itemPreviewVersion &+= 1
+            } else if let changedPreview, let item = firstSelected, item.id == changedPreview {
+                if item.isDirectory { owner?.library.history.invalidate(item.id) }
                 itemPreviewVersion &+= 1
             }
             treeChanged = false
+            let nestedFile =
+                backgroundCheck && location.searching && location.recursive && watcher?.listingStamp != nil
+                ? changedFile : nil
+            changedFile = nil
             changedPreview = nil
             owner?.library.history.invalidate(location.root.path)
-            index.invalidate()
+            if oneFile != nil {
+                index.invalidateSubfolders()
+            } else {
+                index.invalidate(recheckingFile: nestedFile)
+            }
             unfiltered = nil
         }
         if !backgroundCheck { error = nil }
@@ -1050,7 +1114,7 @@ final class Pane: Identifiable {
             excerpts = [:]
             ranked = nil
             prepareSizing(unfilteredInventory)
-            selection = debounce == nil && !needsRefresh ? browsingSelection : []
+            selection = refreshTimer == nil && !needsRefresh ? browsingSelection : []
             browsingSelection = []
             revision &+= 1
             scrollReset &+= 1
@@ -1115,7 +1179,8 @@ final class Pane: Identifiable {
             }
             return
         }
-        let prior = (incremental || treeSearch) && ranked != nil ? rows : nil
+        let compareListing = backgroundCheck && (location.searching || (folders.isEmpty && outline == nil))
+        let prior = compareListing || ((incremental || treeSearch) && ranked != nil) ? rows : nil
         // A refinement with a good page already visible only needs the
         // final ranking. A 256-item progress page would truncate the current
         // list and cause a second layout as soon as the full ranking arrives.
@@ -1123,9 +1188,12 @@ final class Pane: Identifiable {
         let priorExcerpts = excerpts
         let priorRevision = revision
         let priorSelection = selectionVersion
+        // Capture the value types once. Build the set of paths off the main
+        // actor, even for Select All. A click during the scan still wins.
+        let previous = !reset && select == nil && !selection.isEmpty ? (selection, rows) : nil
         let priorInventory = inventory
-        let update: @Sendable (SearchSnapshot, Bool, FolderOutline?, DirectoryWatch.Connection?) -> Void = {
-            [weak self] snapshot, done, tree, connection in
+        let update: @Sendable (SearchSnapshot, Bool, FolderOutline?, DirectoryWatch.Connection?, Int?) -> Void = {
+            [weak self] snapshot, done, tree, connection, changedRow in
             guard !Task.isCancelled else { return }
             let sorted: [Entry]
             if let tree {
@@ -1137,11 +1205,22 @@ final class Pane: Identifiable {
             }
             // Many prefixes produce exactly the same ordered results. Compare
             // including metadata before touching the live table.
-            let same = done && prior == sorted && priorExcerpts == snapshot.excerpts
-            let inventory =
-                same
-                ? priorInventory
-                : FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
+            let same: Bool
+            if let changedRow {
+                same = prior?[changedRow] == sorted[changedRow]
+            } else {
+                same = done && prior == sorted && priorExcerpts == snapshot.excerpts
+            }
+            let inventory: FolderInventory
+            if same {
+                inventory = priorInventory
+            } else if let changedRow, let prior,
+                let updated = priorInventory.replacingDirectFile(prior[changedRow], with: sorted[changedRow])
+            {
+                inventory = updated
+            } else {
+                inventory = FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
+            }
             guard !Task.isCancelled else { return }
             @Sendable func selection(for keep: Set<String>) -> IndexSet {
                 if keep.isEmpty {
@@ -1149,12 +1228,19 @@ final class Pane: Identifiable {
                 }
                 return IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
             }
-            // An explicit selection is fixed for this request. Match its URLs
-            // here, while live selection changes must wait for the UI handoff.
             let fixed = select.map { selection(for: Set($0.lazy.map(\.path))) }
+            let remapped = previous.map { chosen, entries -> IndexSet in
+                if same || changedRow != nil { return chosen }
+                if chosen.count == 1, let row = chosen.first, entries.indices.contains(row) {
+                    let path = entries[row].id
+                    if sorted.indices.contains(row), sorted[row].id == path { return chosen }
+                    return sorted.firstIndex { $0.id == path }.map { IndexSet(integer: $0) } ?? []
+                }
+                return selection(for: Set(chosen.compactMap { entries.indices.contains($0) ? entries[$0].id : nil }))
+            }
             guard !Task.isCancelled else { return }
             let apply: SearchDelivery.Update = { [weak self] in
-                guard let self, self.requestID == token, self.loading || self.recheckingSearch else { return }
+                guard let self, self.requestID == token, self.loading || self.checkingChanges else { return }
                 // During a long search, publish the first usable matches once.
                 // Further progress updates only the footer. Replacing the list
                 // every 150 ms also replaces selection, thumbnails and inspector.
@@ -1168,8 +1254,10 @@ final class Pane: Identifiable {
                 let requested = self.selectionVersion == priorSelection ? fixed : nil
                 let keepSelection =
                     incremental && treeSearch && same && self.revision == priorRevision && !self.selectedRows.isEmpty
+                let mapped = self.revision == priorRevision && self.selectionVersion == priorSelection ? remapped : nil
                 let nextSelection =
-                    requested ?? (keepSelection ? self.selectedRows : selection(for: Set(self.selected.lazy.map(\.id))))
+                    requested ?? mapped
+                    ?? (keepSelection ? self.selectedRows : selection(for: Set(self.selected.lazy.map(\.id))))
                 let keepInView =
                     done && invalidate && !reset && requested == nil && self.selectionMovedOnScreen(to: nextSelection)
                 // Refine a current-folder search in the existing table before the
@@ -1180,7 +1268,7 @@ final class Pane: Identifiable {
                 // the potentially much larger previous final page above.
                 let reuse =
                     self.revision == priorRevision
-                    ? same && (self.calculatingMatches || treeSearch)
+                    ? same && (self.calculatingMatches || treeSearch || backgroundCheck)
                     : treeSearch && self.rows.count <= 256 && self.rows == sorted && self.excerpts == snapshot.excerpts
                 let presentedSearch =
                     !reuse && done && self.calculatingMatches && self.pendingArrows == 0
@@ -1196,7 +1284,7 @@ final class Pane: Identifiable {
                 }
                 self.ranked = location.searching ? snapshot.entries : nil
                 if !location.searching {
-                    self.unfiltered = sorted
+                    self.unfiltered = reuse ? self.rows : sorted
                     self.unfilteredInventory = inventory
                     self.outline = tree
                     if let tree {
@@ -1207,7 +1295,15 @@ final class Pane: Identifiable {
                 if !reuse {
                     self.rows = sorted
                     self.excerpts = snapshot.excerpts
-                    self.prepareSizing(inventory)
+                    if let changedRow, self.revision == priorRevision {
+                        // Only a regular file changed. Keep folder size jobs
+                        // and the viewport, but publish the new byte count.
+                        self.inventory = inventory
+                        self.inventoryVersion &+= 1
+                        self.fileUpdate = (priorRevision &+ 1, changedRow)
+                    } else {
+                        self.prepareSizing(inventory)
+                    }
                     self.revision &+= 1
                 }
                 // A scan can publish partial results. That is not a new
@@ -1226,13 +1322,16 @@ final class Pane: Identifiable {
                 }
                 if done {
                     self.pendingSelection = nil
-                    self.recheckingSearch = false
-                    if backgroundCheck {
+                    self.checkingChanges = false
+                    if let checkStart {
+                        let now = ContinuousClock.now
+                        let delay = Self.watchDelay(after: checkStart.duration(to: now), recursive: treeSearch)
+                        self.nextCheck = (treeSearch, now.advanced(by: delay))
                         if self.error != nil { self.error = nil }
                     } else {
                         self.loading = false
                     }
-                    self.scheduleSearchCheck()
+                    self.scheduleWatchCheck()
                     if self.sortAgain && self.sort.usesTotals {
                         self.sortAgain = false
                         self.scheduleSizeSort()
@@ -1259,7 +1358,7 @@ final class Pane: Identifiable {
                 allowFullScan: prior.map { $0.count >= 128 } ?? true)
         {
             work = nil
-            update(result, true, nil, nil)
+            update(result, true, nil, nil, nil)
             return
         }
         work = Task.detached(priority: .userInitiated) { [weak self] in
@@ -1271,8 +1370,8 @@ final class Pane: Identifiable {
                     let result = try index.search(
                         location.root, query: location.query, hidden: showHidden,
                         recursive: location.recursive, reportProgress: !backgroundCheck && !keepPage
-                    ) { update($0, false, nil, nil) }
-                    update(result, true, nil, connection)
+                    ) { update($0, false, nil, nil, nil) }
+                    update(result, true, nil, connection, nil)
                 } else {
                     func read(_ url: URL, with index: FileIndex) throws -> [Entry] {
                         if order == .name {
@@ -1281,6 +1380,17 @@ final class Pane: Identifiable {
                         let entries = try index.list(url, hidden: showHidden)
                         try Task.checkCancellation()
                         return order.sorted(entries, ascending: asc, foldersFirst: first, totals: totals)
+                    }
+                    // Reuse the name index only for the same directory and
+                    // stamp. Any uncertainty takes the normal listing path.
+                    if let oneFile, connection?.stamp == oneFile.stamp, let prior,
+                        let patch = index.refreshFile(oneFile.path, in: location.root, hidden: showHidden, rows: prior)
+                    {
+                        let count = patch.entries.count
+                        update(
+                            SearchSnapshot(entries: patch.entries, scanned: count, matched: count, skipped: 0),
+                            true, nil, connection, patch.row)
+                        return
                     }
                     let items = try cachedRoots ?? read(location.root, with: index)
                     try Task.checkCancellation()
@@ -1292,7 +1402,7 @@ final class Pane: Identifiable {
                             readChildren: { try read($0, with: FileIndex()) })
                     update(
                         SearchSnapshot(entries: items, scanned: items.count, matched: items.count, skipped: 0), true,
-                        tree, connection)
+                        tree, connection, nil)
                 }
             } catch {
                 if Task.isCancelled { return }
@@ -1309,9 +1419,9 @@ final class Pane: Identifiable {
                     self.error = Self.folderError(error, at: location.root)
                     self.pendingSelection = nil
                     self.resetSearchIntent()
-                    self.recheckingSearch = false
+                    self.checkingChanges = false
                     self.loading = false
-                    self.scheduleSearchCheck()
+                    self.scheduleWatchCheck()
                     if invalidate { self.indexChanged?(false) }
                 }
             }
