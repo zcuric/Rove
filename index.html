@@ -19,10 +19,10 @@
   <link rel="apple-touch-icon" href="art/rove-256.png?v=33">
   <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="demo.css">
+  <link rel="stylesheet" href="demo.css?v=35">
   <script defer src="timings.js"></script>
   <script defer src="site.js?v=34"></script>
-  <script defer src="demo.js?v=33"></script>
+  <script defer src="demo.js?v=35"></script>
 </head>
 <body>
   <svg class="marks" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -67,7 +67,7 @@
     <section id="demo" class="try wrap" aria-labelledby="demo-heading">
       <div class="section-title">
         <h2 class="ts-title" id="demo-heading">A folder to play with.</h2>
-        <p>Search for <button type="button" class="inline" data-query="field">field</button>, select the note and preview it. Or split the window and copy a photo into Shortlist.</p>
+        <p>Search for <button type="button" class="inline" data-query="field">field</button> in this folder, or try <button type="button" class="inline" id="try-picker" aria-haspopup="dialog">Quick Open</button> to find the cover photo across all four folders.</p>
       </div>
       <div class="sandbox" data-sandbox>
         <div class="demo-head">
@@ -77,6 +77,7 @@
             <input id="query" type="search" aria-label="Search the active sample folder" autocomplete="off" spellcheck="false" placeholder="Search Trip to Vis">
           </label>
           <div class="demo-tools">
+            <button type="button" id="open-picker" title="Quick Open (⌘P)" aria-keyshortcuts="Meta+p" aria-haspopup="dialog">Quick Open <kbd aria-hidden="true">⌘P</kbd></button>
             <button type="button" id="preview" title="Preview selection (Space)" aria-label="Preview selection"><svg><use href="#eye"/></svg></button>
             <button type="button" id="split-demo" aria-label="Split into two panes" title="Split into two panes" aria-pressed="false"><svg><use href="#split"/></svg></button>
             <button type="button" id="shelf-demo" aria-label="Add to shelf" title="Add selection to shelf"><svg><use href="#shelf"/></svg></button>
@@ -89,9 +90,37 @@
         </div>
         <div class="demo-shelf" hidden></div>
         <div class="demo-foot"><span id="demo-info" role="status"></span><span id="file-actions"></span></div>
+        <div class="demo-picker" hidden>
+          <div class="picker-card" role="dialog" aria-label="Quick Open in the sample folders">
+            <div class="picker-head">
+              <label class="picker-entry">
+                <svg aria-hidden="true"><use href="#search"/></svg>
+                <input id="picker-query" type="text" role="combobox" autocomplete="off" spellcheck="false"
+                  aria-label="Find a sample file" aria-controls="picker-results" aria-expanded="true" aria-autocomplete="list" placeholder="Find a file">
+              </label>
+              <div class="picker-scope" role="group" aria-label="Search scope">
+                <button type="button" data-scope="here" aria-pressed="true">Here</button>
+                <button type="button" data-scope="all" aria-pressed="false">All folders</button>
+              </div>
+              <button type="button" id="picker-preview" title="Preview selection" aria-label="Preview Quick Open selection" aria-pressed="false"><svg aria-hidden="true"><use href="#eye"/></svg></button>
+              <button type="button" id="picker-close" title="Close Quick Open (Escape)" aria-label="Close Quick Open"><svg aria-hidden="true"><use href="#close"/></svg></button>
+            </div>
+            <div class="picker-body">
+              <div id="picker-results" role="listbox" aria-label="Matching samples"></div>
+              <div class="picker-empty" hidden>
+                <p></p><button type="button" data-scope="all">Search all sample folders</button>
+              </div>
+              <div class="picker-peek" hidden></div>
+            </div>
+            <div class="picker-foot">
+              <span role="status"></span>
+              <button type="button" id="picker-reveal">Show in folder <span aria-hidden="true">↵</span></button>
+            </div>
+          </div>
+        </div>
         <div class="demo-preview" tabindex="-1" role="group" aria-label="File preview" hidden></div>
       </div>
-      <div class="demo-note"><p><b>Interactive browser demo.</b> Only these sample files change. Your own files stay on your device.</p><button id="restart" class="inline"><svg><use href="#restore"/></svg>Reset demo</button></div>
+      <div class="demo-note"><p><b>Interactive browser demo.</b> This demo only uses sample files. In the Mac app, Quick Open can also search the Spotlight index.</p><button id="restart" class="inline"><svg><use href="#restore"/></svg>Reset demo</button></div>
       <noscript>Enable JavaScript to try the sample folder or watch the recorded demonstration below.</noscript>
     </section>
 
