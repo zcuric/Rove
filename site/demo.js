@@ -12,6 +12,9 @@
   const actions = $('#file-actions');
   const info = $('#demo-info');
   const folderNames = ['Trip to Vis', 'Shortlist', 'Notes', 'Exports'];
+  const locations = $('.compact-folders select');
+  folderNames.forEach((name, id) => locations.add(new Option(name, String(id))));
+  locations.addEventListener('change', () => visit(active, Number(locations.value)));
   const files = {
     glow: ['Afterglow.jpg', 'JPEG image', '1.8 MB', '17 Jun', 'postcard.jpg', 'A white sailboat crossing a bay as the sun sets.'],
     bay: ['Bay panorama.jpg', 'JPEG image', '3.2 MB', '17 Jun', 'vis.jpg', 'Sunset over Vis, with the town on the left and a sailboat in the bay.'],
@@ -101,9 +104,10 @@
     panes.querySelectorAll('[role=listbox]').forEach((box, i) => { box.scrollTop = offsets[i] || 0; });
     const k = pane.selected;
     const name = folderNames[pane.id];
-    const title = split ? folderNames[browser[0].id] + ' · ' + folderNames[browser[1].id] : name;
-    $('#demo-title').innerHTML = icon('folder') + title;
+    sandbox.classList.toggle('stacked', stacked);
+    drawTabs();
     if (search.value !== pane.query) search.value = pane.query;
+    locations.value = String(pane.id);
     search.placeholder = 'Search ' + name;
     search.setAttribute('aria-label', 'Search ' + name);
     buttons.innerHTML = '<strong>Favorites</strong>' + folderNames.map((f,i) =>
@@ -115,10 +119,10 @@
     $('#shelf-demo').setAttribute('aria-label', add);
     $('#shelf-demo').title = add;
     $('#split-demo').setAttribute('aria-pressed', String(split));
-    const splitLabel = split ? 'Keep the active pane' : 'Split into two panes';
+    const splitLabel = split ? 'Separate tabs' : 'Split into two panes';
     $('#split-demo').setAttribute('aria-label', splitLabel);
     $('#split-demo').title = splitLabel;
-    inspector.innerHTML = k && !split ? '<button data-do="preview" title="Enlarge preview" aria-label="Preview ' +
+    inspector.innerHTML = k && !split ? '<button data-do="preview" title="Enlarge preview of ' +
       files[k][0] + '">' + contents(k) + '</button><strong>' + files[k][0] + '</strong><span>' +
       files[k][1] + ' · ' + files[k][2] + '</span>' : '';
     inspector.hidden = split || !k;
@@ -154,11 +158,193 @@
     pane.selected = keys[Math.max(0, Math.min(pos + delta, keys.length - 1))];
     redraw();
   }
-  function toggleSplit() {
-    browser = browser.length === 2 ? [current()] : [current(), makePane(current().id === 1 ? 0 : 1)];
-    active = 0;
+  // Two real pane objects back the two sample tabs. Joining them never
+  // reconstructs a search, a selection or the user's sort order.
+  const strip = $('#demo-title'), menu = $('#tab-menu'), editor = $('#sample-group');
+  const groupName = $('#group-name'), form = editor.querySelector('form');
+  let lead, parked, group, stacked, anchor, editingTab, tabSignature;
+  const joined = () => browser.length === 2;
+  const tabPane = i => i === lead ? browser[0] : (parked || browser[1]);
+
+  function drawTabs() {
+    // Typing and selection changes leave the tab controls in place.
+    const signature = JSON.stringify([lead,active,joined(),stacked,tabPane(0).id,tabPane(1).id,group]);
+    if (signature === tabSignature) return;
+    tabSignature = signature;
+    closeMenu();
+    strip.replaceChildren();
+    strip.dataset.tint = group?.tint || '';
+    const action = (parent, label, title) => {
+      const node = document.createElement('button');
+      node.type = 'button';
+      node.textContent = label;
+      node.title = title;
+      parent.append(node);
+      return node;
+    };
+    for (const i of joined() ? [lead] : [0,1]) {
+      const member = group && (joined() || group.members.includes(i));
+      if (member && !strip.querySelector('.group-chip')) {
+        const verb = group.folded ? 'Expand' : 'Collapse';
+        const chip = action(strip, group.name, verb + ' ' + group.name);
+        chip.className = 'group-chip';
+        chip.setAttribute('aria-expanded', String(!group.folded));
+        chip.setAttribute('aria-label', chip.title);
+        chip.onclick = () => {
+          group.folded = !group.folded;
+          drawTabs();
+          strip.querySelector('.group-chip').focus({preventScroll:true});
+        };
+      }
+      if (member && group.folded && i !== lead) continue;
+      const tab = document.createElement('div');
+      tab.className = 'sample-tab' + (i === lead ? ' current' : '') + (member ? ' grouped' : '');
+      tab.dataset.tab = i;
+      const views = joined() ? browser : [tabPane(i)];
+      const name = views.map(p=>folderNames[p.id]).join(' and ');
+      tab.innerHTML = icon(joined() ? 'split' : 'folder');
+      views.forEach((pane, side) => {
+        const title = folderNames[pane.id];
+        const activate = action(tab, title, 'Open ' + title);
+        activate.setAttribute('aria-pressed',String(i === lead && active === side));
+        activate.onclick = () => {
+          if (i !== lead) {
+            parked = current();
+            lead = i;
+            browser = [pane];
+          }
+          active = side;
+          redraw();
+        };
+      });
+      const more = action(tab, '', 'Tab menu for ' + name);
+      more.className = 'tab-more';
+      more.setAttribute('aria-label',more.title);
+      more.setAttribute('aria-haspopup','menu');
+      more.setAttribute('aria-expanded','false');
+      more.setAttribute('aria-controls',menu.id);
+      more.onclick = () => anchor === more ? closeMenu(true) : openMenu(more,i);
+      tab.oncontextmenu = event => {
+        event.preventDefault();
+        openMenu(more,i);
+      };
+      tab.onkeydown = event => {
+        if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10') ||
+            (event.altKey && event.key === 'ArrowDown')) {
+          event.preventDefault();
+          openMenu(more,i);
+        }
+      };
+      strip.append(tab);
+    }
+  }
+
+  function toggleSplit(second = false, stackViews = false) {
+    if (joined()) {
+      parked = browser[1-active];
+      if (active) lead = 1-lead;
+      browser = [current()];
+      active = 0;
+      stacked = false;
+    } else {
+      browser = [current(), parked];
+      parked = null;
+      active = second ? 1 : 0;
+      stacked = stackViews;
+      if (group) group.folded = false;
+    }
     redraw();
   }
+  function closeMenu(restore = false) {
+    if (!anchor) return;
+    const source = anchor;
+    anchor = null;
+    source.setAttribute('aria-expanded','false');
+    menu.hidden = true;
+    menu.replaceChildren();
+    if (restore) source.focus({preventScroll:true});
+  }
+  function openMenu(source, index) {
+    closeMenu();
+    anchor = source;
+    source.setAttribute('aria-expanded','true');
+    const add = (title, run) => {
+      const item = document.createElement('button');
+      item.setAttribute('role','menuitem');
+      item.tabIndex = -1;
+      item.textContent = title;
+      item.onclick = () => { closeMenu(true); run(); };
+      menu.append(item);
+      return item;
+    };
+    if (joined()) {
+      add('Separate Tabs', () => toggleSplit());
+      if (matchMedia('(min-width:681px)').matches) {
+        add(stacked ? 'Side by Side' : 'Top and Bottom', () => { stacked = !stacked; redraw(); });
+      }
+      add('Swap Panes', () => {
+        browser.reverse();
+        lead = 1-lead;
+        active = 1-active;
+        redraw();
+      });
+    } else {
+      const target = index === lead ? folderNames[parked.id] : 'Current Tab';
+      add(index === lead ? 'Split with ' + target : 'New Split View with Current Tab', () => toggleSplit(true));
+      if (matchMedia('(min-width:681px)').matches) add('Stack with ' + target, () => toggleSplit(true,true));
+    }
+    if (!group || joined() || group.members.includes(index)) {
+      add(group ? 'Edit Group…' : 'Add Tab to New Group…', () => {
+        editingTab = index;
+        $('#sample-group-title').textContent = group ? 'Edit Tab Group' : 'New Tab Group';
+        groupName.value = group?.name || 'Vis';
+        form.elements.namedItem('tint').value = group?.tint || 'blue';
+        form.querySelector('[type=submit]').textContent = group ? 'Save' : 'Create Group';
+        editor.showModal();
+        groupName.select();
+      }).setAttribute('aria-haspopup','dialog');
+      if (group) add('Ungroup', () => { group = null; redraw(); });
+    } else {
+      add('Add Tab to ' + group.name, () => { group.members.push(index); group.folded = false; redraw(); });
+    }
+    menu.hidden = false;
+    positionMenu();
+    menu.firstChild.focus({preventScroll:true});
+  }
+  function positionMenu() {
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect(), box = sandbox.getBoundingClientRect();
+    menu.style.left = Math.max(6,Math.min(rect.right-box.left-30,box.width-menu.offsetWidth-6)) + 'px';
+    menu.style.top = rect.bottom-box.top+4 + 'px';
+  }
+  menu.onkeydown = event => {
+    const node = document.activeElement;
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      closeMenu(true);
+      if (event.key === 'Tab') return;
+    } else if (event.key === 'ArrowDown') (node.nextElementSibling || menu.firstChild).focus();
+    else if (event.key === 'ArrowUp') (node.previousElementSibling || menu.lastChild).focus();
+    else if (event.key === 'Home') menu.firstChild.focus();
+    else if (event.key === 'End') menu.lastChild.focus();
+    else return;
+    event.preventDefault();
+  };
+  function dismiss(event) {
+    if (anchor && !menu.contains(event.target) && anchor !== event.target) closeMenu();
+  }
+  document.addEventListener('pointerdown', dismiss, true);
+  document.addEventListener('focusin', dismiss);
+  window.addEventListener('resize',positionMenu);
+  $('#cancel-group').onclick = () => editor.close();
+  form.onsubmit = event => {
+    event.preventDefault();
+    const name = groupName.value.trim().replace(/\s+/g,' ');
+    if (!name) { groupName.focus(); return; }
+    group = {name, tint:form.elements.namedItem('tint').value, folded:false,
+      members:group?.members || (joined() ? [0,1] : [editingTab])};
+    editor.close();
+    redraw();
+  };
   // Only a sample key is held here. Browser and system clipboards are untouched.
   function collect() {
     if (!current().selected) return;
@@ -376,6 +562,7 @@
     const dark = look === 'dark' || look === 'system' && systemTheme.matches;
     sandbox.classList.toggle('dark-sample', dark);
     settings.classList.toggle('dark-sample', dark);
+    editor.classList.toggle('dark-sample', dark);
     const spacing = controls.elements.namedItem('spacing').value;
     sandbox.dataset.spacing = settings.dataset.spacing = spacing;
   }
@@ -412,6 +599,11 @@
     if (!dialog.hidden) closePreview();
     directories = [['glow','field','bay','route','packing','tide','hidden'], ['edit'], ['edit','print','field'], ['coast']];
     browser = [makePane(0)];
+    closeMenu();
+    lead = 0;
+    parked = makePane(1);
+    stacked = false;
+    group = tabSignature = null;
     active = 0;
     showHidden = false;
     stack = [];

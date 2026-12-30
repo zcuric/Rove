@@ -19,10 +19,10 @@
   <link rel="apple-touch-icon" href="art/rove-256.png?v=33">
   <link rel="stylesheet" href="font.css">
   <link rel="stylesheet" href="style.css?v=39">
-  <link rel="stylesheet" href="demo.css?v=38">
+  <link rel="stylesheet" href="demo.css?v=40">
   <script defer src="timings.js?v=39"></script>
   <script defer src="site.js?v=40"></script>
-  <script defer src="demo.js?v=38"></script>
+  <script defer src="demo.js?v=40"></script>
 </head>
 <body>
   <svg class="marks" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -84,7 +84,13 @@
       <div class="sandbox" data-sandbox>
         <div class="demo-head">
           <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-          <strong id="demo-title"><svg><use href="#folder"/></svg>Trip to Vis</strong>
+          <div class="demo-tabs">
+            <label class="compact-folders" title="Open a sample folder">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 4v16M5 8h2M5 11h2M5 14h2"/></svg>
+              <select aria-label="Open a sample folder"></select>
+            </label>
+            <div id="demo-title" role="group" aria-label="Sample folder tabs"></div>
+          </div>
           <label class="demo-search"><svg aria-hidden="true"><use href="#search"/></svg>
             <input id="query" type="search" aria-label="Search the active sample folder" autocomplete="off" spellcheck="false" placeholder="Search Trip to Vis">
           </label>
@@ -95,6 +101,7 @@
             <button type="button" id="shelf-demo" aria-label="Add to shelf" title="Add selection to shelf"><svg><use href="#shelf"/></svg></button>
           </div>
         </div>
+        <div id="tab-menu" role="menu" aria-label="Tab actions" hidden></div>
         <div class="demo-content">
           <div class="folders" aria-label="Sample folders" role="group"></div>
           <div class="demo-panes"></div>
@@ -133,12 +140,30 @@
         <div class="demo-preview" tabindex="-1" role="group" aria-label="File preview" hidden></div>
       </div>
       <div class="demo-note">
-        <p><b>Interactive browser demo.</b> Only the sample files change. On Mac, Quick Open searches Spotlight.</p>
+        <p><b>Try a split.</b> Right-click the Shortlist tab or use its menu to join two folders. Only the sample files change.</p>
         <div class="sample-controls">
           <button type="button" class="inline" id="sample-customize" aria-haspopup="dialog" aria-keyshortcuts="Meta+,"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Settings</button>
           <button type="button" id="restart" class="inline"><svg aria-hidden="true"><use href="#restore"/></svg>Reset demo</button>
         </div>
       </div>
+      <dialog id="sample-group" aria-labelledby="sample-group-title">
+        <form method="dialog">
+          <h3 id="sample-group-title">New Tab Group</h3>
+          <label>Group name<input id="group-name" type="text" maxlength="48" autocomplete="off" required autofocus></label>
+          <fieldset>
+            <legend>Color</legend>
+            <label title="Blue"><input type="radio" name="tint" value="blue" aria-label="Blue" checked></label>
+            <label title="Purple"><input type="radio" name="tint" value="purple" aria-label="Purple"></label>
+            <label title="Green"><input type="radio" name="tint" value="green" aria-label="Green"></label>
+            <label title="Orange"><input type="radio" name="tint" value="orange" aria-label="Orange"></label>
+            <label title="Pink"><input type="radio" name="tint" value="pink" aria-label="Pink"></label>
+            <label title="Teal"><input type="radio" name="tint" value="teal" aria-label="Teal"></label>
+            <label title="Red"><input type="radio" name="tint" value="red" aria-label="Red"></label>
+            <label title="Gray"><input type="radio" name="tint" value="gray" aria-label="Gray"></label>
+          </fieldset>
+          <div class="group-actions"><button type="button" id="cancel-group">Cancel</button><button type="submit">Create Group</button></div>
+        </form>
+      </dialog>
       <dialog id="sample-settings" aria-labelledby="sample-settings-title" aria-describedby="sample-settings-note">
         <form method="dialog">
           <header><img src="art/rove-128.png" width="32" height="32" alt=""><h3 id="sample-settings-title">Demo Settings</h3><button type="submit">Done</button></header>

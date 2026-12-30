@@ -8,7 +8,7 @@ A native macOS file manager for people who work from the keyboard. Type to searc
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
-[**Try Quick Open and split panes in the browser**](https://zcuric.github.io/Rove/#demo) · [Watch the 44-second film](https://zcuric.github.io/Rove/#film) · [See the measured results](https://zcuric.github.io/Rove/#speed)
+[**Try Quick Open, split tabs and groups in the browser**](https://zcuric.github.io/Rove/#demo) · [Watch the 44-second film](https://zcuric.github.io/Rove/#film) · [See the measured results](https://zcuric.github.io/Rove/#speed)
 
 ## Install
 
@@ -107,6 +107,8 @@ Reorder tabs by dragging or using their context menus. Right-click a sidebar hea
 **Remember each folder’s view** stores the last 128 customized folder paths with their view modes, sort order, icon sizes and column choices. Turning it off clears that store. Column widths are shared. **Remember recent folders** retains up to 30 paths. History, saved searches, per-folder views, tab restoration and the shelf are separate settings.
 
 ## Tab groups
+
+[Try it with sample folders](https://zcuric.github.io/Rove/#demo). Right-click **Shortlist** and choose **New Split View with Current Tab**. On a touch screen, tap the arrow on the tab. The browser demo uses two tabs and one group, all in memory.
 
 Right-click a tab and choose **Add Tab to New Group…**. If you already have groups, choose **Add Tab to Group → New Group…** or **Move Tab to Group → New Group…**. Name the group and pick a color.
 

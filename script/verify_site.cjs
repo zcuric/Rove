@@ -101,6 +101,74 @@ async function pageTests(page) {
       assert.equal(await page.evaluate(()=>document.activeElement.matches('.nav-toggle')),true);
     }
     await snap('demo');
+    // The sample tabs keep their own searches in a split and after separation.
+    const tab = i => '[data-tab="'+i+'"]';
+    const more = i => tab(i)+' .tab-more';
+    const openTabMenu = async i => {
+      await click(more(i));
+      await page.waitForSelector('#tab-menu [role=menuitem]',{visible:true,timeout:1400});
+      const fits = await page.$eval('#tab-menu',n=>{
+        const m=n.getBoundingClientRect(),b=n.closest('.sandbox').getBoundingClientRect();
+        return m.left>=b.left && m.right<=b.right+1 && m.bottom<=b.bottom+1;
+      });
+      assert.ok(fits,'tab menu outside demo');
+    };
+    const optionInMenu = async title => {
+      const row = await page.$$eval('#tab-menu button',(list,title)=>list.findIndex(n=>n.textContent===title),title);
+      assert.ok(row>=0,'Missing tab option '+title);
+      await click('#tab-menu button:nth-child('+(row+1)+')');
+    };
+    const countPanes = () => page.$$eval('.sample-pane',rows=>rows.length);
+    await page.type('#query','field');
+    await page.click(tab(1)+' button[aria-pressed]',{button:'right'});
+    assert.equal(await sel('#tab-menu button'),'New Split View with Current Tab');
+    assert.match(await sel(active),/Field notes/);
+    await snap('tab-menu');
+    await checkAccessibility('tab-menu');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval('#query',n=>n.value),'field');
+    assert.equal(await page.evaluate(()=>document.activeElement.className),'tab-more');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    assert.equal(await countPanes(),2);
+    assert.match(await sel('.sample-pane.active .sample-path'),/Shortlist/);
+    await click('.current button[aria-pressed=false]');
+    assert.equal(await page.$eval('#query',n=>n.value),'field');
+    await openTabMenu(0);
+    await optionInMenu('Swap Panes');
+    assert.equal(await page.$eval('.sample-pane.active',n=>n.dataset.pane),'1');
+    await openTabMenu(1);
+    await optionInMenu('Separate Tabs');
+    assert.equal(await countPanes(),1);
+    assert.equal(await page.$eval('#query',n=>n.value),'field');
+    await openTabMenu(1);
+    await optionInMenu('Add Tab to New Group…');
+    await page.waitForSelector('#sample-group[open]',{timeout:1000});
+    await checkAccessibility('tab-editor');
+    await snap('tab-editor','#sample-group');
+    await page.keyboard.type('Studio');
+    await click('#sample-group input[value=purple]');
+    await click('#sample-group button[type=submit]');
+    assert.equal(await sel('.group-chip'),'Studio');
+    assert.equal(await page.$eval('#demo-title',n=>n.dataset.tint),'purple');
+    await openTabMenu(0);
+    await optionInMenu('Add Tab to Studio');
+    await snap('tab-group');
+    await click('.group-chip');
+    assert.equal(await page.$$('.sample-tab').then(a=>a.length),1);
+    assert.equal(await page.$eval(tab(0),n=>n.classList.contains('current')),true);
+    await click('.group-chip');
+    if(width>680) {
+      await openTabMenu(1);
+      await optionInMenu('Stack with Current Tab');
+      assert.equal(await countPanes(),2);
+      assert.equal(await page.$eval('.demo-panes',e=>getComputedStyle(e).flexDirection),'column');
+      await click('#split-demo');
+    }
+    await openTabMenu(0);
+    await optionInMenu('Ungroup');
+    assert.equal(await page.$('.group-chip'),null);
+    await click('#restart');
     await click('#sample-customize');
     const settings = '#sample-settings', dark = () => page.$eval('.sandbox',n=>n.classList.contains('dark-sample'));
     const fieldName = () => sel('[data-file=field] .fname > span:last-child');
@@ -146,10 +214,14 @@ async function pageTests(page) {
     assert.equal(await fieldName(),'Field notes.md');
     assert.equal(await page.$('[data-file=hidden]'),null);
     await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
-    if(await page.$eval('[data-folder="1"]',b=>!!b.offsetWidth)){
+    {
+      const openFolder = async id => {
+        if(width<=870) await page.select('.compact-folders select',String(id));
+        else await click('[data-folder="'+id+'"]');
+      };
       await click('[data-do=collect]');
       assert.match(await sel('#demo-info'),/Choose a folder/);
-      await click('[data-folder="1"]');
+      await openFolder(1);
       await click('[data-do=paste]');
       assert.match(await sel('#demo-info'),/Copied Afterglow\.jpg to Shortlist/);
       assert.match(await sel(active),/Afterglow\.jpg/);
@@ -159,14 +231,14 @@ async function pageTests(page) {
       await page.keyboard.down('Control');
       await page.keyboard.press('c');
       await page.keyboard.up('Control');
-      await click('[data-folder="3"]');
+      await openFolder(3);
       await page.keyboard.down('Control');
       await page.keyboard.press('v');
       await page.keyboard.up('Control');
       assert.match(await sel(active),/Field notes/);
       await click('#restart');
       for (const id of [1,3]) {
-        await click('[data-folder="'+id+'"]');
+        await openFolder(id);
         await click('[data-query]');
         assert.match(await sel(active),/Field notes/);
         assert.equal(await page.evaluate(()=>document.activeElement.id),'query');
