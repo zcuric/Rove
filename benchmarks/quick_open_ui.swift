@@ -24,10 +24,16 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
     return (name.trimmingCharacters(in: .whitespaces), try rowFrame(rows[0]))
 }
 
+@MainActor private func checkTerminal(_ terminal: NSRunningApplication) throws {
+    guard !terminal.isTerminated, terminal.isActive,
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == terminal.processIdentifier
+    else { throw Failure.wrongWindow }
+}
+
 // fzf exposes its current item to actions. Record it only after collecting
 // all frames for a query. No terminal output is needed from another shell.
 @MainActor private func currentFZF(_ app: NSRunningApplication, file: URL) async throws -> String {
-    guard !app.isTerminated else { throw Failure.launch }
+    try checkTerminal(app)
     try Data().write(to: file)
     _ = post(app.processIdentifier, key: 16, flags: .maskControl)
     for _ in 0..<80 {
@@ -39,35 +45,66 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
     throw Failure.invalidTransition
 }
 
-// Calibrate in the actual frame stream. Moving the highlight down one
-// row changes two consecutive bands. Verify the selected name at each
-// step. Keep the top band only, excluding the input and the results below.
+// Measure two adjacent transitions. The two bands can span an odd number
+// of capture pixels when the display scales the terminal. The start of the
+// second band locates row two without rounding the height of row one.
 @MainActor private func fzfRow(
     _ terminal: NSRunningApplication, file: URL, names: [String], observer: Sampler, width: Int, height: Int
 ) async throws -> CGRect {
-    guard let before = try observer.take().last, before.luma.count == width * height else { throw Failure.noFrames }
-    _ = post(terminal.processIdentifier, key: 45, flags: .maskControl)
-    try await pause(250)
-    guard try await currentFZF(terminal, file: file) == names[1],
-        let after = try observer.take().last, after.luma.count == before.luma.count
-    else { throw Failure.invalidTransition }
-    _ = post(terminal.processIdentifier, key: 35, flags: .maskControl)
-    try await pause(250)
-    guard try await currentFZF(terminal, file: file) == names[0] else { throw Failure.invalidTransition }
-    var changed = [Int]()
-    for row in 0..<height {
-        var count = 0
-        for x in 20..<width {
-            let i = row * width + x
-            if abs(Int(before.luma[i]) - Int(after.luma[i])) >= 5 { count += 1 }
-        }
-        if count > 110 { changed.append(row) }
+    func move(_ key: CGKeyCode, to index: Int) async throws -> Frame {
+        try checkTerminal(terminal)
+        _ = post(terminal.processIdentifier, key: key, flags: .maskControl)
+        try await pause(250)
+        guard try await currentFZF(terminal, file: file) == names[index],
+            let frame = try observer.take().last, frame.luma.count == width * height
+        else { throw Failure.invalidTransition }
+        return frame
     }
-    if arguments.contains("--trace") { print("Diagnostic highlight", changed.prefix(100)) }
-    guard let first = changed.first, let last = changed.last, first > 0,
-        (24...72).contains(changed.count), last - first + 1 == changed.count, changed.count % 2 == 0
+    func changedRows(from before: Frame, to after: Frame) -> [Int] {
+        var changed = [Int]()
+        for row in 0..<height {
+            var count = 0
+            for x in 20..<width {
+                let i = row * width + x
+                if abs(Int(before.luma[i]) - Int(after.luma[i])) >= 5 { count += 1 }
+            }
+            if count > 110 { changed.append(row) }
+        }
+        if arguments.contains("--trace") { print("Diagnostic highlight", changed.prefix(100)) }
+        return changed
+    }
+    func band(from before: Frame, to after: Frame) throws -> Range<Int> {
+        let changed = changedRows(from: before, to: after)
+        guard let first = changed.first, let last = changed.last, first > 0,
+            (24...72).contains(changed.count), last - first + 1 == changed.count
+        else { throw Failure.wrongWindow }
+        return first..<(last + 1)
+    }
+    guard let first = try observer.take().last, first.luma.count == width * height else { throw Failure.noFrames }
+    let second = try await move(45, to: 1)
+    let third = try await move(45, to: 2)
+    let back = try await move(35, to: 1)
+    let reset = try await move(35, to: 0)
+    let upper = try band(from: first, to: second)
+    let lower = try band(from: second, to: third)
+    // Fractional scaling blends pixels across each edge. Use only pixels
+    // exclusive to the first band. The first-to-third change independently
+    // verifies that those pixels belong to the first row.
+    let step = lower.lowerBound - upper.lowerBound
+    let bottom = lower.upperBound - upper.upperBound
+    let overlap = upper.upperBound - lower.lowerBound
+    guard try band(from: third, to: back) == lower, try band(from: back, to: reset) == upper,
+        (12...36).contains(step), abs(step - bottom) <= 1, abs(overlap - step) <= 4
     else { throw Failure.wrongWindow }
-    return CGRect(x: 0, y: first, width: width, height: changed.count / 2)
+    let outside = changedRows(from: first, to: third)
+    let gap = zip(outside, outside.dropFirst()).filter { $1 > $0 + 1 }
+    guard let (end, start) = gap.first, gap.count == 1, start - end > step / 2,
+        outside.first == upper.lowerBound, outside.last == lower.upperBound - 1,
+        end >= lower.lowerBound - 1, start <= upper.upperBound,
+        abs((end - upper.lowerBound + 1) - (lower.upperBound - start)) <= 1,
+        changedRows(from: third, to: reset) == outside
+    else { throw Failure.wrongWindow }
+    return CGRect(x: 0, y: upper.lowerBound, width: width, height: step)
 }
 
 @MainActor private func startFZF(_ scratch: URL, names: [String], binary: String) async throws -> NSRunningApplication {
@@ -144,12 +181,13 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
     AXUIElementSetMessagingTimeout(app, 1)
     try await pause(1800)
     guard let client = NSRunningApplication(processIdentifier: pid),
-        let element = read(app, kAXFocusedWindowAttribute) else { throw Failure.wrongWindow }
+        let element = read(app, kAXFocusedWindowAttribute)
+    else { throw Failure.wrongWindow }
     let focus = element as! AXUIElement
     // A background app can still expose its last focused window. It can
     // receive Delete while missing the menu shortcut for Select All.
     func checkActive() throws {
-        guard client.isActive else {
+        guard client.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
             print("Picker lost foreground focus. Session interrupted.")
             throw Failure.wrongWindow
         }
@@ -282,5 +320,8 @@ private func selectedFile(_ table: AXUIElement) throws -> (String, CGRect) {
         throw error
     }
     try await stream.stopCapture()
-    if terminal?.isTerminated == false { _ = post(pid, key: 53) }
+    if let terminal {
+        try checkTerminal(terminal)
+        _ = post(pid, key: 53)
+    }
 }

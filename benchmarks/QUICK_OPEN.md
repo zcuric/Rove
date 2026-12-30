@@ -1,5 +1,9 @@
 # Quick Open and fzf
 
+[Build 26 comparison](archive/build-26/QUICK_OPEN.md) · [Build 26 raw timings](archive/build-26/quick-open-visible.csv)
+
+## Build 20 results
+
 In a folder with **50,000 filenames**, the median time from the final key to a stable selected row was **19.19 ms in Rove** and **19.25 ms in fzf** running in Ghostty. Both pickers were open. Rove led the first session and fzf led the second.
 
 These results cover Rove 0.1.0 beta build 20, fzf 0.74.4 and Ghostty 1.4.0, measured on 29 December 2026 on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are generated locally. A faster match can still appear in a later frame, so the two tests below measure different things.
@@ -25,7 +29,7 @@ Comparing the same queries within each session, Rove showed the new selection so
 
 1. Open a separate copy of the packaged Rove app in a 1,200 × 720 point window, press **Control-P** and leave the scope on **Here**. For fzf, start a dedicated Ghostty instance with its configuration files disabled and the same window size. Feed the same 50,000 sorted names into `fzf --sync -i --scheme=path`. Both tools have the names before typing starts.
 2. Type a fuzzy abbreviation such as `ldgr40138`, with 55 ms between characters. Time the final keystroke through the first frame where the verified first row settles. Earlier work can overlap that keystroke. The query sequence ends in 8 because the last digit must actually replace the top result in both pickers. This was checked before timing.
-3. Sample only the target window with ScreenCaptureKit, requesting up to 120 frames per second. Inspect a 340-point-wide strip in the selected row. Identify the row through Accessibility in Rove. In fzf, calibrate its position from two verified selections using Control-N and Control-P. Exclude the input and rows below.
+3. Sample only the target window with ScreenCaptureKit, requesting up to 120 frames per second. Inspect a 340-point-wide strip in the selected row. Identify the row through Accessibility in Rove. In fzf, use Control-N and Control-P to verify each selection. The original run moved one row down and back. Starting with build 26’s comparison, move two rows down and back to locate the first boundary even when two rows span an odd number of capture pixels. Both transitions must match in reverse. Exclude the input and rows below.
 4. Require at least 20 pixels to change by 45 or more green-channel levels. At least 98% of these pixels must be within 26 levels of the final image and stay there through the end of observation. Then verify the focused query and filename through Accessibility in Rove. For fzf, a private Control-Y binding writes the selected name to the test directory **after** sampling. A different filename, a weak transition or a missing frame fails the run.
 5. Clear the query between trials. Keep the two sessions separate and exclude the first observation of each app in each session from pooled repeats. The p95 is the 19th fastest of 20 or the 38th fastest of 40.
 
