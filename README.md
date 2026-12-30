@@ -340,6 +340,8 @@ open dist/Rove.app
 
 **Test hidden rows.** Run `swift script/verify_folder_opening.swift --hidden` to restore temporary Documents and Desktop folders in a stacked split. The check adjusts the divider through the accessibility API, toggles hidden files, selects a hidden row and verifies all four columns on screen, then swaps panes and repeats. It uses existing Accessibility and Screen Recording access. It captures only the isolated test window and keeps the image in memory.
 
+**Test Escape and Space.** Run `swift script/verify_folder_opening.swift --selection` with the keyboard and pointer idle. It starts with 150 Markdown files and selects file 141 below the initial viewport. For List, Icons, Columns and Gallery it switches to a search that hides that file, presses Escape, then verifies a unique line inside the Space preview. It also checks an empty search. Add `--intel` to test a universal build under Rosetta.
+
 **Test Space and Markdown.** Run `swift script/verify_folder_opening.swift --previews` with the keyboard and pointer idle. It uses a temporary folder, checks both Markdown modes and Quick Look in all four views, then tests images, RTF, PDF paging, Quick Open, `@` results and spaces in search. It checks that closing previews and the assistant chooser restores access to the file list. No assistant is launched. It stops if the test window loses focus.
 
 **Test neighboring columns.** Run `swift script/verify_folder_opening.swift --columns` to verify Space in both the parent and child columns. The test focuses a table, selects a file with ↓ or Accessibility, checks for that file’s marker text in the reader, then closes the reader and checks the selection.
@@ -364,29 +366,25 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 
 ## Performance
 
-[Build 30 verification](benchmarks/archive/build-30) covers split transfers, search, folder sizes and background tabs. The on-screen comparisons below are from build 29. [The live benchmark archive](https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-30) is separate from the installer.
-
 ### Folder navigation and filename lookup
 
-Build 29 was faster than Finder in **26 of 27 main comparisons** on this Mac. Rove was **at least 3× as fast in 21**, including all 18 measurements of opening folders and going back with the inspector enabled. Rove won 5 of 6 additional 1,000-file lookup comparisons.
+Build 30 was faster than Finder in **26 of 27 comparisons** on this Mac and reached **3× in 20**. It opened the selected folder and returned to the parent faster on all 18 navigation measures. The first open at 1,000 files reached 2.63×.
 
-Finder led in two 1,000-file lookups. The 95th percentile in the main session was 38.04 ms in Finder and 42.37 ms in Rove. The first lookup of the second [extra session](benchmarks/archive/build-29/recheck.csv) took 19.38 ms and 25.18 ms respectively.
+Finder led on the first 10,000-file lookup at 51.26 ms versus 64.42 ms in Rove. Rove won 5 of 6 [additional lookup measures](benchmarks/archive/build-30/recheck.csv). Finder won the other initial lookup at 1,000 files.
 
-The table gives **median milliseconds across 20 repeats**. Timing runs from the keypress through the visible result in a 1,200 × 720 point window on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
+The table shows **median milliseconds across 20 repeats**. We timed the keypress through the visible result in a 1,200 × 720 point window on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
 
 | Files | Reopen in Rove | Finder | Return in Rove | Finder | Find in Rove | Finder |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1,000 | 15.42 | 156.95 | 13.66 | 96.92 | 19.55 | 28.20 |
-| 10,000 | 13.57 | 177.18 | 14.15 | 94.34 | 26.92 | 47.52 |
-| 50,000 | 15.19 | 294.39 | 16.18 | 97.83 | 19.67 | 766.15 |
+| 1,000 | 19.85 | 162.32 | 15.13 | 102.73 | 25.14 | 29.31 |
+| 10,000 | 14.65 | 179.61 | 19.70 | 97.10 | 48.15 | 58.53 |
+| 50,000 | 15.48 | 298.29 | 15.12 | 107.13 | 46.64 | 770.52 |
 
-Rove can prepare a selected folder in the inspector and reuse a previous visit. With preloading disabled, opening the 50,000-file folder for the first time took **124.02 ms** in a separate run. Finder’s first open took 325.70 ms. Those are single samples. In the [short-interval test](benchmarks/archive/build-29/rapid-entry.csv), opening the same folder immediately after selection took 164.49 ms in build 29 and 163.53 ms in build 27 at the median. On return, we now check [both the parent name and the rows clearing](benchmarks/archive/build-29/returns.csv).
+The inspector can prepare a selected folder. With preloading disabled, the first 50,000-file open took 94.77 ms in a separate run. Finder’s first open took 299.61 ms. Those are single measurements.
 
-Filename lookup compares Rove’s current-folder filter and Finder’s type-to-select. We timed the last character of a unique prefix through the first stable frame showing the selected file. Rove showed the new selection sooner in 12 of 20 repeat pairs at 1,000 files, 18 of 20 at 10,000 files and 20 of 20 at 50,000 files. Each app ran separately. Smaller folders can be close enough that display timing changes the winner.
+The filename test measures the last key of a unique prefix. Rove filters the current folder and Finder selects a row. The visual check requires the correct selection in each app. For navigation, Rove won 18 of 18 comparisons against ForkLift and 18 of 18 against Marta. It reached 3× in 18 and 9 respectively.
 
-Rove led on 18 of 18 navigation measures against ForkLift and 18 of 18 against Marta. Rove reached 3× on 18 against ForkLift and 9 against Marta. We compared opening folders and going back in the active pane.
-
-[Build 29 results and samples](benchmarks/archive/build-29) · [Interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.29/Rove-0.1.0-beta-29-Benchmarks.html) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
+[Build 30 results and samples](benchmarks/archive/build-30) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
 
 ### Startup
 

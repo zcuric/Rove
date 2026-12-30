@@ -1,7 +1,8 @@
 // Run from the repository root after building. Needs existing Accessibility access.
-// Use --previews for Space and Markdown, --columns for focus in adjacent
-// columns, --hidden for both split orders or --reopen for retained windows
-// and folder sizes. Leave keyboard and mouse idle.
+// Use --previews for Space and Markdown, --selection for Escape and Space
+// after searching, --columns for focus in adjacent columns, --hidden for
+// both split orders or --reopen for retained windows and folder sizes.
+// Leave keyboard and mouse idle.
 // Launch Services targets a temporary app explicitly. Never set the default handler.
 import AppKit
 import ScreenCaptureKit
@@ -76,15 +77,34 @@ func codesign(_ arguments: [String]) throws {
     try await Task.sleep(for: .milliseconds(150))
 }
 
+private enum SelectionFixture {
+    static let count = 150
+    static let chosen = 141
+    static let query = "qzx"
+
+    static func name(_ index: Int) -> String {
+        index == count ? "Qzx.md" : String(format: "Note %03d.md", index)
+    }
+
+    static func marker(_ index: Int) -> String { "Search fixture \(index) end" }
+}
+
 /// Use a fresh domain so Rove can save and restore its Markdown setting
 /// normally. Command-line overrides would prevent the picker from changing it.
-@MainActor func preparePreviews(_ folder: URL, domain: String) throws {
+@MainActor func preparePreviews(_ folder: URL, domain: String, selectionCheck: Bool) throws {
     UserDefaults.standard.setPersistentDomain(
         [
             "browserMode": "list", "previewDocuments": true, "formatMarkdown": true, "systemQuickLook": false,
             "hideExtensions": false, "hidden": false, "inspector": false, "rememberFolderViews": false,
         ], forName: domain)
     UserDefaults.standard.synchronize()
+    if selectionCheck {
+        for index in 1...SelectionFixture.count {
+            let item = folder.appendingPathComponent(SelectionFixture.name(index))
+            try Data(SelectionFixture.marker(index).utf8).write(to: item, options: .withoutOverwriting)
+        }
+        return
+    }
     let note = "# Field notes\n\nA **quick look** at the coast.\n"
     try Data(note.utf8).write(to: folder.appendingPathComponent("01 Field notes.md"))
     try Data([0, 2, 12, 75, 33, 45, 38]).write(to: folder.appendingPathComponent("02 Dataset.roveunknown"))
@@ -137,7 +157,8 @@ struct AdjacentCheck {
 }
 
 @MainActor func checkPreviews(
-    _ app: NSRunningApplication, browser: AXUIElement, in window: AXUIElement, adjacent: AdjacentCheck? = nil
+    _ app: NSRunningApplication, browser: AXUIElement, in window: AXUIElement, adjacent: AdjacentCheck? = nil,
+    selectionCheck: Bool = false
 ) async throws {
     func children(_ element: AXUIElement) -> [AXUIElement] {
         attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
@@ -233,12 +254,99 @@ struct AdjacentCheck {
         }
     }
 
+    func elements(_ view: AXUIElement, _ attributeName: String) -> [AXUIElement] {
+        attribute(view, attributeName) as? [AXUIElement] ?? []
+    }
+
+    if selectionCheck {
+        // The visible selection and the file actually opened by Space are
+        // independent checks. Neither the status bar nor the row number alone
+        // is sufficient after replacing the search results with the full list.
+        let index = SelectionFixture.chosen
+        let count = SelectionFixture.count
+        func tables(_ view: AXUIElement, depth: Int = 0) -> [AXUIElement] {
+            guard depth < 22, let role = attribute(view, kAXRoleAttribute) as? String else { return [] }
+            if role == kAXTableRole || role == kAXOutlineRole { return [view] }
+            if [kAXToolbarRole, kAXListRole, "AXGrid"].contains(role) { return [] }
+            return children(view).flatMap { tables($0, depth: depth + 1) }
+        }
+        func status(_ value: String) -> Bool { find([kAXStaticTextRole], value, in: window) != nil }
+        func editing(_ value: String) -> Bool {
+            guard let raw = attribute(browser, kAXFocusedUIElementAttribute),
+                CFGetTypeID(raw) == AXUIElementGetTypeID()
+            else { return false }
+            let field = raw as! AXUIElement
+            return matches(field, kAXTextFieldRole) && (attribute(field, kAXValueAttribute) as? String ?? "") == value
+        }
+        func selected(_ table: AXUIElement, _ item: Int) -> AXUIElement? {
+            let rows = elements(table, kAXSelectedRowsAttribute)
+            guard rows.count == 1, let row = rows.first,
+                find([kAXCellRole, kAXStaticTextRole, kAXRowRole], SelectionFixture.name(item), in: row) != nil
+            else { return nil }
+            return row
+        }
+        func restored(_ mode: String) -> Bool {
+            guard !reading(), !editing(""), status("\(count) items"), status("1 selected") else { return false }
+            if mode == "Icons" { return find([kAXSliderRole], "Thumbnail size", in: window) != nil }
+            if mode == "Gallery" { return tables(window).count < 2 && text(SelectionFixture.marker(index)) }
+            let lists = tables(window)
+            guard lists.count == (mode == "Columns" ? 2 : 1),
+                let table = lists.first(where: { elements($0, kAXRowsAttribute).count == count }),
+                let row = selected(table, index)
+            else { return false }
+            return elements(table, kAXVisibleRowsAttribute).contains { CFEqual($0, row) }
+        }
+        func preview(_ stage: String) async throws {
+            try await key(49)
+            try await wait(stage + " — file contents") { reading() && text(SelectionFixture.marker(index)) }
+            try await key(49)
+            try await wait(stage + " — close preview") { !reading() }
+        }
+
+        try await wait("Unfiltered list") { status("\(count) items") && tables(window).count == 1 }
+        guard let list = tables(window).first else { throw CheckError.badFixture }
+        let rows = elements(list, kAXRowsAttribute)
+        let visible = elements(list, kAXVisibleRowsAttribute)
+        guard rows.count == count, !visible.isEmpty, !visible.contains(where: { CFEqual($0, rows[index - 1]) })
+        else { throw CheckError.badFixture }
+        // Select the preceding file and let Down scroll the chosen one into view.
+        try verifyTarget(window)
+        let result = AXUIElementSetAttributeValue(
+            list, kAXSelectedRowsAttribute as CFString, [rows[index - 2]] as CFArray)
+        guard result == .success else { throw CheckError.interrupted("AXSelectedRows \(result.rawValue)") }
+        try await key(125)
+        for (mode, code) in [("List", 19), ("Icons", 18), ("Columns", 20), ("Gallery", 21)] {
+            if mode != "List" { try await key(CGKeyCode(code), .maskCommand) }
+            try await wait(mode + " — original selection") { restored(mode) }
+            try await preview(mode)
+            for filtered in [true, false] {
+                let stage = mode + (filtered ? " filtered search" : " empty search")
+                try await key(3, .maskCommand)
+                try await wait(stage + " — focus search") { editing("") }
+                if filtered {
+                    for (code, letter) in [(12, "q"), (6, "z"), (7, "x")] {
+                        try await key(CGKeyCode(code), character: letter)
+                    }
+                    try await wait(stage + " — single different result") {
+                        guard editing(SelectionFixture.query), status("1 match"), status("1 selected") else {
+                            return false
+                        }
+                        return mode == "Icons" || mode == "Gallery"
+                            || tables(window).contains { selected($0, count) != nil }
+                    }
+                }
+                try await key(53)
+                try await wait(stage + " — restore selection and focus") { restored(mode) }
+                try await preview(stage)
+                print("Verified", stage, "→ Escape → Space on", SelectionFixture.name(index))
+            }
+        }
+        return
+    }
+
     if let adjacent {
         let child = adjacent.child
         let useAX = adjacent.useAX
-        func elements(_ view: AXUIElement, _ attributeName: String) -> [AXUIElement] {
-            attribute(view, attributeName) as? [AXUIElement] ?? []
-        }
         func table(containing name: String, in view: AXUIElement, depth: Int = 0) -> AXUIElement? {
             guard depth < 20 else { return nil }
             if matches(view, kAXTableRole) || matches(view, kAXOutlineRole) {
@@ -872,11 +980,14 @@ private let reopenRows = [
     let args = CommandLine.arguments.dropFirst()
     let intel = args.contains("--intel")
     let hidden = args.contains("--hidden")
+    let selectionCheck = args.contains("--selection")
     let previews = args.contains("--previews")
     let reopen = args.contains("--reopen")
-    guard [previews, hidden, reopen, adjacent != nil].filter({ $0 }).count <= 1 else { throw CheckError.usage }
+    guard [previews, selectionCheck, hidden, reopen, adjacent != nil].filter({ $0 }).count <= 1 else {
+        throw CheckError.usage
+    }
     let paths = args.filter {
-        $0 != "--intel" && $0 != "--hidden" && $0 != "--previews" && $0 != "--reopen" && $0 != "--columns"
+        !["--intel", "--hidden", "--previews", "--selection", "--reopen", "--columns"].contains($0)
     }
     guard paths.count <= 1, paths.first?.hasPrefix("--") != true else { throw CheckError.usage }
     guard AXIsProcessTrusted() else { throw CheckError.accessibilityRequired }
@@ -921,7 +1032,7 @@ private let reopenRows = [
         names = ["Adjacent Parent"]
     } else if reopen {
         names = ["Left fixture", "Right fixture", "Requested fixture"]
-    } else if previews {
+    } else if previews || selectionCheck {
         names = ["Preview fixtures"]
     } else {
         names = hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
@@ -934,12 +1045,16 @@ private let reopenRows = [
     let config = NSWorkspace.OpenConfiguration()
     if intel { config.architecture = CPU_TYPE_X86_64 }
     config.arguments = [
-        "-startup", "Choose folder…", "-startPath", previews ? destinations[0].path : temp.path, "-showStorage", "NO",
+        "-startup", "Choose folder…", "-startPath", previews || selectionCheck ? destinations[0].path : temp.path,
+        "-showStorage", "NO",
         "-bookmarks", "<>", "-rememberRecent", "NO", "-rememberShelf", "NO",
     ]
-    if previews {
-        try preparePreviews(destinations[0], domain: id)
+    if previews || selectionCheck {
+        try preparePreviews(destinations[0], domain: id, selectionCheck: selectionCheck)
         config.arguments += ["-AppleLanguages", "(en)"]
+        if selectionCheck {
+            config.arguments += ["-sidebar", "NO", "-statusBar", "YES", "-iconPreviews", "NO"]
+        }
     }
     let instance: NSRunningApplication
     let columnRoot = adjacent == nil ? nil : try prepareColumns(destinations[0], domain: id)
@@ -995,8 +1110,9 @@ private let reopenRows = [
             try await checkPreviews(instance, browser: browser, in: expect(columnRoot), adjacent: adjacent)
         } else if reopen {
             try await checkReopening(instance, browser: browser, bundle: bundle, folders: destinations)
-        } else if previews {
-            try await checkPreviews(instance, browser: browser, in: expect(destinations[0]))
+        } else if previews || selectionCheck {
+            try await checkPreviews(
+                instance, browser: browser, in: expect(destinations[0]), selectionCheck: selectionCheck)
         } else if hidden {
             guard #available(macOS 14, *) else { throw CheckError.usage }
             try await checkHidden(instance, in: expect(destinations[1]))
