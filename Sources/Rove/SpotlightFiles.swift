@@ -3,8 +3,15 @@ import Foundation
 import RoveCore
 import os
 
+@MainActor protocol SpotlightSearching: AnyObject {
+    func cancel()
+    func search(
+        _ text: String, hidden: Bool, limit: Int, deliver: @escaping @MainActor (SearchSnapshot?, Bool) -> Void
+    )
+}
+
 /// One explicit Quick Open search. Never keep a live Spotlight subscription.
-@MainActor final class SpotlightFiles {
+@MainActor final class SpotlightFiles: SpotlightSearching {
     private var request: SpotlightRequest?
 
     deinit { request?.cancel() }
@@ -32,6 +39,25 @@ import os
     }
 }
 
+/// Read at most one progress batch per phase. A filtered prefix batch
+/// must not suppress the first useful page of the wider search.
+struct SpotlightSamples {
+    private(set) var leading = [Entry]()
+    private var sampled = false
+
+    mutating func shouldRead(done: Bool, count: @autoclosure () -> Int) -> Bool {
+        if done { return true }
+        guard !sampled, count() > 0 else { return false }
+        sampled = true
+        return true
+    }
+
+    mutating func finishPrefix(_ snapshot: SearchSnapshot?) {
+        leading = snapshot?.entries ?? []
+        sampled = !leading.isEmpty
+    }
+}
+
 /// NSMetadataQuery requires start() on its operation queue. Its notifications,
 /// result access and stop() stay on that same serial queue. Only the cancellation
 /// flag crosses queues so a new keystroke can interrupt a large result batch.
@@ -49,8 +75,7 @@ private final class SpotlightRequest: NSObject, @unchecked Sendable {
     private let report: @MainActor @Sendable (SpotlightRequest, SearchSnapshot?, Bool) -> Void
     private var query: NSMetadataQuery?
     private var lookingForPrefixes = false
-    private var sampledProgress = false
-    private var leading = [Entry]()
+    private var samples = SpotlightSamples()
 
     init(
         _ filter: SpotlightFilename,
@@ -113,14 +138,13 @@ private final class SpotlightRequest: NSObject, @unchecked Sendable {
         stop()
         guard !cancelled.withLock({ $0 }) else { return }
         if lookingForPrefixes {
+            samples.finishPrefix(snapshot)
             if let snapshot, !snapshot.entries.isEmpty {
-                leading = snapshot.entries
-                sampledProgress = true
                 DispatchQueue.main.async { self.report(self, snapshot, false) }
             }
             // Let the next keystroke cancel the broader pass. With no
             // prefix hits, proceed straight to substring matches.
-            schedule(prefix: false, after: leading.isEmpty ? 0 : 0.045)
+            schedule(prefix: false, after: samples.leading.isEmpty ? 0 : 0.045)
         } else {
             DispatchQueue.main.async { self.report(self, snapshot, true) }
         }
@@ -129,16 +153,11 @@ private final class SpotlightRequest: NSObject, @unchecked Sendable {
     @objc private func receive(_ notification: Notification) {
         let done = notification.name == .NSMetadataQueryDidFinishGathering
         guard let query, (notification.object as? NSMetadataQuery) === query,
-            done || !sampledProgress, !cancelled.withLock({ $0 })
+            !cancelled.withLock({ $0 }), samples.shouldRead(done: done, count: query.resultCount)
         else { return }
-        if !done {
-            guard query.resultCount > 0 else { return }
-            // Even when every early match is hidden, read that batch only once.
-            sampledProgress = true
-        }
         query.disableUpdates()
         let snapshot = filter.snapshot(
-            count: query.resultCount, partial: lookingForPrefixes || !done, leading: leading,
+            count: query.resultCount, partial: lookingForPrefixes || !done, leading: samples.leading,
             cancelled: { self.cancelled.withLock { $0 } },
             read: { index in
                 let item = query.result(at: index) as? NSMetadataItem
@@ -214,19 +233,23 @@ struct SpotlightFilename: Sendable {
         let inspected = min(count, partial ? 64 : max(64, limit * 3))
         var matches: [(entry: Entry, rank: Int)] = []
         var seen = Set<String>()
+        var outsideSample = count > inspected ? Set(leading.map(\.id)) : []
         for index in 0..<inspected {
             if cancelled() { return nil }
-            guard let metadata = read(index), let entry = entry(metadata), seen.insert(entry.id).inserted,
+            guard let metadata = read(index) else { continue }
+            // New visibility data wins even if it filters the item out.
+            if !outsideSample.isEmpty, let path = metadata[NSMetadataItemPathKey] as? String {
+                outsideSample.remove(path)
+            }
+            guard let entry = entry(metadata), seen.insert(entry.id).inserted,
                 let rank = rank(entry.name)
             else { continue }
             matches.append((entry, rank))
         }
         // A broad result can have more recent substring hits than our read
         // budget. Keep verified prefix hits outside that bounded sample.
-        if count > inspected {
-            for entry in leading where seen.insert(entry.id).inserted {
-                if let rank = rank(entry.name) { matches.append((entry, rank)) }
-            }
+        for entry in leading where outsideSample.contains(entry.id) && seen.insert(entry.id).inserted {
+            if let rank = rank(entry.name) { matches.append((entry, rank)) }
         }
         matches.sort { $0.rank < $1.rank }
         return SearchSnapshot(

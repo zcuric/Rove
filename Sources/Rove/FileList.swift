@@ -520,15 +520,60 @@ struct FileList: NSViewRepresentable {
             if let row = selection.first, row > 0 { table.scrollRowToVisible(row) }
         }
 
+        // Relative dates in retained cells expire at the end of the day.
+        private var namesInstalled: Date?
+
         // Switch row geometry together with the first matching rows. The
         // next SwiftUI pass sees the same layout and revision.
         func install(_ entries: [Entry], in table: FileTable, layout: RowLayout) {
             self.layout = layout
+            namesInstalled = layout.sharedParent == nil ? nil : .now
             rows = entries
             let base = Preferences.shared.density.height
             let height = layout == .details ? max(43, base + 15) : base
             if table.rowHeight != height { table.rowHeight = height }
             table.reloadData()
+        }
+
+        /// A refinement can drop thousands of matches below the fold without
+        /// changing the rows on screen. Compare only views AppKit has created,
+        /// including any it retains outside the visible rect.
+        func refineNames(_ entries: [Entry], in table: FileTable, layout next: RowLayout) -> Bool {
+            guard case .names = next, layout == next, parked == nil, !entries.isEmpty,
+                table.headerView != nil, table.numberOfColumns > 0, table.numberOfRows == liveRows.count,
+                table.rowHeight == Preferences.shared.density.height, table.rows(in: table.visibleRect).location == 0,
+                let scroll = table.enclosingScrollView, appearance == FileAppearance(Preferences.shared),
+                previews == pane.listThumbnails, autoSize == pane.autoSize, columns == pane.columns,
+                adaptive == pane.adaptiveColumns, order == pane.sort, ascending == pane.asc,
+                let namesInstalled, Calendar.current.isDateInToday(namesInstalled)
+            else { return false }
+            let countChanged = liveRows.count != entries.count
+            // A legacy scrollbar can change the width and adaptive columns.
+            if countChanged, scroll.autohidesScrollers, scroll.scrollerStyle == .legacy,
+                CGFloat(min(liveRows.count, entries.count)) * table.rowHeight <= scroll.bounds.height
+            {
+                return false
+            }
+            let totals = columns.contains(where: \.usesTotals)
+            var changed = IndexSet()
+            var retained = 0
+            table.enumerateAvailableRowViews { [liveRows] _, row in
+                guard entries.indices.contains(row), liveRows.indices.contains(row) else { return }
+                // Folder totals can change independently of the indexed metadata.
+                if (!totals || !entries[row].needsTotal) && entries[row] == liveRows[row] {
+                    retained += 1
+                } else {
+                    changed.insert(row)
+                }
+            }
+            guard retained > changed.count else { return false }
+
+            rows = entries
+            if countChanged { table.noteNumberOfRowsChanged() }
+            if !changed.isEmpty {
+                table.reloadData(forRowIndexes: changed, columnIndexes: IndexSet(integersIn: 0..<table.numberOfColumns))
+            }
+            return true
         }
 
         /// Install the actual data source and the visible rows before the
@@ -542,7 +587,10 @@ struct FileList: NSViewRepresentable {
                 syncing = false
             }
             return table.present {
-                install(entries, in: table, layout: RowLayout(pane))
+                let next = RowLayout(pane)
+                if !refineNames(entries, in: table, layout: next) {
+                    install(entries, in: table, layout: next)
+                }
                 select(selection, in: table, scrollReset: scrollReset)
             }
         }

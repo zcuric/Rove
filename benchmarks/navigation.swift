@@ -8,7 +8,7 @@ import ScreenCaptureKit
 import Vision
 
 enum Failure: Error {
-    case usage, permissions, badFixture, launch, wrongWindow, invalidTransition, noFrames, unsettled
+    case usage, permissions, badFixture, launch, wrongWindow, invalidTransition, noFrames, unsettled, interrupted
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -224,7 +224,27 @@ func read(_ obj: AXUIElement, _ key: String) -> CFTypeRef? {
     return result
 }
 
-func post(_ pid: pid_t, key: CGKeyCode, flags: CGEventFlags = [], text: String? = nil) -> Double {
+// Hardware counters exclude the keys posted directly to the test process.
+// Keep the original values across a whole comparison, including the gaps
+// between processes. Never collect the contents of the user's input.
+func inputCounts() -> String {
+    [
+        CGEventType.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+        .scrollWheel, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+    ].map { String(CGEventSource.counterForEventType(.hidSystemState, eventType: $0)) }
+        .joined(separator: ",")
+}
+
+private enum BenchmarkInput {
+    static let snapshot = ProcessInfo.processInfo.environment["ROVE_BENCHMARK_INPUT"] ?? inputCounts()
+}
+
+func requireIdle() throws {
+    guard BenchmarkInput.snapshot == inputCounts() else { throw Failure.interrupted }
+}
+
+func post(_ pid: pid_t, key: CGKeyCode, flags: CGEventFlags = [], text: String? = nil) throws -> Double {
+    try requireIdle()
     var start = 0.0
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)!
@@ -259,16 +279,16 @@ enum Product: String {
         case .rove: Region(x: 0.235, y: 0.36, width: 0.115, height: 0.38)
         }
     }
-    func enter(_ pid: pid_t) -> Double {
+    func enter(_ pid: pid_t) throws -> Double {
         switch self {
-        case .marta: post(pid, key: 36)
-        default: post(pid, key: 125, flags: .maskCommand)
+        case .marta: try post(pid, key: 36)
+        default: try post(pid, key: 125, flags: .maskCommand)
         }
     }
-    func leave(_ pid: pid_t) -> Double {
+    func leave(_ pid: pid_t) throws -> Double {
         switch self {
-        case .marta: post(pid, key: 51)
-        default: post(pid, key: 126, flags: .maskCommand)
+        case .marta: try post(pid, key: 51)
+        default: try post(pid, key: 126, flags: .maskCommand)
         }
     }
 }
@@ -403,7 +423,7 @@ func selectionTime(_ frames: [Frame], start: Double, rect: CGRect, width: Int, h
     print("app,items,iteration,target,selected_ms,changed_pixels")
     for iteration in 0...runs {
         try check(false)
-        _ = product.enter(pid)
+        _ = try product.enter(pid)
         try await pause(size > 10000 ? 2400 : 1250)
         try check(true)
         guard let table = fileTable(focus) else { throw Failure.wrongWindow }
@@ -420,7 +440,7 @@ func selectionTime(_ frames: [Frame], start: Double, rect: CGRect, width: Int, h
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
                 throw Failure.wrongWindow
             }
-            submitted = post(pid, key: key, text: String(char))
+            submitted = try post(pid, key: key, text: String(char))
         }
         try await pause(size > 10000 ? 1650 : 800)
         let frames = try observer.take()
@@ -441,10 +461,10 @@ func selectionTime(_ frames: [Frame], start: Double, rect: CGRect, width: Int, h
         try await pause(240)
         try check(true)
         if product == .rove {
-            _ = post(pid, key: 53)
+            _ = try post(pid, key: 53)
             try await pause(350)
         }
-        _ = product.leave(pid)
+        _ = try product.leave(pid)
         try await pause(650)
         try check(false)
     }
@@ -576,6 +596,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
         }
         try? fm.removeItem(at: scratch)
     }
+    try requireIdle()
     var pid: pid_t
     switch product {
     case .rove:
@@ -604,6 +625,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
     }
     var tracked: AXUIElement?
     func check(_ inside: Bool) throws {
+        try requireIdle()
         // AX can return the last focused window of a background application.
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
             let win = focused()
@@ -660,23 +682,23 @@ func matches(_ title: String, _ expected: String) -> Bool {
     print("Geometry", product.rawValue, window.frame.width, window.frame.height)
     if product == .marta { try await verifyMarta(window, marker: container.lastPathComponent) }
     if product == .finder {
-        _ = post(pid, key: 19, flags: .maskCommand)
+        _ = try post(pid, key: 19, flags: .maskCommand)
         if arguments.contains("--list") {
             try await pause(420)
             try check(false)
-            _ = product.enter(pid)
+            _ = try product.enter(pid)
             try await pause(2400)
             try check(true)
-            _ = post(pid, key: 19, flags: .maskCommand)
+            _ = try post(pid, key: 19, flags: .maskCommand)
             try await pause(800)
-            _ = product.leave(pid)
+            _ = try product.leave(pid)
             try await pause(550)
             try check(false)
         }
     }
     try check(false)
-    if product == .rove && delay == nil { _ = post(pid, key: 125) }
-    if arguments.contains("--down") { _ = post(pid, key: 125) }
+    if product == .rove && delay == nil { _ = try post(pid, key: 125) }
+    if arguments.contains("--down") { _ = try post(pid, key: 125) }
     try await pause(420)
     func closeFixture() throws {
         if product == .finder, let front = focused(), CFEqual(front, focus),
@@ -735,12 +757,12 @@ func matches(_ title: String, _ expected: String) -> Bool {
             var selection: Double?
             if let delay {
                 try check(false)
-                selection = post(pid, key: 125)
+                selection = try post(pid, key: 125)
                 try await pause(delay)
             }
             try check(false)
             guard let parent = try observer.take().last?.label, !parent.isEmpty else { throw Failure.noFrames }
-            let open = product.enter(pid)
+            let open = try product.enter(pid)
             let first = try await transition(
                 start: open, minimum: size <= 1000 ? 740 : size <= 10000 ? 1350 : 2800)
             try check(true)
@@ -748,7 +770,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
                 try await verifyMarta(window, marker: folder.lastPathComponent)
                 try await pause(500)
             }
-            let up = product.leave(pid)
+            let up = try product.leave(pid)
             let second = try await transition(start: up, minimum: 650, parent: parent)
             try check(false)
             let cleared = String(format: "%.3f", second.listMS)
@@ -777,6 +799,11 @@ func matches(_ title: String, _ expected: String) -> Bool {
 #if CHECK_FRAMES
     try verifyFrameTimings()
 #else
+    if arguments == ["--input-counts"] {
+        print(inputCounts())
+        exit(0)
+    }
+    _ = BenchmarkInput.snapshot
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     Task { @MainActor in

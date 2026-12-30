@@ -91,6 +91,7 @@ extension Action {
 @MainActor final class CommandPalette: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     enum Mode { case command, jump, quickOpen }
     private unowned let w: Workspace
+    private let spotlight: (any SpotlightSearching)?
     private let card = PaletteCard()
     private let input = SearchInput()
     private let glyph = NSImageView()
@@ -137,8 +138,9 @@ extension Action {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    init(_ workspace: Workspace) {
+    init(_ workspace: Workspace, spotlight: (any SpotlightSearching)? = nil) {
         w = workspace
+        self.spotlight = spotlight
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         isHidden = true
         wantsLayer = true
@@ -203,6 +205,7 @@ extension Action {
         list.rowSizeStyle = .custom
         list.rowHeight = 38
         list.usesAutomaticRowHeights = false
+        list.allowsEmptySelection = true
         list.focusRingType = .none
         list.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         list.delegate = self
@@ -375,7 +378,7 @@ extension Action {
         }
         input.stringValue = query
         if mode == .quickOpen {
-            picker = QuickOpenSession(w.pane) { [weak self] result, keep in
+            picker = QuickOpenSession(w.pane, spotlight: spotlight) { [weak self] result, keep in
                 self?.showFiles(result, keep: keep)
             }
             peek.isHidden = false
@@ -631,7 +634,7 @@ extension Action {
                 // Keep the command under the keyboard stable while files arrive.
                 let anchor = max(self.list.selectedRow + 1, 4)
                 combined.insert(contentsOf: more, at: min(combined.count, anchor))
-                self.update(combined, keep: true)
+                self.update(combined, keep: true, selection: max(0, self.list.selectedRow))
                 if let move = self.pendingMove {
                     self.pendingMove = nil
                     if !combined.isEmpty {
@@ -702,17 +705,20 @@ extension Action {
                 picker.scope == .mac ? "Spotlight unavailable. Choose Here or Subfolders." : "Couldn’t read this folder"
             return
         }
-        var anchor: String?
-        if keep, picker.moved, results.indices.contains(list.selectedRow),
-            case .file(let entry) = results[list.selectedRow].target
-        {
-            anchor = entry.id
+        let preserveChoice = keep && picker.moved
+        var selection: Int? = 0
+        if preserveChoice {
+            // Once an explicit choice disappears, leave the list unselected
+            // across refreshes until navigation or a new query chooses again.
+            selection = selectedFile.flatMap { chosen in
+                snapshot.entries.firstIndex { $0.id == chosen.id }
+            }
+            if selection == nil { resumeEditing() }
         }
         let options = snapshot.entries.map { item in
             PaletteOption(item.name, item.isDirectory ? "folder" : "doc", picker.folder(of: item), .file(item))
         }
-        update(options, keep: anchor != nil)
-        if let anchor, let index = snapshot.entries.firstIndex(where: { $0.id == anchor }) { select(index) }
+        update(options, keep: preserveChoice, selection: selection)
         let count = snapshot.matched
         let shown = options.count < count ? "\(options.count) of " : ""
         let state = picker.loading ? "Scanning" : picker.scopeTitle
@@ -722,11 +728,13 @@ extension Action {
             // Spotlight reports the count before visibility filtering and
             // deduplication. Never label that as an exact visible match count.
             status.stringValue =
-                picker.query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "This Mac  ·  Spotlight"
-                : picker.loading
-                    ? "\(options.count) shown  ·  Searching This Mac…"
-                    : "\(options.count) shown  ·  \(count.formatted()) indexed"
+                picker.incomplete
+                ? "\(options.count) shown  ·  Spotlight incomplete"
+                : picker.query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "This Mac  ·  Spotlight"
+                    : picker.loading
+                        ? "\(options.count) shown  ·  Searching This Mac…"
+                        : "\(options.count) shown  ·  \(count.formatted()) indexed"
             if options.isEmpty {
                 if picker.loading {
                     empty.stringValue = "Searching Spotlight…"
@@ -757,6 +765,7 @@ extension Action {
             // ranking. A partial batch can still be navigated explicitly.
             if !picker.loading, let action = picker.pendingAction {
                 picker.pendingAction = nil
+                guard !picker.incomplete, results.indices.contains(list.selectedRow) else { return }
                 choose(list.selectedRow, action: action)
             }
         }
@@ -892,8 +901,7 @@ extension Action {
         }
     }
 
-    private func update(_ values: [PaletteOption], keep: Bool = false) {
-        let selection = keep ? max(0, list.selectedRow) : 0
+    private func update(_ values: [PaletteOption], keep: Bool = false, selection: Int? = 0) {
         // A newly discovered tool or an incoming batch of files can change
         // the tail without touching the visible commands. Keep those cells.
         let prior = results
@@ -921,9 +929,11 @@ extension Action {
         empty.isHidden = !values.isEmpty
         empty.stringValue =
             fileMode ? "No matching files" : jump ? "No matching folders" : "No matching commands or files"
-        if !values.isEmpty {
+        if let selection, !values.isEmpty {
             let next = min(selection, values.count - 1)
             if list.selectedRow != next { select(next) }
+        } else if list.selectedRow != -1 {
+            list.deselectAll(nil)
         }
         if !keep && scroll.contentView.bounds.origin != .zero { list.scroll(.zero) }
         selectionChanged()

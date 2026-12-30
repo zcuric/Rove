@@ -51,4 +51,89 @@ final class SearchRowTests: XCTestCase {
         XCTAssertFalse(cell.hasPath)
         XCTAssertEqual(cell.accessibilityValue() as? String, first.name)
     }
+
+    @MainActor func testRefiningMaterializedRowsAndChangingTail() throws {
+        _ = NSApplication.shared
+        let root = URL(fileURLWithPath: "/Projects/Reports", isDirectory: true)
+        let pane = Pane(root, mode: .list)
+        let coordinator = FileList.Coordinator(pane)
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 720, height: 320))
+        let table = FileTable(frame: scroll.bounds)
+        scroll.documentView = table
+        defer { scroll.documentView = nil }
+        table.style = .plain
+        table.rowSizeStyle = .custom
+        table.usesAutomaticRowHeights = false
+        table.intercellSpacing = .zero
+        table.headerView = FileHeader(frame: NSRect(x: 0, y: 0, width: 720, height: 30))
+        for field in [Order.name, .size, .modified] {
+            let column = NSTableColumn(identifier: .init(field.rawValue))
+            column.width = 225
+            table.addTableColumn(column)
+        }
+        table.delegate = coordinator
+        table.dataSource = coordinator
+        coordinator.columns = pane.columns
+        coordinator.adaptive = pane.adaptiveColumns
+        coordinator.order = pane.sort
+        coordinator.ascending = pane.asc
+        coordinator.previews = pane.listThumbnails
+        coordinator.autoSize = pane.autoSize
+        coordinator.appearance = FileAppearance(Preferences.shared)
+        let layout = FileList.RowLayout.names(parent: root.compactPath)
+        func item(_ i: Int, bytes: Int64 = 120) -> Entry {
+            Entry(
+                url: root.appendingPathComponent("Report-\(i).md", isDirectory: false),
+                isDirectory: false, isLink: false, size: bytes,
+                modified: Date(timeIntervalSince1970: Double(bytes)), dataless: true)
+        }
+        func verify(_ row: Int, _ entry: Entry) throws {
+            let name = try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: true) as? NameCell)
+            XCTAssertEqual(name.accessibilityLabel(), entry.name)
+            XCTAssertEqual(name.accessibilityValue() as? String, entry.name + " " + root.compactPath)
+            XCTAssertEqual(name.toolTip, entry.url.compactPath)
+            let size = try XCTUnwrap(table.view(atColumn: 1, row: row, makeIfNecessary: true) as? DetailCell)
+            XCTAssertEqual(size.accessibilityValue() as? String, fileSize(entry.size))
+            let date = try XCTUnwrap(table.view(atColumn: 2, row: row, makeIfNecessary: true) as? DetailCell)
+            XCTAssertEqual(date.accessibilityValue() as? String, Dates.string(entry.modified))
+        }
+        var entries = (0..<80).map { item($0) }
+        coordinator.install(entries, in: table, layout: layout)
+        table.scrollToStart()
+        scroll.layoutSubtreeIfNeeded()
+        for row in 0..<8 {
+            _ = try XCTUnwrap(table.rowView(atRow: row, makeIfNecessary: true))
+            try verify(row, entries[row])
+        }
+        try verify(45, entries[45])  // Materialize an offscreen row, but leave 67 unseen.
+        table.selectRowIndexes([1], byExtendingSelection: false)
+        let retained = try XCTUnwrap(table.view(atColumn: 0, row: 0, makeIfNecessary: true))
+        entries.swapAt(1, 2)
+        entries.swapAt(45, 67)
+        XCTAssertTrue(coordinator.refineNames(entries, in: table, layout: layout))
+        XCTAssertTrue(table.view(atColumn: 0, row: 0, makeIfNecessary: true) === retained)
+        XCTAssertEqual(table.selectedRowIndexes, [1])
+        for row in [1, 2, 45, 67] { try verify(row, entries[row]) }
+
+        entries[1] = item(2, bytes: 1_000_000)
+        entries.removeLast(40)
+        XCTAssertTrue(coordinator.refineNames(entries, in: table, layout: layout))
+        XCTAssertEqual(table.numberOfRows, 40)
+        try verify(1, entries[1])
+        entries += (100..<155).map { item($0) }
+        XCTAssertTrue(coordinator.refineNames(entries, in: table, layout: layout))
+        XCTAssertEqual(table.numberOfRows, 95)
+        for row in [45, 67, 94] { try verify(row, entries[row]) }
+
+        let reversed = Array(entries.reversed())
+        XCTAssertFalse(coordinator.refineNames(reversed, in: table, layout: layout))
+        XCTAssertFalse(coordinator.refineNames(entries, in: table, layout: .names(parent: "/Other")))
+        XCTAssertFalse(coordinator.refineNames(entries, in: table, layout: .details))
+        coordinator.previews.toggle()
+        XCTAssertFalse(coordinator.refineNames(entries, in: table, layout: layout))
+        XCTAssertEqual(coordinator.rows, entries, "A rejected refinement must leave the data source untouched.")
+        coordinator.install(reversed, in: table, layout: .details)
+        XCTAssertEqual(coordinator.layout, .details)
+        XCTAssertEqual(coordinator.rows, reversed)
+    }
 }

@@ -5,6 +5,33 @@ import XCTest
 @testable import Rove
 
 final class QuickOpenSessionTests: XCTestCase {
+    /// Keep cancelled callbacks so tests can deliver them out of order.
+    @MainActor private final class SpotlightStub: SpotlightSearching {
+        private var deliveries = [@MainActor (SearchSnapshot?, Bool) -> Void]()
+        let root: URL
+
+        init(_ root: URL) { self.root = root }
+        func cancel() {}
+
+        func search(
+            _ text: String, hidden: Bool, limit: Int, deliver: @escaping @MainActor (SearchSnapshot?, Bool) -> Void
+        ) {
+            deliveries.append(deliver)
+        }
+
+        func send(_ names: [String]?, done: Bool, request: Int? = nil) {
+            let result = names.map { names in
+                let entries = names.map {
+                    Entry(
+                        url: root.appendingPathComponent($0, isDirectory: false), isDirectory: false,
+                        isLink: false, size: 0, modified: .distantPast)
+                }
+                return SearchSnapshot(entries: entries, scanned: names.count, matched: names.count, skipped: 0)
+            }
+            deliveries[request ?? (deliveries.count - 1)](result, done)
+        }
+    }
+
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     var source: URL { root.appendingPathComponent("Sources", isDirectory: true) }
 
@@ -24,6 +51,95 @@ final class QuickOpenSessionTests: XCTestCase {
         w.pane.start()
         try await eventually { !w.pane.loading && w.pane.rows.count == 3 }
         return w
+    }
+
+    @MainActor func testLosingExplicitSpotlightChoiceCancelsQueuedActionAcrossRefreshes() async throws {
+        let w = try await start()
+        let source = SpotlightStub(root)
+        let palette = CommandPalette(w, spotlight: source)
+        defer {
+            palette.dismiss()
+            w.pane.leave()
+        }
+        palette.show(.quickOpen, query: "Fi", scope: .mac)
+        let picker = try XCTUnwrap(palette.picker)
+        func down() {
+            XCTAssertTrue(
+                palette.control(NSTextField(), textView: NSTextView(), doCommandBy: #selector(NSResponder.moveDown(_:)))
+            )
+        }
+        down()
+        palette.choose(palette.selectedRow, action: .reveal)
+        source.send(["First.md", "Field.md"], done: false)
+        XCTAssertEqual(palette.selectedRow, 1)
+        XCTAssertNotNil(picker.pendingAction)
+        source.send(["First.md", "Final.md"], done: true)
+        XCTAssertTrue(palette.visible)
+        XCTAssertEqual(palette.selectedRow, -1)
+        XCTAssertNil(picker.pendingAction)
+        // Even a returning match must wait for deliberate navigation.
+        picker.search("Fi", refresh: true)
+        source.send(["First.md", "Field.md"], done: true)
+        XCTAssertEqual(palette.selectedRow, -1)
+        down()
+        XCTAssertEqual(palette.selectedRow, 0)
+        picker.search("Fi", refresh: true)
+        source.send(["Field.md", "First.md"], done: true)
+        XCTAssertEqual(palette.selectedRow, 1)
+    }
+
+    @MainActor func testFailedSpotlightPassKeepsVerifiedPageWithoutOpeningIt() async throws {
+        let w = try await start()
+        let source = SpotlightStub(root)
+        let palette = CommandPalette(w, spotlight: source)
+        defer {
+            palette.dismiss()
+            w.pane.leave()
+        }
+        palette.show(.quickOpen, query: "First", scope: .mac)
+        let picker = try XCTUnwrap(palette.picker)
+        palette.choose(palette.selectedRow, action: .reveal)
+        source.send(["First.md"], done: false)
+        source.send(nil, done: true)
+        XCTAssertTrue(palette.visible)
+        XCTAssertTrue(picker.ready)
+        XCTAssertFalse(picker.loading)
+        XCTAssertTrue(picker.incomplete)
+        XCTAssertNil(picker.pendingAction)
+        XCTAssertEqual(palette.results.map(\.title), ["First.md"])
+        // A successful empty answer supersedes a partial result.
+        palette.filter("Field")
+        source.send(["Field.md"], done: false)
+        source.send([], done: true)
+        XCTAssertFalse(picker.incomplete)
+        XCTAssertTrue(palette.results.isEmpty)
+    }
+
+    @MainActor func testPartialSpotlightPageCannotLeakAcrossQueriesOrScopes() async throws {
+        let w = try await start()
+        let source = SpotlightStub(root)
+        let palette = CommandPalette(w, spotlight: source)
+        defer {
+            palette.dismiss()
+            w.pane.leave()
+        }
+        palette.show(.quickOpen, query: "First", scope: .mac)
+        let picker = try XCTUnwrap(palette.picker)
+        source.send(["First.md"], done: false)
+        palette.filter("Field")
+        source.send(nil, done: true, request: 0)
+        XCTAssertTrue(picker.loading)
+        source.send(nil, done: true)
+        XCTAssertFalse(picker.incomplete)
+        XCTAssertTrue(palette.results.isEmpty)
+        palette.filter("First")
+        source.send(["First.md"], done: false)
+        picker.search("", scope: .here)
+        try await eventually { !picker.loading }
+        source.send(nil, done: true)
+        XCTAssertEqual(picker.scope, .here)
+        XCTAssertFalse(picker.incomplete)
+        XCTAssertEqual(palette.results.map(\.title), w.pane.rows.map(\.name))
     }
 
     @MainActor func testQuickOpenPreviewIsOptInAndTracksNewResultsAtTheSameIndex() async throws {

@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.34/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.34/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.34/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 34** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 35** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.34 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.35 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -154,6 +154,8 @@ Press **⌘P**, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick O
 
 **This Mac** uses the [Spotlight index](https://support.apple.com/en-us/102321) only when you choose it. Press **⌥⌘F** or click the computer button next to the search scope to carry a filename into this view. Each word must occur in the name. For path fragments, fuzzy matching or files on an unindexed drive, use Subfolders. For a first word of three or more characters, Rove checks up to 64 prefix matches first. It then ranks up to 600 recent candidates from a broader query and shows up to 200. The indexed count includes results removed by visibility checks. Spotlight’s coverage depends on the volume, permissions and privacy exclusions.
 
+**While results arrive.** If you move to a file with the arrow keys, the highlight follows that file when the ranking changes. If the file leaves the list, Rove clears the selection and cancels any queued open. Use the arrows to choose another file. If Spotlight returns some results and then times out, the picker keeps those results, marks them incomplete and waits for you to choose.
+
 Fresh subfolder scans can show partial results while the rest of the tree is indexed. Pressing Return before the first result waits for the full ranking. Use the [main search field](#search) for tags, dates and file contents.
 
 For repeated project searches, Rove can keep one local subfolder index per visible pane for up to 30 seconds. On reopening, it checks each directory’s identity and timestamps in the background. A change or a failed check triggers a fresh scan. This reuse is limited to complete indexes up to 16 MiB and 4,096 directories. File metadata and content searches use a fresh scan after the picker closes.
@@ -167,6 +169,8 @@ On 50,000 names, [Rove’s matcher](benchmarks/archive/build-30/quick-open-match
 Every fresh search starts in the current folder of the active pane. Choose **Subfolders** to include descendants, or **⇧⌘F** in the Rove preset for a flat view of descendants. Expanding a disclosure arrow keeps the search scope unchanged. Use the sliders beside the search field to build a query.
 
 While a subfolder search runs, Rove keeps the last results visible until the next matches arrive. Edits to unrelated files leave the selection, scroll position and inspector in place. Pressing Return during a search waits for matches from the latest query. Stop discards any pending open.
+
+When you keep typing in the current folder, Rove can narrow a complete set of up to 128 previous matches directly from memory. It checks that the new search extends the old term after folding case and accents. Larger searches and any disk access run in the background.
 
 In a single pane, the scope switch and Save Search button take the place of the view buttons while you type. The list stays at the same height. Use the **…** menu or **⌘1–4** to switch views during a search. With a split or the path bar hidden, scope controls appear above the results.
 

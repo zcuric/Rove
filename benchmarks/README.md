@@ -156,6 +156,8 @@ ROVE_UNIVERSAL=1 ./script/build_and_run.sh --build-only
 python3 -B benchmarks/compare.py
 ~~~
 
+Leave the keyboard and pointer idle. Once the helpers are compiled, keyboard or pointer activity interrupts the comparison before the next test keystroke. The helper checks event counts without recording the keys or pointer location.
+
 Use **--plan** to print the order without opening windows. To resume an interrupted run, pass **--resume** followed by the printed run directory. The runner checks the build and helper fingerprints, keeps complete recordings and starts the interrupted session again. A tie or loss against Finder returns a nonzero exit code after the report is written. Published samples include the build fingerprint. Raw diagnostic logs stay local.
 
 ### Compare two Rove builds at short selection intervals

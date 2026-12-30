@@ -172,9 +172,11 @@ public final class FileIndex: @unchecked Sendable {
             paths: false, limit: limit, reportProgress: reportProgress, progress: progress)
     }
 
-    /// A small, finished directory can answer a plain name edit before the
-    /// keyboard event returns. Leave contended locks and all I/O to the worker.
-    public func cachedNameSearch(_ root: URL, query: String, hidden: Bool) -> SearchSnapshot? {
+    /// Answer a bounded plain name edit before the keyboard event returns.
+    /// Leave contended locks, broad searches and all I/O to the worker.
+    public func cachedNameSearch(
+        _ root: URL, query: String, hidden: Bool, allowFullScan: Bool = true
+    ) -> SearchSnapshot? {
         guard !Task.isCancelled, !query.isEmpty, query.utf8.count <= 64,
             !query.contains(":"), cacheLock.try()
         else { return nil }
@@ -185,16 +187,27 @@ public final class FileIndex: @unchecked Sendable {
         guard slot.scanLock.try() else { return nil }
         defer { slot.scanLock.unlock() }
         guard slot.finished, slot.use == .shared, slot.expires >= .now,
-            let cursor = slot.cursor, cursor.listing != nil, cursor.count <= 1024,
-            let compiled = try? SearchQuery(query, limit: Self.resultLimit),
+            let cursor = slot.cursor, cursor.listing != nil
+        else { return nil }
+        let canScan = allowFullScan && cursor.count <= 1024
+        // A complete, sparse ranking bounds the work independently of the
+        // directory size. Only a folded extension may use those candidates.
+        let limit: Int
+        if canScan {
+            limit = max(1, Int(cursor.count))
+        } else {
+            guard let prior = cursor.previousName, prior.hits.count <= 128 else { return nil }
+            limit = max(1, prior.hits.count)
+        }
+        guard let compiled = try? SearchQuery(query, limit: limit),
             compiled.contents.isEmpty, compiled.tags.isEmpty, let raw = rove_plain_name(compiled.handle)
         else { return nil }
         let name = String(cString: raw)
         if !cursor.refine(compiled, name: name, paths: false) {
+            guard canScan else { return nil }
             rove_evaluate(compiled.handle, cursor.handle, 0, cursor.count)
         }
-        return try? cursor.snapshot(
-            compiled, scanned: cursor.count, limit: Self.resultLimit, capacity: Self.resultLimit, remember: name)
+        return try? cursor.snapshot(compiled, scanned: cursor.count, limit: limit, capacity: limit, remember: name)
     }
 
     /// Share the pane's directory cursor, cancellation and top-k ranking.

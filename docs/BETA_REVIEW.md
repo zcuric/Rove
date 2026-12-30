@@ -45,20 +45,26 @@ APFS supports exclusive rename. For filesystems that reject that operation, Rove
 
 Build 34 keeps the first useful results in the toolbar search while a recursive scan finishes. Further typing keeps the old list visible until matching rows arrive. A pending Return belongs to the newest query. Stop discards it. A change to the selected file or a new match must still appear.
 
-We ran the same [window check](../script/verify_tags.swift) against the build 33 and 34 apps on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
+We ran the same [window check](../script/verify_tags.swift) against builds 33, 34 and 35 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
 
-| Observation | Build 33 | Build 34 |
-| --- | ---: | ---: |
-| Background writes | 98 | 103 |
-| Sampled frames during editing | 158 | 193 |
-| Large changes in the sampled list area | 34 | 0 |
-| Large changes in the sampled inspector area | 34 | 0 |
-| Samples with the wrong selection | 203 of 323 | 0 of 348 |
-| Empty lists or lost search focus | 0 | 0 |
+| Observation | Build 33 | Build 34 | Build 35 |
+| --- | ---: | ---: | ---: |
+| Background writes | 98 | 103 | 105 |
+| Sampled frames during editing | 158 | 193 | 176 |
+| Large changes in the sampled list area | 34 | 0 | 0 |
+| Large changes in the sampled inspector area | 34 | 0 | 0 |
+| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 |
+| Empty lists or lost search focus | 0 | 0 | 0 |
 
 A large change affected at least 8% of the sampled pixels between adjacent frames. The selection counts describe observations rather than distinct actions. The test samples part of a single window, so it can miss other changes. The separate `--subfolders` mode inserts a new matching track and checks that it appears without losing the selection. The `--shortcuts` mode checks macOS tag metadata, Undo, Quick Open, capital P and Space.
 
 The [indexed filename test](../benchmarks/SPOTLIGHT.md) measures the Mac-wide picker separately. Opening the toolbar’s local search never requires a system-wide query.
+
+## When results arrive out of order
+
+Build 35 adds checks for a search that finishes after the user has already moved through a partial result. The [Quick Open tests](../Tests/RoveAppTests/QuickOpenSessionTests.swift) supply the two pages in a known order. They verify that a reordered file stays selected by path, a missing file leaves no selection and a queued open cannot target its replacement. A failed second Spotlight query retains the first page with an incomplete status. A successful empty answer clears it. Switching queries, scopes or hidden-file preferences must never restore a page from the previous request.
+
+The [index tests](../Tests/RoveCoreTests/SearchTests.swift) compare refinements against an independent search, including Unicode, deletion, truncation and the boundary between 128 and 129 candidates. The [table tests](../Tests/RoveAppTests/SearchRowTests.swift) check displayed sizes, dates, filenames and accessibility values when rows change or move outside the viewport. Changes to the result count below the viewport should leave unchanged cells in place.
 
 ## Working at speed
 

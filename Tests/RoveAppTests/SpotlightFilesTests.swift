@@ -63,6 +63,40 @@ final class SpotlightFilesTests: XCTestCase {
         XCTAssertTrue(empty?.entries.isEmpty == true)
     }
 
+    func testNewlyHiddenPrefixHitDoesNotReappearInTruncatedSample() throws {
+        let filter = try XCTUnwrap(SpotlightFilename("report", hidden: false, limit: 3))
+        let name = "/sample/Report.pdf"
+        let prefix = try XCTUnwrap(filter.snapshot(count: 1, partial: true) { _ in [NSMetadataItemPathKey: name] })
+        XCTAssertEqual(prefix.entries.map(\.id), [name])
+        let final = try XCTUnwrap(
+            filter.snapshot(count: 65, leading: prefix.entries) { row in
+                [
+                    NSMetadataItemPathKey: row == 0 ? name : "/sample/New report \(row)",
+                    kMDItemFSInvisible as String: row == 0,
+                ]
+            })
+        XCTAssertEqual(final.entries.map(\.name), ["New report 1", "New report 2", "New report 3"])
+    }
+
+    func testFilteredOrTimedOutPrefixAllowsOneBroadProgressBatch() throws {
+        let empty = SearchSnapshot(entries: [], scanned: 64, matched: 100, skipped: 0)
+        for prefix in [empty, nil] {
+            var samples = SpotlightSamples()
+            XCTAssertFalse(samples.shouldRead(done: false, count: 0))
+            XCTAssertTrue(samples.shouldRead(done: false, count: 64))
+            XCTAssertFalse(samples.shouldRead(done: false, count: 100))
+            samples.finishPrefix(prefix)
+            XCTAssertTrue(samples.shouldRead(done: false, count: 3))
+            XCTAssertFalse(samples.shouldRead(done: false, count: 9))
+            XCTAssertTrue(samples.shouldRead(done: true, count: 12))
+        }
+        var samples = SpotlightSamples()
+        let filter = try XCTUnwrap(SpotlightFilename("report", hidden: false, limit: 3))
+        samples.finishPrefix(filter.snapshot(count: 1) { _ in [NSMetadataItemPathKey: "/sample/Report.pdf"] })
+        XCTAssertFalse(samples.shouldRead(done: false, count: 2), "A useful prefix page stays visible until completion")
+        XCTAssertTrue(samples.shouldRead(done: true, count: 2))
+    }
+
     func testRankingAndStableRecencyTies() throws {
         let filter = try XCTUnwrap(SpotlightFilename("sea breeze", hidden: false, limit: 8))
         let names = [

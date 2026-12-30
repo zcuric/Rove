@@ -106,6 +106,57 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(try names("Entry", recursive: false).count, 1025)
     }
 
+    func testSparseCachedRefinementRequiresACompleteFoldedPrefixAndKeepsWorkerRanks() throws {
+        for i in 0..<899 { try file("Document \(i).md") }
+        for i in 0..<128 { try file("Zebra-tag-\(i)") }
+        try file("Zebra-blue")
+        for name in ["Café", "Cafe-東京", "CAFE-東京-β", "c-a-f-e-東-京"] { try file(name) }
+        func cached(_ query: String) -> SearchSnapshot? {
+            index.cachedNameSearch(root, query: query, hidden: false)
+        }
+        func compare(_ query: String) throws {
+            let result = try XCTUnwrap(cached(query), query)
+            let worker = try FileIndex().search(root, query: query, hidden: false, recursive: false) { _ in }
+            XCTAssertEqual(result.entries, worker.entries, query)
+            XCTAssertEqual(result.matched, worker.matched, query)
+            XCTAssertEqual(result.scanned, worker.scanned, query)
+            XCTAssertEqual(result.skipped, worker.skipped, query)
+        }
+        // A direct search alone does not materialize a listing.
+        XCTAssertEqual(try search("café", recursive: false).matched, 4)
+        XCTAssertNil(cached("café東"))
+        _ = try index.list(root, hidden: false, nameOrder: (false, true))
+        XCTAssertNil(cached("café"))
+        let truncated = try index.search(root, query: "café", hidden: false, recursive: false, limit: 1) { _ in }
+        XCTAssertEqual(truncated.matched, 4)
+        XCTAssertNil(cached("café東"))
+        XCTAssertEqual(try search("café", recursive: false).matched, 4)
+        for query in ["caf", "café -東京", "café*", "café?", "café ext:md", "café tag:blue", "café text:a"] {
+            XCTAssertNil(cached(query), query)
+        }
+        for query in ["ＣＡＦＥ", "café東", "Cafe東京", "café東京-β", "cafe東京-βx", "cafe東京-βxy"] {
+            try compare(query)
+        }
+        XCTAssertNil(cached("café"))
+        // At 1,032 rows both 129 and 128 hits fit the worker's refinement
+        // cache, but only the smaller set can be rescored synchronously.
+        XCTAssertEqual(try search("zebra-", recursive: false).matched, 129)
+        XCTAssertNil(cached("zebra-t"))
+        XCTAssertEqual(try search("zebra-t", recursive: false).matched, 128)
+        try compare("zebra-ta")
+        index.invalidate()
+        XCTAssertNil(cached("zebra-tag"))
+    }
+
+    func testRefinementOnlyDoesNotScanASmallListingOnBackspace() throws {
+        for i in 0..<16 { try file("Bird-\(i)") }
+        _ = try index.list(root, hidden: false)
+        XCTAssertEqual(try search("bird-10", recursive: false).matched, 1)
+        XCTAssertNil(index.cachedNameSearch(root, query: "bird-1", hidden: false, allowFullScan: false))
+        XCTAssertEqual(index.cachedNameSearch(root, query: "bird-10x", hidden: false, allowFullScan: false)?.matched, 0)
+        XCTAssertEqual(index.cachedNameSearch(root, query: "bird-1", hidden: false)?.matched, 7)
+    }
+
     func testFoldedSuffixIsFoundOnlyWhenItFits() throws {
         let short = String(repeating: "Z", count: 54) + "Café.swift"
         let long = String(repeating: "Q", count: 150) + "Café.swift"

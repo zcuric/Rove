@@ -25,13 +25,15 @@ import RoveCore
     private(set) var query = QuickOpenQuery("")
     private(set) var ready = false
     private(set) var loading = false
+    private(set) var incomplete = false
     var pendingMove = 0
     var pendingAction: Action?
     var moved = false
 
     private let prefixBytes: Int
     private var chosenScope = Scope.here
-    private var spotlight: SpotlightFiles?
+    private var spotlight: (any SpotlightSearching)?
+    private var spotlightPage: SearchSnapshot?
     private var refreshTask: Task<Void, Never>?
     private var needsRefresh = false
     private var nextRefresh = ContinuousClock.now
@@ -41,8 +43,12 @@ import RoveCore
     private var work: Task<Void, Never>?
     private let present: (SearchSnapshot?, Bool) -> Void
 
-    init(_ pane: Pane, present: @escaping (SearchSnapshot?, Bool) -> Void) {
+    init(
+        _ pane: Pane, spotlight: (any SpotlightSearching)? = nil,
+        present: @escaping (SearchSnapshot?, Bool) -> Void
+    ) {
         self.pane = pane
+        self.spotlight = spotlight
         root = pane.root
         let path = root.path
         prefixBytes = path == "/" ? 1 : path.utf8.count + 1
@@ -88,6 +94,7 @@ import RoveCore
         work?.cancel()
         work = nil
         spotlight?.cancel()
+        spotlightPage = nil
         refreshTask?.cancel()
         refreshTask = nil
         needsRefresh = false
@@ -112,8 +119,10 @@ import RoveCore
         let currentPage = refresh && ready && hidden == pane.hidden
         hidden = pane.hidden
         if refresh { nextRefresh = .now.advanced(by: .milliseconds(500)) }
-        spotlight?.cancel()
         generation &+= 1
+        spotlight?.cancel()
+        spotlightPage = nil
+        incomplete = false
         let request = generation
         let next = QuickOpenQuery(text)
         // A slash widens the scope only while typing a path. Removing it
@@ -177,6 +186,22 @@ import RoveCore
 
     private func accept(_ result: SearchSnapshot?, done: Bool, request: Int, refresh: Bool) {
         guard request == generation, loading else { return }
+        var page = result
+        if scope == .mac {
+            if done {
+                // A failed wider query may leave a useful, verified page from
+                // this request. A successful empty result always supersedes it.
+                if result == nil {
+                    pendingMove = 0
+                    pendingAction = nil
+                    page = spotlightPage
+                    incomplete = page != nil
+                }
+                spotlightPage = nil
+            } else if let result, !result.entries.isEmpty {
+                spotlightPage = result
+            }
+        }
         // Never replace a visible result with an incomplete page from the
         // same query. Keep the first useful page stable until ranking ends.
         guard done || (!refresh && !ready && result?.entries.isEmpty == false) else { return }
@@ -186,7 +211,7 @@ import RoveCore
             loading = false
             work = nil
         }
-        present(result, refresh || continuing)
+        present(page, refresh || continuing)
         if done { scheduleRefresh() }
     }
 

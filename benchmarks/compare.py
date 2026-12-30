@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -95,6 +96,9 @@ def main():
     print(f"Run directory {folder}", flush=True)
     for source, output in (("fixtures", "make-fixtures"), ("navigation", "navigation")):
         subprocess.run(["swiftc", "-O", f"benchmarks/{source}.swift", "-o", str(OUT / output)], cwd=ROOT, check=True)
+    if "ROVE_BENCHMARK_INPUT" not in os.environ:
+        os.environ["ROVE_BENCHMARK_INPUT"] = subprocess.check_output(
+            [str(OUT / "navigation"), "--input-counts"], cwd=ROOT, text=True).strip()
     subprocess.run([str(OUT / "make-fixtures")], cwd=ROOT, check=True)
     check = OUT / "check-lookup-targets"
     subprocess.run(["xcrun", "clang", "-O2", "-I", "Sources/CRove/include", "benchmarks/check_lookup_targets.c",

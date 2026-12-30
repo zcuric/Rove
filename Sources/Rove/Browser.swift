@@ -1251,11 +1251,12 @@ final class Pane: Identifiable {
                 Task { @MainActor in apply() }
             }
         }
-        // Broad prefixes can otherwise sit behind a window update. Narrow
-        // refinements already finish on the worker during the keyboard event.
+        // Finish a bounded refinement during the key event. After a sparse
+        // result, a broader edit still goes to the worker.
         if incremental, !treeSearch, delivery != nil, scan == nil, order == .relevance,
-            prior.map({ $0.count >= 128 }) ?? true,
-            let result = index.cachedNameSearch(location.root, query: location.query, hidden: showHidden)
+            let result = index.cachedNameSearch(
+                location.root, query: location.query, hidden: showHidden,
+                allowFullScan: prior.map { $0.count >= 128 } ?? true)
         {
             work = nil
             update(result, true, nil, nil)

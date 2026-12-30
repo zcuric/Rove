@@ -47,7 +47,7 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
 @MainActor private func currentFZF(_ app: NSRunningApplication, file: URL) async throws -> String {
     try checkTerminal(app)
     try Data().write(to: file)
-    _ = post(app.processIdentifier, key: 16, flags: .maskControl)
+    _ = try post(app.processIdentifier, key: 16, flags: .maskControl)
     for _ in 0..<80 {
         try await pause(20)
         if let s = try? String(contentsOf: file, encoding: .utf8), s.hasSuffix("\n") {
@@ -65,7 +65,7 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
 ) async throws -> CGRect {
     func move(_ key: CGKeyCode, to index: Int) async throws -> Frame {
         try checkTerminal(terminal)
-        _ = post(terminal.processIdentifier, key: key, flags: .maskControl)
+        _ = try post(terminal.processIdentifier, key: key, flags: .maskControl)
         try await pause(250)
         guard try await currentFZF(terminal, file: file) == names[index],
             let frame = try observer.take().last, frame.luma.count == width * height
@@ -238,7 +238,7 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
         guard name == names[0] else { throw Failure.invalidTransition }
         table = nil
     } else {
-        _ = post(pid, key: 35, flags: .maskControl)
+        _ = try post(pid, key: 35, flags: .maskControl)
         try await pause(400)
         guard let files = matchingFiles(focus) else { throw Failure.wrongWindow }
         let row = try selectedFile(files, expected: folder.appendingPathComponent(names[0]))
@@ -284,7 +284,7 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
                 guard let key = code[char] else { throw Failure.usage }
                 if submitted > 0 { try await pause(55) }
                 try checkActive()
-                submitted = post(pid, key: key, text: String(char))
+                submitted = try post(pid, key: key, text: String(char))
             }
             try await pause(650)
             let frames = try observer.take()
@@ -310,12 +310,12 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
             print("\(arguments[0]),\(size),\(iteration),\(query),\(String(format:"%.3f",elapsed)),\(changed)")
             fflush(stdout)
             if rove {
-                _ = post(pid, key: 0, flags: .maskCommand)
+                _ = try post(pid, key: 0, flags: .maskCommand)
                 try await pause(55)
                 try checkActive()
-                _ = post(pid, key: 51)
+                _ = try post(pid, key: 51)
             } else {
-                _ = post(pid, key: 32, flags: .maskControl)
+                _ = try post(pid, key: 32, flags: .maskControl)
             }
             try await pause(350)
             try check()
@@ -335,6 +335,6 @@ private func selectedFile(_ table: AXUIElement, expected: URL) throws -> CGRect 
     try await stream.stopCapture()
     if let terminal {
         try checkTerminal(terminal)
-        _ = post(pid, key: 53)
+        _ = try post(pid, key: 53)
     }
 }
