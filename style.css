@@ -130,17 +130,17 @@ h3 { font-weight: 565; letter-spacing: -.035em; font-size: clamp(1.38rem,2vw,2re
 .transcript summary { display:inline-flex; gap:14px; align-items:center }
 .transcript p { margin-top:1em; max-width:72ch }
 .bench { display:grid;grid-template-columns: minmax(210px, .7fr) 1.7fr; gap:clamp(36px,7vw,110px); padding:clamp(28px,4.7vw,80px); background:#e8eff4; border-radius:30px }
-.bench-controls { display:grid;gap:26px;align-content:center }
+.bench-controls { display:grid;gap:20px;align-content:center }
 .bench-controls label,.bench-controls legend { font-weight:550; font-size:.95rem }
 .bench-controls select { margin-top:8px; padding:11px 8px; width:100%; border:1px solid #acbcc9; border-radius:9px; background:white }
 .bench-controls fieldset { display:flex; width:100%;border:0; padding:0; min-width:0 }
 .bench-controls legend { padding:0; margin-bottom:8px }
-#quantity button { background:white; padding:10px 6px; border:1px solid #acbcc9; font-size:.96rem;flex:1; font-variant-numeric:tabular-nums }
-#quantity button:first-of-type { border-radius:9px 0 0 9px }
-#quantity button:last-of-type { border-radius:0 9px 9px 0 }
-#quantity button+button { border-left:0 }
-#quantity [aria-pressed=true] { background:var(--ink);color:white; border-color:var(--ink) }
-#quantity button:focus-visible { z-index:1 }
+.bench-controls fieldset button { background:white; padding:10px 6px; border:1px solid #acbcc9; font-size:.96rem;flex:1; font-variant-numeric:tabular-nums }
+.bench-controls fieldset button:first-of-type { border-radius:9px 0 0 9px }
+.bench-controls fieldset button:last-of-type { border-radius:0 9px 9px 0 }
+.bench-controls fieldset button+button { border-left:0 }
+.bench-controls fieldset [aria-pressed=true] { background:var(--ink);color:white; border-color:var(--ink) }
+.bench-controls fieldset button:focus-visible { z-index:1 }
 .bench-verdict { display:flex; flex-wrap:wrap; gap:14px; align-items:baseline; margin-bottom:30px }
 .bench-verdict strong { font-size:clamp(3.5rem,5.25vw,6.1rem); color:var(--blue);font-variant-numeric:tabular-nums }
 .bench-verdict span { font-size:clamp(1rem,1.2vw,1.21rem); letter-spacing:-.02em }

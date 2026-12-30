@@ -67,9 +67,10 @@
     });
   }
 
-  const timings = window.roveTimings;
   const chart = $('.bench');
-  if (!timings || Number(chart.dataset.build) !== timings.build) {
+  const editions = Array.from(document.querySelectorAll('#edition button'));
+  const runs = window.roveRuns;
+  if (!runs || editions.some(b => runs[b.dataset.edition]?.build !== Number(b.dataset.edition))) {
     chart.hidden = true;
     $('#evidence-note').textContent = 'See the raw tables linked below.';
     return;
@@ -87,15 +88,25 @@
   // Match the two-place precision in the raw-sample report before grouping.
   const time = ms => decimal.format(Number(ms.toFixed(2))) + ' ms';
   const reveal = $('#compare-finder');
-  const {wins, total, target} = timings.score;
-  $('#score').textContent = 'Rove was quicker in ' + wins + ' of ' + total + ' measures and at least 3× as fast in ' + target + '.';
-  const best = Object.entries(timings.series).flatMap(([operation, folders]) =>
-    Object.entries(folders).flatMap(([n, values]) =>
-      values.Rove.map((duration, metric) => ({
-        operation, n, metric, ratio: duration / values.Finder[metric]
-      }))
-    )
-  ).sort((a, b) => b.ratio - a.ratio)[0];
+  let timings;
+  let best;
+  function showBuild(number) {
+    timings = runs[number];
+    chart.dataset.build = number;
+    for (const b of editions) b.setAttribute('aria-pressed', String(b.dataset.edition === number));
+    $('#raw-run').href = 'https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-' + number;
+    $('#bench-build').textContent = 'Rove build ' + number + ' · ';
+    const {wins, total, target} = timings.score;
+    $('#score').textContent = 'Rove was quicker than Finder in ' + wins + ' of ' + total + ' measures and at least 3× as fast in ' + target + '.';
+    best = Object.entries(timings.series).flatMap(([operation, folders]) =>
+      Object.entries(folders).flatMap(([n, values]) =>
+        values.Rove.map((duration, metric) => ({
+          operation, n, metric, ratio: duration / values.Finder[metric]
+        }))
+      )
+    ).sort((a, b) => b.ratio - a.ratio)[0];
+    refresh();
+  }
   const metrics = ['first','median','p95'];
   const isBest = () => task.value === best.operation && stat.value === metrics[best.metric] &&
     $('#quantity [aria-pressed=true]').dataset.val === best.n;
@@ -144,7 +155,7 @@
     $('#method').textContent = 'Shorter is faster. ' + explanation + ({
       open: 'We timed ⌘↓ to the first visible file rows. The folder was already selected. Rove’s inspector could prepare it during a pause of at least 420 ms.',
       up: 'We timed the parent command to the first visible rows of the parent folder. This follows an open of the same child folder.',
-      lookup: 'We timed the final character to the matching highlight. Rove filters the current folder. Finder uses type-to-select. These are filename matches, not a disk or content search.'
+      lookup: 'We timed the final character to the matching highlight. Rove filters the current folder. Finder uses type-to-select. This test matches filenames in the open folder.'
     })[operation];
     let detail = '';
     if (operation === 'open') {
@@ -155,6 +166,7 @@
     } else {
       detail = 'Each app had one initial trial followed by 20 repeats. Timing varies by machine and workload.';
     }
+    if (timings.build === 38) detail += ' Choose build 30 for the film results and comparisons with ForkLift and Marta.';
     $('#evidence-note').textContent = detail;
   }
   sizes.forEach(b => b.addEventListener('click', () => {
@@ -162,5 +174,18 @@
     refresh();
   }));
   [task,stat].forEach(select => select.addEventListener('change', refresh));
-  refresh();
+  for (const button of editions) {
+    button.addEventListener('click', () => {
+      const build = button.dataset.edition;
+      showBuild(build);
+      if (location.protocol === 'https:' || location.protocol === 'http:') {
+        const url = new URL(location.href);
+        url.searchParams.set('build', build);
+        url.hash = 'speed';
+        history.replaceState(null, '', url.href);
+      }
+    });
+  }
+  const requested = new URLSearchParams(location.search).get('build');
+  showBuild(editions.some(b => b.dataset.edition === requested) ? requested : chart.dataset.build);
 })();
