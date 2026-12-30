@@ -8,7 +8,7 @@ A native macOS file manager for people who work from the keyboard. Type to searc
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
-[**Try a sample folder in the browser**](https://zcuric.github.io/Rove/#demo) · [Watch the 44-second film](https://zcuric.github.io/Rove/#film) · [See the measured results](https://zcuric.github.io/Rove/#speed)
+[**Try Quick Open and split panes in the browser**](https://zcuric.github.io/Rove/#demo) · [Watch the 44-second film](https://zcuric.github.io/Rove/#film) · [See the measured results](https://zcuric.github.io/Rove/#speed)
 
 ## Install
 
@@ -130,6 +130,8 @@ With macOS keyboard navigation enabled, **Tab** follows the window’s focus ord
 [Compare workflows in Rove, ForkLift, Marta and Raycast](docs/COMPARISON.md)
 
 ## Quick Open
+
+[Try Quick Open in the demo](https://zcuric.github.io/Rove/#demo). Choose **Quick Open** above the sample folder, press ↓ twice to select `Vis cover.jpg`, then Space to preview the photo. The demo searches only its four sample folders.
 
 Press **⌘P**, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick Open starts with the active folder’s existing index. It runs inside Rove and needs no shell, editor or external search tool.
 

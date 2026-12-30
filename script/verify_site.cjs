@@ -108,6 +108,54 @@ async function pageTests(page) {
       }
     }
 
+    await click('#try-picker');
+    const chosenHit = '#picker-results [aria-selected=true]';
+    const pickerInput = '#picker-query';
+    const hitCount = () => page.$$eval('#picker-results [role=option]',rows=>rows.length);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'picker-query');
+    assert.equal(await hitCount(),3);
+    assert.match(await sel(chosenHit),/Cover ideas\.mdShortlist/);
+    await page.keyboard.press('ArrowDown');
+    assert.match(await sel(chosenHit),/Cover ideas\.mdNotes/);
+    await page.keyboard.press('ArrowDown');
+    assert.match(await sel(chosenHit),/Vis cover\.jpgExports/);
+    await page.keyboard.press('Space');
+    assert.equal(await page.$eval('.picker-peek img',n=>n.alt.includes('folder')),true);
+    await snap('picker');
+    const clipped=await page.$$eval('.picker-card,.picker-head,.picker-foot,.picker-scope button,#picker-reveal,#picker-results [role=option]',all=>all.filter(e=>e.scrollWidth-e.clientWidth>2).map(e=>e.id || e.className));
+    assert.deepEqual(clipped,[]);
+    if(width===1440||width===393) {
+      const checks=await page.evaluate(async ()=>(await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})).violations.map(v=>[v.id,v.nodes[0].target[0],v.nodes[0].failureSummary]));
+      if (checks.length) errors.push(checks);
+    }
+    await page.keyboard.press('Enter');
+    assert.match(await sel(active),/Vis cover\.jpg/);
+    assert.match(await sel('#demo-title'),/Exports/);
+    await click('#restart');
+    await click('#try-picker');
+    await click('.picker-scope [data-scope=here]');
+    assert.equal(await hitCount(),0);
+    assert.match(await sel('.picker-empty'),/No matches in Trip to Vis/);
+    await click('.picker-empty button');
+    assert.equal(await hitCount(),3);
+    await page.keyboard.press('Escape');
+    assert.match(await sel(active),/Afterglow\.jpg/);
+    if(width>680) {
+      await click('#open-picker');
+      assert.equal(await hitCount(),6);
+      await page.type(pickerInput,'fld');
+      assert.equal(await hitCount(),1);
+      await click(chosenHit);
+      assert.match(await sel(active),/Field notes/);
+      await click('#restart');
+    }
+    await page.type('#query','print');
+    await click('[data-do=wide]');
+    assert.equal(await hitCount(),1);
+    assert.match(await sel(chosenHit),/Print run\.txtNotes/);
+    await click('#picker-close');
+    assert.equal(await page.$eval('#query',s=>s.value),'print');
+    await click('#restart');
     await click('[data-query]');
     assert.match(await sel(active),/Field notes/);
     await page.keyboard.press('ArrowDown');
@@ -122,6 +170,29 @@ async function pageTests(page) {
     await click('[data-do=copy]');
     assert.match(await sel('[data-pane="1"] [aria-selected=true]'),/Afterglow/);
     await snap('split');
+    if(width===1440 || width===393) {
+      // A new copy in the other pane has the same filename. Activate only
+      // the folder belonging to the chosen row. Leave the split intact.
+      await click('#try-picker');
+      await page.keyboard.type('afterglow');
+      assert.equal(await hitCount(),2);
+      await page.keyboard.press('ArrowDown');
+      assert.match(await sel(chosenHit),/Shortlist/);
+      await page.keyboard.press('Enter');
+      assert.match(await sel('.sample-pane.active .sample-path'),/Shortlist/);
+      assert.equal(await page.$$eval('.sample-pane',a=>a.length),2);
+      await click('[data-pane="0"] [data-do=focus]');
+      await click('#try-picker');
+      await page.keyboard.type('.location');
+      assert.equal(await hitCount(),0);
+      const hiddenToggle = () => page.$eval('#picker-query', n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'.',shiftKey:true,metaKey:true,bubbles:true,cancelable:true})));
+      assert.equal(await hiddenToggle(),false);
+      assert.equal(await hitCount(),1);
+      assert.equal(await hiddenToggle(),false);
+      assert.equal(await hitCount(),0);
+      await page.keyboard.press('Escape');
+      assert.match(await sel(active),/Afterglow\.jpg/);
+    }
     await click('[data-do=copy]');
     assert.match(await sel('#demo-info'),/Already in/);
     await click('[data-do=undo]');

@@ -77,7 +77,7 @@
       '<div role="listbox" aria-label="Files in ' + name + '" tabindex="0"' +
       (pane.selected ? ' aria-activedescendant="row-' + index + '-' + pane.selected + '"' : '') + '>' +
       (keys.length ? keys.map(row).join('') : '<p class="no-files">' +
-        (pane.query ? 'No matches' : 'Copy a file here') + '</p>') + '</div></section>';
+        (pane.query ? 'No matches' + button('wide', 'Search all folders', 'Find this name in all sample folders') : 'Copy a file here') + '</p>') + '</div></section>';
   }
   function focusList() {
     const box = $('.sample-pane.active [role=listbox]');
@@ -134,7 +134,7 @@
       button('hidden', (showHidden ? 'Hide' : 'Show') + ' hidden', 'Toggle hidden files', 'aria-pressed="' + showHidden + '"') +
       (split ? button('copy', 'Copy to ' + destination, 'Copy selected file to ' + destination, k ? '' : 'disabled') :
         button('split', icon('split') + 'Split', 'Open a second pane'));
-    if (focus && dialog.hidden) focusList();
+    if (focus && dialog.hidden && picker.hidden) focusList();
     if (!dialog.hidden) setPreview();
   }
   function filter(value, focus = false) {
@@ -215,7 +215,157 @@
     [...sandbox.children].forEach(node => { node.inert = false; });
     focusList();
   }
+  // The demo only searches its in-memory folders. Keep each hit paired with
+  // its source folder, even when a copy shares the exact same filename.
+  const picker = $('.demo-picker');
+  const prompt = $('#picker-query');
+  const options = $('#picker-results');
+  const peek = $('.picker-peek');
+  const empty = $('.picker-empty');
+  let hits = [], position = 0, allFolders = false, navigated = false, origin;
+  function showPicker(value, all, from) {
+    if (!dialog.hidden) closePreview();
+    if (picker.hidden) {
+      origin = from;
+      picker.hidden = false;
+      for (const child of sandbox.children) if (child !== picker) child.inert = true;
+    }
+    peek.hidden = true;
+    allFolders = all;
+    prompt.value = value;
+    findSamples();
+    picker.scrollIntoView({block:'nearest'});
+    prompt.focus({preventScroll:true});
+    prompt.select();
+  }
+  function hidePicker(restore) {
+    picker.hidden = true;
+    for (const child of sandbox.children) child.inert = false;
+    peek.replaceChildren();
+    hits = [];
+    if (restore) {
+      if (origin && origin.isConnected) origin.focus({preventScroll:true});
+      else focusList();
+    }
+    origin = null;
+  }
+  function findSamples() {
+    const term = prompt.value.toLowerCase().trim();
+    const words = term.split(/\s+/);
+    position = 0;
+    navigated = false;
+    hits = [];
+    for (const [folder, keys] of directories.entries()) {
+      if (!allFolders && current().id !== folder) continue;
+      for (const key of keys) {
+        const name = files[key][0].toLowerCase();
+        if (!showHidden && name.startsWith('.')) continue;
+        if (allFolders ? !words.every(w => name.includes(w)) : !matches(key, term)) continue;
+        const rank = name === term ? 0 : name.startsWith(term) ? 1 : name.includes(term) ? 2 : 3;
+        hits.push({key, folder, name, rank});
+      }
+    }
+    hits.sort((a,b) => a.rank-b.rank || a.name.localeCompare(b.name, 'en') || a.folder-b.folder);
+    for (const button of picker.querySelectorAll('.picker-scope button')) {
+      button.setAttribute('aria-pressed', (button.dataset.scope === 'all') === allFolders);
+    }
+    // Build markup only from the fixed sample data. The typed string never
+    // enters the DOM as HTML, a URL or a selector.
+    options.innerHTML = hits.map(({key, folder, name}, i) => {
+      const file = files[key][0], start = name.indexOf(term);
+      const label = start < 0 || !term ? file : file.slice(0,start) + '<mark>' +
+        file.slice(start,start+term.length) + '</mark>' + file.slice(start+term.length);
+      return '<div role="option" id="hit-' + i + '" data-hit="' + i + '"><span class="fname">' +
+        glyph(key) + '<span>' + label + '</span></span><span>' + folderNames[folder] + '</span></div>';
+    }).join('');
+    options.scrollTop = 0;
+    empty.hidden = hits.length !== 0;
+    empty.querySelector('p').textContent = allFolders ? 'No matching sample files' : 'No matches in ' + folderNames[current().id];
+    empty.querySelector('button').hidden = allFolders;
+    $('.picker-foot [role=status]').textContent = hits.length + (hits.length === 1 ? ' match' : ' matches');
+    $('#picker-reveal').disabled = $('#picker-preview').disabled = !hits.length;
+    if (!hits.length) peek.hidden = true;
+    markHit();
+  }
+  function markHit() {
+    const row = options.children[position];
+    if (row) {
+      for (const item of options.children) item.setAttribute('aria-selected', item === row);
+      prompt.setAttribute('aria-activedescendant', row.id);
+      if (row.offsetTop < options.scrollTop) options.scrollTop = row.offsetTop;
+      if (row.offsetTop + row.offsetHeight > options.scrollTop + options.clientHeight)
+        options.scrollTop = row.offsetTop + row.offsetHeight - options.clientHeight;
+    } else prompt.removeAttribute('aria-activedescendant');
+    $('#picker-preview').setAttribute('aria-pressed', !peek.hidden);
+    peek.innerHTML = !peek.hidden && row ? contents(hits[position].key) : '';
+  }
+  function revealHit() {
+    const hit = hits[position];
+    if (!hit) return;
+    hidePicker(false);
+    if (current().id !== hit.folder) {
+      const other = browser.findIndex(pane => pane.id === hit.folder);
+      if (other >= 0) active = other;
+      else browser[active] = makePane(hit.folder);
+    }
+    const pane = current();
+    if (!matches(hit.key, pane.query)) pane.query = '';
+    pane.selected = hit.key;
+    pane.previous = hit.key;
+    redraw();
+  }
+  function previewHit() {
+    if (!hits.length) return;
+    peek.hidden = !peek.hidden;
+    markHit();
+    prompt.focus({preventScroll:true});
+  }
+  picker.addEventListener('click', event => {
+    event.stopPropagation();
+    const node = event.target;
+    const scope = node.closest('[data-scope]');
+    const row = node.closest('[data-hit]');
+    if (node === picker || node.closest('#picker-close')) hidePicker(true);
+    else if (node.closest('#picker-reveal')) revealHit();
+    else if (node.closest('#picker-preview')) previewHit();
+    else if (scope) {
+      allFolders = scope.dataset.scope === 'all';
+      findSamples();
+      prompt.focus({preventScroll:true});
+    } else if (row) {
+      position = Number(row.dataset.hit);
+      revealHit();
+    }
+  });
+  picker.addEventListener('keydown', event => {
+    event.stopPropagation();
+    if (event.isComposing || event.defaultPrevented) return;
+    const key = event.key;
+    if (key === 'Escape') hidePicker(true);
+    else if ((event.metaKey || event.ctrlKey) && event.shiftKey && (key === '.' || key === '>')) {
+      showHidden = !showHidden;
+      redraw('',false);
+      findSamples();
+    } else if (event.target !== prompt) return;
+    else if (key === 'Enter') revealHit();
+    else if ((key === 'ArrowDown' || key === 'ArrowUp') && hits.length) {
+      position = Math.max(0, Math.min(hits.length-1, position + (key === 'ArrowDown' ? 1 : -1)));
+      navigated = true;
+      prompt.setSelectionRange(prompt.value.length,prompt.value.length);
+      markHit();
+    } else if (key === ' ' && navigated && prompt.selectionStart === prompt.selectionEnd) {
+      if (!event.repeat) previewHit();
+    } else {
+      if (!event.metaKey && !event.ctrlKey) navigated = false;
+      return;
+    }
+    event.preventDefault();
+  });
+  prompt.addEventListener('input',findSamples);
+  prompt.addEventListener('pointerdown',() => { navigated = false; });
+  $('#try-picker').addEventListener('click',event => showPicker('cover', true, event.currentTarget));
   function reset(focus) {
+    if (!picker.hidden) hidePicker(false);
     if (!dialog.hidden) closePreview();
     directories = [['glow','field','bay','route','packing','tide','hidden'], ['edit'], ['edit','print','field'], ['coast']];
     browser = [makePane(0)];
@@ -252,6 +402,8 @@
       return;
     }
     switch (b.dataset.do || b.id) {
+      case 'open-picker': showPicker(current().query, false, b); break;
+      case 'wide': showPicker(current().query, true, b); break;
       case 'preview': togglePreview(); break;
       case 'focus': redraw(); break;
       case 'close': closePreview(); break;
@@ -276,6 +428,7 @@
   search.addEventListener('input', () => filter(search.value));
   $('[data-query]').addEventListener('click', event => {
     if (!dialog.hidden) closePreview();
+    if (!picker.hidden) hidePicker(false);
     // The guided example always starts in the folder containing Field notes.
     if (current().id !== 0) {
       const trip = browser.findIndex(pane => pane.id === 0);
@@ -307,6 +460,10 @@
       else if (['ArrowDown', 'ArrowRight'].includes(key)) move(1);
       else if (['ArrowUp', 'ArrowLeft'].includes(key)) move(-1);
       else return;
+    } else if (inList && event.metaKey && !event.shiftKey && !event.altKey && key.toLowerCase() === 'p') {
+      showPicker(current().query, false, event.target);
+    } else if ((inList || editing) && event.metaKey && event.altKey && event.code === 'KeyF') {
+      showPicker(current().query, true, event.target);
     } else if (key === 'Escape' && (editing || current().query)) {
       filter('', true);
     } else if ((inList || editing) && (key === 'ArrowDown' || key === 'ArrowUp')) {
