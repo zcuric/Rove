@@ -1,16 +1,16 @@
 # Packaging Rove for macOS
 
-The download in [v0.1.0-beta.30](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.30) is an ad hoc signed universal build. It has no Developer ID signature or Apple notarization ticket. Gatekeeper can block downloaded applications in this state. Review [Apple’s guidance](https://support.apple.com/en-us/102445), or build from source on your own Mac.
+The [current beta download](../README.md#install) is an ad hoc signed universal build. It has no Developer ID signature or Apple notarization ticket. Gatekeeper can block downloaded applications in this state. Review [Apple’s guidance](https://support.apple.com/en-us/102445), or build from source on your own Mac.
 
 ## Version numbers
 
-The 0.1.0 beta download is **build 30**. The first public tags used prototype numbers. [Version 4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) was build 14. The app identifier stays the same. Quit the old app and replace it in place.
+Rove is in active development as **0.1.0 beta**. Each build has a higher internal number. Open **Rove → About Rove** to check the installed build. Quit Rove and replace it in place to keep your tabs and settings.
 
 [Build 20](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta) remains available. Build 21 fixed a crash at the end of a drag. Build 22 added tab docking, the document reader and a fix for blank hidden rows. [Build 23](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.23) moved folder monitoring off the main thread. [Build 24](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.24) improved hidden-row selection, folder totals and typing latency. Build 25 was an internal build. [Build 26](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.26) added the native toolbar, faster startup, Markdown formatting and unified Space previews. [Build 27](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.27) added inline Space previews to file pickers, accessible pane resizing and reuse of the inspector’s in-progress folder scan. Build 28 was installed for local testing. [Build 29](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.29) routed F5 and F6 to the focused pane, corrected inspector totals, kept the selected tab visible in large sessions and added a layered icon. It also brought Space to adjacent columns and released background listings under memory pressure.
 
 **Update from build 29 before using F5 or F6 in a split.** A transfer finishing in the background could select the new file after you chose a different one. Build 30 preserves your newer choice and checks the highlighted rows before starting a transfer. See the [reproduction and verification steps](../benchmarks/README.md#checking-a-transfer-during-refresh).
 
-Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. Publish each subsequent beta as a separate GitHub prerelease, such as **v0.1.0-beta.30**, to keep previous tags and downloads intact.
+Keep **CFBundleShortVersionString** numeric in [Info.plist](../Resources/Info.plist). The optional **RovePrerelease** string adds the channel to About Rove, the disk image and archive filenames. Increase **CFBundleVersion** for each build, including when the public version number changes. Publish each beta as a separate GitHub prerelease with a tag in the form `v0.1.0-beta.<build>`.
 
 ## Build and install locally
 

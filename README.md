@@ -4,7 +4,7 @@ A native macOS file manager for people who work from the keyboard. Type to searc
 
 **[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 37** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**Build 37** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.37)
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -14,7 +14,7 @@ A native macOS file manager for people who work from the keyboard. Type to searc
 
 The universal app targets Apple silicon and Intel Macs running macOS 14 or later. Classic works throughout that range. Liquid Glass requires macOS 26 or later. The full suite ran on Apple silicon. The Intel executable also passed live checks under Rosetta for opening folders, showing hidden files in splits and previewing files. Physical Intel hardware was untested.
 
-1. Open the DMG and drag **Rove** to **Applications**. If updating, finish active transfers and terminal sessions, quit Rove and replace your existing copy in the same Applications folder. When moving from 4.x, the version number will look lower.
+1. Open the DMG and drag **Rove** to **Applications**. If updating, finish active transfers and terminal sessions, quit Rove and replace your existing copy in the same Applications folder. Your tabs and settings stay in place.
 2. Launch Rove from Applications. It can remember tabs and split layouts. Shell processes, temporary searches, file selections and Undo history end with the session.
 3. For Finder shortcuts or default folder handling, choose **Rove → Set Up Folder Opening…**. [How to switch back](#finder-integration).
 
