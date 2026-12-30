@@ -64,11 +64,13 @@ def render(build):
         page = path.read_text(encoding="utf-8")
     machine = json.loads((folder / "build.json").read_text(encoding="utf-8"))
     label = f"0.1.0 beta · Build {build} · macOS {machine['macOS']} · {machine['arch']}"
+    # Build 30 shipped a transfer fix before the full set of timings was ready.
+    ref = "main" if build == 30 else f"v0.1.0-beta.{build}"
     substitutions = {
         "<title>Rove": f"<title>Rove · Build {build}",
         "<!--SYSTEM-->": escape(label),
         "/*COMMANDS*/null": json.dumps(commands),
-        "v0.1.0-beta/benchmarks": f"v0.1.0-beta.{build}/benchmarks/archive/build-{build}",
+        "v0.1.0-beta/benchmarks": f"{ref}/benchmarks/archive/build-{build}",
     }
     for key, value in substitutions.items():
         report.require(key in page, "Missing release field " + key)

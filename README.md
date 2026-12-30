@@ -45,6 +45,8 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 
 **First time here?** Try the interactive welcome tour on sample files. Choose Rove or Finder shortcuts independently of the default folder app. Skip setup at any time and replay it from **Help → Welcome to Rove…**. Opening a folder directly bypasses the tour.
 
+![Rove welcome window with the folded bird above the bay, Skip setup and Try Rove](docs/images/welcome.png)
+
 **Keep your place** · Select a different file while a transfer finishes and Rove keeps your choice. Press **Escape** in folder search to return to the files you had selected. Switch to **Icons** and the selection scrolls into view.
 
 **Keyboard shortcuts** · Press **⌃W**, release it and press **+** or **−** to resize a split. Use **=** to return to equal sizes. Browse large tab sets with **⌃Tab** and **⇧⌃Tab**. Use ↑ or ↓ and Space to preview files in a mixed command search.
@@ -152,7 +154,7 @@ Fresh subfolder scans can show partial results while the rest of the tree is ind
 
 For repeated project searches, Rove can keep one local subfolder index per visible pane for up to 30 seconds. On reopening, it checks each directory’s identity and timestamps in the background. A change or a failed check triggers a fresh scan. This reuse is limited to complete indexes up to 16 MiB and 4,096 directories. File metadata and content searches use a fresh scan after the picker closes.
 
-On 50,000 names, [Rove’s matcher](benchmarks/archive/build-29/quick-open-matcher.csv) took 1.02 ms for `ldgr` and fzf took 2.56 ms. Both matched all 50,000 names. The [on-screen test](benchmarks/archive/build-29/QUICK_OPEN.md) includes key delivery and drawing with the picker already open. Rove took **23.61 ms** from the final key to the selected filename. fzf in Ghostty took **21.51 ms**. Both figures are medians across 40 repeats per app.
+On 50,000 names, [Rove’s matcher](benchmarks/archive/build-30/quick-open-matcher.csv) took 1.08 ms for `ldgr` and fzf took 2.91 ms. Both matched all 50,000 names. The [on-screen test](benchmarks/archive/build-30/QUICK_OPEN.md) includes key delivery and drawing with the picker already open. Rove took **19.71 ms** from the final key to the selected filename. fzf in Ghostty took **21.05 ms**. Both figures are medians across 40 repeats per app.
 
 [Quick Open test method](benchmarks/QUICK_OPEN.md) · [fzf syntax reference](https://github.com/junegunn/fzf#search-syntax)
 
@@ -385,11 +387,11 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 
 ### Folder navigation and filename lookup
 
-Build 30 was faster than Finder in **26 of 27 comparisons** on this Mac and reached **3× in 20**. It opened the selected folder and returned to the parent faster on all 18 navigation measures. The first open at 1,000 files reached 2.63×.
+Build 30 was faster than Finder in **26 of 27 main comparisons** on this Mac. Rove reached **at least 3× in 20**, including 17 of 18 measurements for opening folders and returning to their parents with the inspector enabled. Rove won 5 of 6 additional 1,000-file lookup comparisons.
 
-Finder led on the first 10,000-file lookup at 51.26 ms versus 64.42 ms in Rove. Rove won 5 of 6 [additional lookup measures](benchmarks/archive/build-30/recheck.csv). Finder won the other initial lookup at 1,000 files.
+The 10,000-file initial lookup took 64.416 ms for Rove and 51.258 ms for Finder. In [extra session 1](benchmarks/archive/build-30/recheck.csv), the initial lookup took 41.08 ms for Rove and 23.50 ms for Finder.
 
-The table shows **median milliseconds across 20 repeats**. We timed the keypress through the visible result in a 1,200 × 720 point window on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
+The table gives **median milliseconds across 20 repeats**. Timing runs from the keypress through the visible result in a window measuring 1,200 × 720 points on an M3 Pro with 36 GiB of memory running macOS 27.2.1. The files are synthetic and the disk cache is warm.
 
 | Files | Reopen in Rove | Finder | Return in Rove | Finder | Find in Rove | Finder |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -397,19 +399,21 @@ The table shows **median milliseconds across 20 repeats**. We timed the keypress
 | 10,000 | 14.65 | 179.61 | 19.70 | 97.10 | 48.15 | 58.53 |
 | 50,000 | 15.48 | 298.29 | 15.12 | 107.13 | 46.64 | 770.52 |
 
-The inspector can prepare a selected folder. With preloading disabled, the first 50,000-file open took 94.77 ms in a separate run. Finder’s first open took 299.61 ms. Those are single measurements.
+Rove can prepare a selected folder in the inspector and reuse a previous visit. With preloading disabled, opening the 50,000-file folder for the first time took **94.772 ms** in a separate run. Finder’s first open took 299.610 ms. Those are single samples. In the [short-interval test](benchmarks/archive/build-30/rapid-entry.csv), opening the same folder immediately after selection took 283.46 ms in build 30 and 259.48 ms in build 29 at the median. On return, we check [both the parent name and the rows clearing](benchmarks/archive/build-30/returns.csv).
 
-The filename test measures the last key of a unique prefix. Rove filters the current folder and Finder selects a row. The visual check requires the correct selection in each app. For navigation, Rove won 18 of 18 comparisons against ForkLift and 18 of 18 against Marta. It reached 3× in 18 and 9 respectively.
+Filename lookup compares Rove’s current-folder filter and Finder’s type-to-select. We timed the last character of a unique prefix through the first stable frame showing the selected file. Rove showed the new selection sooner in 14 of 20 repeat pairs at 1,000 files, 18 of 20 at 10,000 files and 20 of 20 at 50,000 files. Each app ran separately. Smaller folders can be close enough that display timing changes the winner.
 
-[Build 30 results and samples](benchmarks/archive/build-30) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
+Rove led on 18 of 18 navigation measures against ForkLift and 18 of 18 against Marta. Rove reached 3× on 18 against ForkLift and 9 against Marta. We compared opening folders and going back in the active pane.
+
+[Build 30 results and samples](benchmarks/archive/build-30) · [Interactive chart](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/Rove-0.1.0-beta-30-Benchmarks.html) · [Method](benchmarks/README.md) · [Quick Open, fzf, Rust and Blood](benchmarks/SCORING.md)
 
 ### Startup
 
-Reopening the last window in a running process took **70 ms** at the median across [12 returns](benchmarks/archive/build-29/reopen.csv). Six returns involved a file added while the window was closed. The median was 70 ms with an unchanged folder and 69 ms after an addition. To keep a window ready, enable **Settings → General → Keep Rove ready after closing the last window** and choose **Previous tabs**.
+Reopening the last window in a running process took **71 ms** at the median across [12 returns](benchmarks/archive/build-30/reopen.csv). Six returns involved a file added while the window was closed. The median was 71 ms with an unchanged folder and 75 ms after an addition. To keep a window ready, enable **Settings → General → Keep Rove ready after closing the last window** and choose **Previous tabs**.
 
-[Starting a new process](benchmarks/archive/build-29/startup.csv) took **561 ms** to reach the expected file list in build 29 and 536 ms in build 27. The window appeared after 468 ms and 439 ms respectively. These are medians for ten launches per build after the first launch of each newly signed test copy. Those first launches took 1.06 s and 1.28 s to reach the list.
+[Starting a new process](benchmarks/archive/build-30/startup.csv) took **564 ms** to reach the expected file list in build 30 and 539 ms in build 29. The window appeared after 444 ms and 435 ms respectively. These are medians for ten launches per build after the first launch of each newly signed test copy. Those first launches took 0.98 s and 1.01 s to reach the list.
 
-With 48 folders and the last tab selected, the median time to the file list was **601 ms** for [horizontal tabs](benchmarks/archive/build-29/tabs.csv) and **579 ms** for [vertical tabs](benchmarks/archive/build-29/vertical.csv). Build 27 took 619 ms and 608 ms respectively. Each median covers ten new processes after the first launch. After timing, the helper checks that the selected tab is visible and receives a hit at its center. We checked the neighboring tab and both close buttons in a separate run.
+With 48 folders and the last tab selected, the median time to the file list was **619 ms** for [horizontal tabs](benchmarks/archive/build-30/tabs.csv) and **637 ms** for [vertical tabs](benchmarks/archive/build-30/vertical.csv). Build 29 took 594 ms and 610 ms respectively. Each median covers ten new processes after the first launch. After timing, the helper checks that the selected tab is visible and receives a hit at its center. Separate checks on build 29 covered neighboring tabs and both close buttons.
 
 ### Inside Rove
 
@@ -437,7 +441,7 @@ The Quick Open test starts with a new index on a tree the regular search test ju
 
 For the refinement check, the test looks up each full filename stem, removes the final digit, then adds it again. It checks that both searches return the same file and total match count. The folder queue figure is a single run. The refresh test times five isolated saves 500 ms apart, including the write, macOS file notification and a new total in the shared cache. It checks the inspector and parent subtotal each time. The photo test requests a 1,280-point preview with a fresh cache key per picture, leaving the macOS disk cache intact. All 12 immediate repeats reused their original images.
 
-[Time from ⌘K to a visible palette](benchmarks/archive/build-29/palette-paired.csv) covers six launches per build and 12 presses per launch. After startup, the first **⌘K** showed the palette in **70.2 ms** in build 29 and 66.2 ms in build 27. On repeat presses, the times were **27.0 ms** and 28.5 ms respectively. The medians include keyboard delivery and screen refresh. The repeat p95 was 44.50 ms in build 29 and 44.38 ms in build 27. The palette appears without an opening animation.
+[Time from ⌘K to a visible palette](benchmarks/archive/build-30/palette-paired.csv) covers six launches per build and 12 presses per launch. The first **⌘K** after startup settled took **65.270 ms** to appear in build 30 and 88.265 ms in build 29. Repeats took **24.465 ms** and 22.235 ms respectively. The medians include keyboard delivery and screen refresh. The repeat p95 was 38.27 ms in build 30 and 35.00 ms in build 29. The palette appears without an opening animation.
 
 To reproduce the on-screen check, run `swift script/measure_palette.swift` after packaging. This launches an isolated copy with a throwaway folder and records timings without storing images. The check requires Screen Recording and event-posting permissions.
 
