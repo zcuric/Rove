@@ -50,7 +50,9 @@
     ['selection', 'Rove showing a selection of files',
       'Carry a selection between folders on the shelf. When you clear a search, Rove returns to the file you were browsing.'],
     ['settings', 'Rove Settings with appearance previews, window material and row spacing',
-      'Press ⌘, to open Settings. Type a setting or a shortcut in the sidebar. Choose how Rove looks and switch between Rove and Finder shortcuts.']
+      'Press ⌘, to open Settings. Type a setting or a shortcut in the sidebar. Choose how Rove looks and switch between Rove and Finder shortcuts.'],
+    ['tab-groups', 'Studio tab group with Photos and Shortlist side by side, a pinned Archive and a collapsed Production group',
+      'Right-click another tab and choose New Split View with Current Tab. Click either folder name to focus it. Group related tabs and fold them away when you’re done.']
   ];
   const slideButtons = document.querySelectorAll('[data-slide]');
   for (const button of slideButtons) {
@@ -60,7 +62,7 @@
       img.src = 'art/' + src + '.png' + (src === 'quick-open' ? '?v=34' : src === 'settings' ? '?v=39' : '');
       img.alt = alt;
       const [width, height] = src === 'settings' ? [740, 520] :
-        src === 'quick-open' ? [2240, 1504] : [2700, 1720];
+        src === 'quick-open' ? [2240, 1504] : src === 'tab-groups' ? [2560, 1624] : [2700, 1720];
       img.width = width;
       img.height = height;
       caption.textContent = text;
