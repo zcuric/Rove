@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.33/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.33/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.33/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 32** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 33** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.32 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.33 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -39,13 +39,13 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 
 ## Get started
 
-**New in build 32** · Copy music or any other files by dragging them straight onto another tab or a drive in the sidebar. Check the highlighted destination and the path at the bottom of the window before releasing. If the tab has a split, it uses the pane that was active last.
+**Copy between tabs** · Copy music or any other files by dragging them straight onto another tab or a drive in the sidebar. Check the highlighted destination and the path at the bottom of the window before releasing. If the tab has a split, it uses the pane that was active last.
 
 **Prefer the keyboard?** Select files, press **⌘C**, switch tabs with **Control-Tab** and press **⌘V**. Rove shows the item count, **Paste Here**, a progress indicator and an Undo action after a successful copy. **⇧P** types a capital P. Use **Space** to preview a selection and **⌥⌘Y** to start a slideshow.
 
 **First time here?** Try the interactive welcome tour on sample files. Choose Rove or Finder shortcuts independently of the default folder app. Skip setup at any time and replay it from **Help → Welcome to Rove…**. Opening a folder directly bypasses the tour.
 
-![Rove welcome window with the folded bird above the bay, Skip setup and Try Rove](docs/images/welcome.png)
+![Rove welcome window with the blue folder above the bay, Skip setup and Try Rove](docs/images/welcome.png)
 
 **Keep your place** · Select a different file while a transfer finishes and Rove keeps your choice. Press **Escape** in folder search to return to the files you had selected. Switch to **Icons** and the selection scrolls into view.
 
@@ -69,7 +69,7 @@ Hover over a toolbar icon to see its action and current keyboard shortcut. Closi
 
 Choose **Settings → Appearance** for Liquid Glass or Classic. The native AppKit toolbar groups actions and manages overflow. On macOS 26 and later, the sidebar, search field and selected horizontal tab use [Apple’s Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/liquid-glass). These controls have custom layouts so you can move tabs and resize panes. File rows, photos and terminal content stay opaque. Classic and Reduce Transparency switch off the glass effect on the custom controls. [See what macOS draws and how to check the details.](docs/LIQUID_GLASS.md) [View a split in light mode.](docs/images/selection.png)
 
-The Rove icon uses [Icon Composer](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer) for light, dark, clear and tinted appearances. Older systems use pre-rendered sizes of the same bird and folded folder. The welcome tour and disk image share its island scene.
+The Rove icon uses [Icon Composer](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer) for light, dark, clear and tinted appearances. The blue folder and white paper arrow are back from build 30. Older systems use pre-rendered sizes of the same artwork. The welcome tour uses the app’s own icon.
 
 Rove shows each app’s own macOS icon. This applies in Applications, other folders, search results and the command palette. Visible rows load app icons in the background. Rove reuses the result until the app changes.
 

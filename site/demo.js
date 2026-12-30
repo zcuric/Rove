@@ -22,7 +22,7 @@
     edit: ['Cover ideas.md', 'Markdown', '78 B', '18 Jun', '<h3>Cover ideas</h3><p>Choose the wide view for the book jacket. Save the sailboat for the postcard.</p>'],
     print: ['Print run.txt', 'Plain text', '48 B', '19 Jun', '<h4>Postcards</h4><pre>50 copies\n10 × 15 cm\nUncoated stock</pre>'],
     hidden: ['.location.json', 'JSON document', '45 B', '17 Jun', '<pre>{\n  "island": "Vis",\n  "country": "Croatia"\n}</pre>'],
-    coast: ['Vis cover.jpg', 'JPEG image', '2.4 MB', '19 Jun', 'rove-coast.jpg', 'A little white bird with a folder for a wing, flying over the bay at sunset.']
+    coast: ['Vis cover.jpg', 'JPEG image', '2.4 MB', '19 Jun', 'rove-coast.jpg?v=33', 'Rove’s blue folder and white paper arrow above the bay at sunset.']
   };
   const makePane = id => ({ id, selected: null, query: '', previous: null, ascending: true });
   const icon = id => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';

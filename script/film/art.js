@@ -340,7 +340,7 @@ function explanation(t){
 function endCard(t) {
     const on=enter(t,38.94,39.73);
     paper(grad(0,0,0,410,'#ebf3ff','#c6dbee'));
-    const img=stills.bird;
+    const img=stills.welcome;
     const height=img.height*W/img.width;
     pen.drawImage(img,0,H-height,W,height);
     rect(0,H-height-4,W,195,grad(0,H-height-4,0,H-height+190,'#c6dbee','#c6dbee00'));
@@ -500,7 +500,7 @@ async function openingClip(t) {
 
 window.start=async function(mode,data){
     facts=data;testing=mode==='proof';
-    const stock={icon:'rove-512.png',coast:'vis.jpg',bird:'rove-coast.jpg',split:'split.png'};
+    const stock={icon:'rove-512.png',coast:'vis.jpg',welcome:'rove-coast.jpg',split:'split.png'};
     await Promise.all(Object.entries(stock).map(async ([name,file])=>{stills[name]=await image(assets+file);}));
     await Promise.all([450,520,600,700].map(n=>document.fonts.load(n+' 128px "Instrument Sans"')));
     await document.fonts.ready;

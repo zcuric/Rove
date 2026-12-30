@@ -1,211 +1,151 @@
-// From the repo root, run swift script/render_icon.swift to rebuild the
-// static ICNS for older systems and the volume. The drawing and colors are
-// shared with Icon Composer. No third-party image processor is required.
+// Run from Rove with "swift script/render_icon.swift" to rebuild Resources/Rove.icns.
 import AppKit
 
-let root = URL(fileURLWithPath: "Resources/Rove.icon", isDirectory: true)
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
-let manager = FileManager.default
-let source = try Data(contentsOf: root.appendingPathComponent("icon.json"))
-
-struct Variant: Decodable {
-    let appearance: String?
-    let value: Paint
+func ink(_ hex: Int, _ alpha: CGFloat = 1) -> CGColor {
+    CGColor(
+        colorSpace: space,
+        components: [
+            CGFloat((hex >> 16) & 255) / 255, CGFloat((hex >> 8) & 255) / 255,
+            CGFloat(hex & 255) / 255, alpha,
+        ])!
 }
 
-struct Paint: Decodable {
-    struct Axis: Decodable {
-        struct Stop: Decodable {
-            let x, y: CGFloat
-            var point: CGPoint { CGPoint(x: x, y: y) }
+typealias Point = CGPoint
+
+func paint(_ c: CGContext, _ scale: CGFloat) {
+    // All drawing commands use the same top-left 1024-point grid.
+    c.translateBy(x: 0, y: 1024 * scale)
+    c.scaleBy(x: scale, y: -scale)
+
+    func layer(_ draw: () -> Void) {
+        c.saveGState()
+        draw()
+        c.restoreGState()
+    }
+    func shadow(_ path: CGPath, _ color: CGColor, y: CGFloat, blur: CGFloat) {
+        layer {
+            c.setShadow(offset: CGSize(width: 0, height: -y * scale), blur: blur * scale, color: color)
+            c.addPath(path)
+            c.setFillColor(ink(0x1344BB))
+            c.fillPath()
         }
-        let start, stop: Stop
     }
-    let solid: String?
-    let linear: [String]?
-    let orientation: Axis?
-    enum CodingKeys: String, CodingKey {
-        case solid, orientation
-        case linear = "linear-gradient"
-    }
-
-    private func color(_ string: String) -> CGColor {
-        precondition(string.hasPrefix("srgb:"))
-        let rgba = string.dropFirst(5).split(separator: ",").map { CGFloat(Double($0)!) }
-        precondition(rgba.count == 4)
-        return CGColor(colorSpace: space, components: rgba)!
-    }
-
-    func draw(_ c: CGContext) {
-        if let solid {
-            c.setFillColor(color(solid))
-            c.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
-        } else if let linear, let orientation {
-            let gradient = CGGradient(colorsSpace: space, colors: linear.map(color) as CFArray, locations: nil)!
+    func fill(_ shape: CGPath, _ colors: [CGColor], from: Point, to: Point) {
+        let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: nil)!
+        layer {
+            c.addPath(shape)
+            c.clip()
             c.drawLinearGradient(
-                gradient, start: orientation.start.point, end: orientation.stop.point,
-                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        } else {
-            preconditionFailure("Unsupported fill in Rove.icon")
+                gradient, start: from, end: to, options: [.drawsAfterEndLocation, .drawsBeforeStartLocation])
         }
     }
-}
-
-struct Layer: Decodable {
-    let name: String
-    let glass: Bool
-    let colors: [Variant]
-    enum CodingKeys: String, CodingKey {
-        case name = "image-name"
-        case glass
-        case colors = "fill-specializations"
-    }
-}
-
-struct Artwork: Decodable {
-    struct Group: Decodable {
-        struct Shadow: Decodable { let opacity: CGFloat }
-        let layers: [Layer]
-        let shadow: Shadow
-    }
-    let colors: [Variant]
-    let groups: [Group]
-    enum CodingKeys: String, CodingKey {
-        case colors = "fill-specializations"
-        case groups
-    }
-}
-let artwork = try JSONDecoder().decode(Artwork.self, from: source)
-
-func bitmap(_ width: Int) -> CGContext {
-    CGContext(
-        data: nil, width: width, height: width, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-}
-
-let masks: [String: CGImage] = Dictionary(
-    uniqueKeysWithValues: artwork.groups.flatMap(\.layers).map { layer in
-        let svg = root.appendingPathComponent("Assets/" + layer.name)
-        let image = NSImage(contentsOf: svg)!
-        var rect = CGRect(x: 0, y: 0, width: 1024, height: 1024)
-        return (layer.name, image.cgImage(forProposedRect: &rect, context: nil, hints: nil)!)
-    })
-
-func draw(_ c: CGContext, _ image: CGImage, _ rect: CGRect, mask: Bool = false) {
-    // All the artwork is specified in a downward-pointing unit coordinate space.
-    c.translateBy(x: 0, y: 1)
-    c.scaleBy(x: 1, y: -1)
-    if mask { c.clip(to: rect, mask: image) } else { c.draw(image, in: rect) }
-    c.scaleBy(x: 1, y: -1)
-    c.translateBy(x: 0, y: -1)
-}
-
-func glyph(_ appearance: String?, on c: CGContext, size: CGFloat, includeSky: Bool = true) {
-    func paint(_ variants: [Variant]) -> Paint {
-        (variants.first { $0.appearance == appearance } ?? variants[0]).value
-    }
-    let rect = CGRect(x: 0, y: 0, width: 1, height: 1)
-    if includeSky { paint(artwork.colors).draw(c) }
-    let shadowColor = NSColor(srgbRed: 0.06, green: 0.13, blue: 0.43, alpha: 0.36).cgColor
-    for group in artwork.groups.reversed() where includeSky || group.shadow.opacity > 0 {
-        c.saveGState()
-        if group.shadow.opacity > 0 {
-            c.setShadow(
-                offset: CGSize(width: 0, height: -size * 0.016), blur: size * 0.042,
-                color: shadowColor.copy(alpha: group.shadow.opacity * 0.56))
-        }
-        c.beginTransparencyLayer(auxiliaryInfo: nil)
-        for layer in group.layers.reversed() {
-            let image = masks[layer.name]!
-            c.saveGState()
-            draw(c, image, rect, mask: true)
-            paint(layer.colors).draw(c)
-            if layer.glass && size > 60 {
-                c.setShadow(
-                    offset: CGSize(width: size * 0.002, height: -size * 0.005), blur: size * 0.007,
-                    color: NSColor.white.withAlphaComponent(0.94).cgColor)
-                c.beginTransparencyLayer(auxiliaryInfo: nil)
-                c.setFillColor(NSColor.white.cgColor)
-                c.fill(rect)
-                c.setBlendMode(.destinationOut)
-                draw(c, image, rect)
-                c.endTransparencyLayer()
-            }
-            c.restoreGState()
-        }
-        c.endTransparencyLayer()
-        c.restoreGState()
-    }
-}
-
-func render(_ pixels: Int, appearance: String? = nil, mark: Bool = false) throws -> Data {
-    let c = bitmap(pixels)
-    let size = CGFloat(pixels)
-    c.translateBy(x: 0, y: size)
-    c.scaleBy(x: size, y: -size)
-    if !mark {
-        let path = CGMutablePath()
-        let unit: CGFloat = 1 / 1024
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * unit, y: y * unit) }
-        path.move(to: p(398, 100))
-        for k in 0..<4 {
-            let rotation = CGAffineTransform(translationX: 0.5, y: 0.5)
-                .rotated(by: CGFloat(k) * .pi / 2)
-                .translatedBy(x: -0.5, y: -0.5)
-            path.addLine(to: p(626, 100).applying(rotation))
-            path.addCurve(
-                to: p(870, 154).applying(rotation), control1: p(784, 100).applying(rotation),
-                control2: p(819, 106).applying(rotation))
-            path.addCurve(
-                to: p(924, 398).applying(rotation), control1: p(918, 205).applying(rotation),
-                control2: p(924, 240).applying(rotation))
-        }
-        path.closeSubpath()
-        c.saveGState()
-        c.setShadow(
-            offset: CGSize(width: 0, height: -size * 0.016), blur: size * 0.029,
-            color: NSColor.black.withAlphaComponent(0.21).cgColor)
+    func stroke(_ path: CGPath, _ color: CGColor, width: CGFloat) {
+        c.setStrokeColor(color)
+        c.setLineWidth(width)
         c.addPath(path)
-        c.fillPath()
-        c.restoreGState()
-        c.addPath(path)
-        c.clip()
-        c.translateBy(x: 100 * unit, y: 100 * unit)
-        c.scaleBy(x: 824 * unit, y: 824 * unit)
+        c.strokePath()
     }
-    glyph(appearance, on: c, size: size, includeSky: !mark)
-    let result = NSBitmapImageRep(cgImage: c.makeImage()!)
-    return result.representation(using: .png, properties: [:])!
+
+    // Continuous corner radii, with the folder occupying the full silhouette.
+    let tile = CGMutablePath()
+    tile.move(to: Point(x: 398, y: 100))
+    tile.addLine(to: Point(x: 626, y: 100))
+    for k in 0..<4 {
+        let rotation = CGAffineTransform(translationX: 512, y: 512)
+            .rotated(by: CGFloat(k) * .pi / 2)
+            .translatedBy(x: -512, y: -512)
+        func p(_ x: CGFloat, _ y: CGFloat) -> Point { Point(x: x, y: y).applying(rotation) }
+        tile.addLine(to: p(626, 100))
+        tile.addCurve(to: p(870, 154), control1: p(784, 100), control2: p(819, 106))
+        tile.addCurve(to: p(924, 398), control1: p(918, 205), control2: p(924, 240))
+    }
+    tile.closeSubpath()
+    shadow(tile, ink(0x06183C, 0.21), y: 17, blur: 29)
+    c.addPath(tile)
+    c.clip()
+    fill(tile, [ink(0x20B7FF), ink(0x1767E2), ink(0x052178)], from: .init(x: 520, y: 102), to: .init(x: 520, y: 490))
+
+    // Two paper edges peek over the lip of the front pocket.
+    for i in [0, 1] {
+        let paper = CGPath(
+            roundedRect: CGRect(x: 169 - i * 19, y: 169 + i * 46, width: 686 + i * 38, height: 465),
+            cornerWidth: 105, cornerHeight: 105, transform: nil)
+        shadow(paper, ink(0x002D81, 0.28), y: -6, blur: 14)
+        let paperColors =
+            i == 0
+            ? [ink(0xDAF6FF), ink(0x3B96EE)]
+            : [ink(0xF9FEFF), ink(scale <= 0.0625 ? 0x3198F0 : 0x80C3FF)]
+        fill(paper, paperColors, from: Point(x: 466, y: 215), to: Point(x: 466, y: 408))
+        stroke(paper, ink(0xFFFFFF, 0.55), width: 3)
+    }
+    let lip = CGMutablePath()
+    lip.move(to: Point(x: 50, y: 307))
+    lip.addLine(to: Point(x: 290, y: 307))
+    lip.addCurve(to: Point(x: 383, y: 345), control1: Point(x: 336, y: 307), control2: Point(x: 350, y: 312))
+    lip.addLine(to: Point(x: 398, y: 360))
+    lip.addCurve(to: Point(x: 485, y: 398), control1: Point(x: 430, y: 392), control2: Point(x: 452, y: 398))
+    lip.addLine(to: Point(x: 975, y: 398))
+    lip.addLine(to: Point(x: 975, y: 970))
+    lip.addLine(to: Point(x: 50, y: 970))
+    lip.closeSubpath()
+    shadow(lip, ink(0x0052A5, 0.28), y: -8, blur: 24)
+    fill(
+        lip, [ink(0x41D2FF), ink(0x1199FC), ink(0x1363FE), ink(0x2545DF)],
+        from: Point(x: 369, y: 303), to: Point(x: 591, y: 928))
+    stroke(lip, ink(0x00A7FA, 0.85), width: 10)
+    stroke(lip, ink(0xDCF9FF, 0.83), width: 4)
+    stroke(tile, ink(0xB2F5FF, 0.4), width: 7)
+
+    // The fold follows the bearing of the arrow.
+    let arrow = CGMutablePath()
+    arrow.move(to: Point(x: 708, y: 341))
+    arrow.addCurve(to: Point(x: 749, y: 382), control1: Point(x: 737, y: 329), control2: Point(x: 761, y: 353))
+    arrow.addLine(to: Point(x: 572, y: 792))
+    arrow.addCurve(to: Point(x: 511, y: 788), control1: Point(x: 560, y: 820), control2: Point(x: 521, y: 818))
+    arrow.addLine(to: Point(x: 464, y: 648))
+    arrow.addQuadCurve(to: Point(x: 442, y: 626), control: Point(x: 459, y: 631))
+    arrow.addLine(to: Point(x: 302, y: 579))
+    arrow.addCurve(to: Point(x: 298, y: 518), control1: Point(x: 272, y: 569), control2: Point(x: 270, y: 530))
+    arrow.closeSubpath()
+    shadow(arrow, ink(0x00188D, 0.42), y: 23, blur: 35)
+    shadow(arrow, ink(0x001683, 0.24), y: 6, blur: 9)
+    fill(
+        arrow, [ink(0xFCFFFF), ink(0xF5FCFF), ink(0xBEEBFF)],
+        from: Point(x: 545, y: 394), to: Point(x: 545, y: 681))
+    c.addPath(arrow)
+    c.clip()
+    let fold = CGMutablePath()
+    fold.move(to: Point(x: 775, y: 315))
+    fold.addLine(to: Point(x: 453, y: 637))
+    fold.addLine(to: Point(x: 477, y: 867))
+    fold.addLine(to: Point(x: 800, y: 815))
+    fold.closeSubpath()
+    fill(
+        fold, [ink(0xC0DFFF), ink(0xF4FCFF), ink(0xFFFFFF)],
+        from: Point(x: 490, y: 493), to: Point(x: 650, y: 653))
+    stroke(arrow, ink(0xFFFFFF, 0.7), width: 5)
 }
 
-let args = Array(CommandLine.arguments.dropFirst())
-if args.first == "--previews", args.count == 2 {
-    let out = URL(fileURLWithPath: args[1], isDirectory: true)
-    try manager.createDirectory(at: out, withIntermediateDirectories: true)
-    for mode in [nil, "dark", "tinted"] as [String?] {
-        try render(512, appearance: mode).write(to: out.appendingPathComponent((mode ?? "default") + ".png"))
+let iconset = URL(fileURLWithPath: ".build/Rove.iconset", isDirectory: true)
+try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+for size in [16, 32, 128, 256, 512] {
+    for multiplier in [1, 2] {
+        let pixels = size * multiplier
+        let bitmap = CGContext(
+            data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+            bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        paint(bitmap, CGFloat(pixels) / 1024)
+        let result = NSBitmapImageRep(cgImage: bitmap.makeImage()!)
+        let suffix = multiplier == 1 ? "" : "@2x"
+        try result.representation(using: .png, properties: [:])!.write(
+            to:
+                iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
     }
-    for size in [128, 256, 512, 1024] {
-        try render(size).write(to: out.appendingPathComponent("rove-\(size).png"))
-    }
-    try render(1024, mark: true).write(to: out.appendingPathComponent("bird.png"))
-} else if args.isEmpty {
-    try render(512, mark: true).write(to: root.deletingLastPathComponent().appendingPathComponent("RoveFlight.png"))
-    let iconset = URL(fileURLWithPath: ".build/Rove.iconset", isDirectory: true)
-    try manager.createDirectory(at: iconset, withIntermediateDirectories: true)
-    for size in [16, 32, 128, 256, 512] {
-        for multiplier in [1, 2] {
-            let suffix = multiplier == 1 ? "" : "@2x"
-            try render(size * multiplier).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
-        }
-    }
-    let job = Process()
-    job.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-    job.arguments = ["-c", "icns", iconset.path, "-o", "Resources/Rove.icns"]
-    try job.run()
-    job.waitUntilExit()
-    exit(job.terminationStatus)
-} else {
-    print("Usage: swift script/render_icon.swift [--previews DIRECTORY]")
-    exit(2)
 }
+let job = Process()
+job.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+job.arguments = ["-c", "icns", iconset.path, "-o", "Resources/Rove.icns"]
+try job.run()
+job.waitUntilExit()
+exit(job.terminationStatus)

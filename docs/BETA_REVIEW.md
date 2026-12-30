@@ -6,7 +6,7 @@ We asked independent reviewers to look at the first launch, Mac integration, dat
 
 A file manager has an awkward first impression if the first thing it shows is a privacy alert. The welcome window now uses a tiny in-memory folder. Try filtering a list and opening a preview without giving Rove a folder. You can skip the tour and replay it from **Help → Welcome to Rove…**. Opening a folder directly bypasses the tour.
 
-The illustration, Dock icon and disk image share the same sunset and island scene. The wing of the bird folds into a folder. On older systems a pre-rendered icon preserves the same silhouette. Check the icon at 16 points, in the Dock, and in dark and tinted appearances. The bird, folder tab and eye should remain distinct at small sizes.
+Check the blue folder and white paper arrow in the Dock, in the welcome window and on the disk image. The arrow and folder tab should remain distinct at 16 points and in dark and tinted appearances. Older systems use pre-rendered sizes of the same artwork.
 
 The setup screen separates the shortcut layout from folder handling. Either choice can be reversed independently. When a protected folder needs a size calculation, the inspector offers a button so a background scan of its parent won't silently request access to the folder. Test with both an allowed and a denied folder. Rove needs to show a recovery path when macOS denies access.
 

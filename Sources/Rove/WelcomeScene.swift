@@ -7,7 +7,7 @@ struct WelcomeScene: View {
     let demo: Bool
 
     var body: some View {
-        Coast(bird: !demo)
+        Coast(showsIcon: !demo)
             .accessibilityHidden(true)
             .overlay {
                 if demo { SampleBrowser() }
@@ -33,7 +33,7 @@ private enum Sample: String, CaseIterable {
     @ViewBuilder var content: some View {
         switch self {
         case .afterglow:
-            Coast(bird: false)
+            Coast(showsIcon: false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Sunset over an Adriatic island, with a white sailboat on the water")
         case .notes:
@@ -278,21 +278,20 @@ private struct SampleSearch: NSViewRepresentable {
 /// Coordinates are points on a 780 × 300 artboard. Crop around the sun
 /// and the little lateen sail when the image is shown in a narrow pane.
 private struct Coast: View {
-    let bird: Bool
-    // Keep the illustration off the launch path for returning users.
-    private static let mascot: CGImage? = {
+    let showsIcon: Bool
+
+    // applicationIconImage can be a small Dock bitmap. Use the full icon for this 256 pt view.
+    private static let icon: NSImage? = {
         let bundle = Bundle.main
-        let imageURL: URL
-        if let asset = bundle.url(forResource: "RoveFlight", withExtension: "png") {
-            imageURL = asset
-        } else if bundle.bundleURL.pathExtension != "app" {
-            // SwiftPM tests and the standalone artwork exporter.
-            imageURL = URL(fileURLWithPath: "Resources/RoveFlight.png")
-        } else {
-            return nil
+        if let file = bundle.url(forResource: "Rove", withExtension: "icns"),
+            let image = NSImage(contentsOf: file)
+        {
+            return image
         }
-        guard let source = CGImageSourceCreateWithURL(imageURL as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        if bundle.bundleURL.pathExtension != "app" {
+            return NSImage(contentsOfFile: "Resources/Rove.icns")
+        }
+        return NSApplication.shared.applicationIconImage
     }()
 
     var body: some View {
@@ -306,14 +305,20 @@ private struct Coast: View {
             scene.sky()
             scene.water()
             scene.shore()
-            if bird, let mascot = Self.mascot {
-                let box = CGRect(x: 255, y: 12, width: 240, height: 240)
-                context.draw(Image(decorative: mascot, scale: 1), in: box)
-            }
             if let paper = Self.paper {
                 context.blendMode = .softLight
                 context.opacity = 0.13
                 context.draw(Image(decorative: paper, scale: 1), in: CGRect(x: 0, y: 0, width: 780, height: 300))
+            }
+        }
+        .overlay {
+            if showsIcon, let icon = Self.icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .padding(.vertical, 22)
+                    .accessibilityHidden(true)
             }
         }
         .clipped()
