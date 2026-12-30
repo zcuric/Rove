@@ -45,7 +45,8 @@ def arguments(test, app, size):
 def fingerprint():
     files = ("dist/Rove.app/Contents/MacOS/Rove", "dist/Rove.app/Contents/Info.plist",
              "benchmarks/navigation.swift", "benchmarks/fixtures.swift", "benchmarks/compare.py",
-             "benchmarks/report.py")
+             "benchmarks/report.py", "benchmarks/check_lookup_targets.c",
+             "Sources/CRove/Index.c", "Sources/CRove/include/CRove.h")
     hashes = {f: hashlib.sha256((ROOT / f).read_bytes()).hexdigest() for f in files}
     return {"macOS": platform.mac_ver()[0], "arch": platform.machine(), "sha256": hashes}
 
@@ -95,6 +96,10 @@ def main():
     for source, output in (("fixtures", "make-fixtures"), ("navigation", "navigation")):
         subprocess.run(["swiftc", "-O", f"benchmarks/{source}.swift", "-o", str(OUT / output)], cwd=ROOT, check=True)
     subprocess.run([str(OUT / "make-fixtures")], cwd=ROOT, check=True)
+    check = OUT / "check-lookup-targets"
+    subprocess.run(["xcrun", "clang", "-O2", "-I", "Sources/CRove/include", "benchmarks/check_lookup_targets.c",
+                    "Sources/CRove/Index.c", "-framework", "CoreFoundation", "-o", str(check)], cwd=ROOT, check=True)
+    subprocess.run([str(check)], cwd=ROOT, check=True)
     for step in schedule():
         run(folder, step)
     if json.loads((folder / "build.json").read_text()) != fingerprint():

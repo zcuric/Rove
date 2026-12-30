@@ -21,6 +21,14 @@ def read(test):
         return list(csv.DictReader(stream))
 
 
+def replay_rows(test):
+    rows = read(test)
+    if test == "lookup":
+        for row in rows:
+            row["target"] = row["target"][:-1] + str(report.LOOKUP_DIGIT)
+    return rows
+
+
 def render(*flags):
     out = io.StringIO()
     with patch("sys.argv", ["report.py", *flags]), contextlib.redirect_stdout(out):
@@ -88,7 +96,7 @@ class MeasurementTests(unittest.TestCase):
 
     def test_runner_can_write_and_resume_all_sessions_in_an_empty_directory(self):
         sessions = list(compare.schedule())
-        archive = {test: read(test) for test in report.SCENARIOS}
+        archive = {test: replay_rows(test) for test in report.SCENARIOS}
 
         def replay(command, cwd, stdout, stderr):
             app, n = command[1:3]
@@ -124,7 +132,7 @@ class MeasurementTests(unittest.TestCase):
     def test_interrupted_recordings_never_replace_a_complete_comparison(self):
         step = next(compare.schedule())
         name, test, app, n = step
-        samples = [row for row in read(test) if row["app"] == app and row["items"] == str(n)]
+        samples = [row for row in replay_rows(test) if row["app"] == app and row["items"] == str(n)]
         raw = io.StringIO()
         writer = csv.DictWriter(raw, fieldnames=report.LOOKUP)
         writer.writeheader()
@@ -450,6 +458,31 @@ class MeasurementTests(unittest.TestCase):
         for rows in [read("open")[:-1], [r for r in read("open") if r["iteration"] != "20"]]:
             with self.assertRaises(ValueError):
                 report.groups("open", rows, tuple(report.APPS))
+
+    def test_lookup_series_must_stay_consistent(self):
+        apps = ("rove", "finder")
+        rows = replay_rows("lookup")
+        report.groups("lookup", rows, apps)
+        rows[-1]["target"] = read("lookup")[-1]["target"]
+        with self.assertRaises(ValueError):
+            report.groups("lookup", rows, apps)
+        with (ROOT / "results" / "recheck.csv").open(newline="") as stream:
+            extra = list(csv.DictReader(stream))
+        with self.assertRaises(ValueError):
+            report.validate_recheck(extra, report.LOOKUP_DIGIT)
+        for row in extra:
+            if row["session"] == "1":
+                row["target"] = row["target"][:-1] + str(report.LOOKUP_DIGIT)
+        with self.assertRaises(ValueError):
+            report.validate_recheck(extra)
+
+    def test_new_comparisons_reject_legacy_targets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "legacy.log"
+            log.write_text(",".join(report.LOOKUP) + "\nrove,1000,0,ledger-00937,25.322,340\n")
+            self.assertEqual(len(report.recording(log, "lookup", "rove", 1000)), 1)
+            with self.assertRaises(ValueError):
+                report.recording(log, "lookup", "rove", 1000, strict=True)
 
     def test_both_apps_must_reach_the_same_selection(self):
         rows = read("lookup")

@@ -407,7 +407,9 @@ func selectionTime(_ frames: [Frame], start: Double, rect: CGRect, width: Int, h
         try await pause(size > 10000 ? 2400 : 1250)
         try check(true)
         guard let table = fileTable(focus) else { throw Failure.wrongWindow }
-        let number = ((size * 4 / 5 + 130 + iteration * 7910) % size) + 7
+        // A final 7 can be selected before the last key. The 8 has a
+        // shorter sibling in this fixture. Check all prefixes before timing.
+        let number = ((size * 4 / 5 + 130 + iteration * 7910) % size) + 8
         let stem = String(format: "ledger-%05d", number)
         try check(true)
         _ = try observer.take()

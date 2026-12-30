@@ -14,6 +14,8 @@ APPS = {"rove": "Rove", "finder": "Finder", "fork": "ForkLift", "marta": "Marta"
 SIZES = (1000, 10000, 50000)
 NAV = ["app", "items", "iteration", "open_ms", "up_ms", "changed_pixels", "min_band_pixels", "frames"]
 LOOKUP = ["app", "items", "iteration", "target", "selected_ms", "changed_pixels"]
+LOOKUP_DIGIT = 8
+LEGACY_LOOKUP_DIGIT = 7
 RETURN_FILE = "returns.csv"
 RETURN_HEADER = ["session", "app", "items", "iteration", "cleared_ms", "name_ms", "name_pixels"]
 RECHECK = [("rove", "finder"), ("finder", "rove")]
@@ -64,6 +66,8 @@ def recording(path, test, app, n, *, returns=None, strict=False):
             pattern = r"ledger-\d{5}" if column == "target" else r"\d+(?:\.\d{3})?"
             require(re.fullmatch(pattern, value), f"Unexpected field in {path.name}")
     samples = [dict(zip(header, row)) for row in extracted]
+    if test == "lookup" and strict:
+        require(all(r["target"].endswith(str(LOOKUP_DIGIT)) for r in samples), "Wrong lookup series")
     if test != "lookup" and (strict or "return_timing," in text or "Parent name area" in text):
         parts = [row for row in csv.reader(text.splitlines()) if row and row[0] == "return_timing"]
         require(len(parts) == len(samples), f"Incomplete parent timing in {path.name}")
@@ -117,7 +121,7 @@ def export(logs, output, scenarios):
             for app in order:
                 path = logs / "Confirm" / f"lookup-{trial}-{app}.log"
                 rows.extend({"session": str(trial), **r} for r in recording(path, "lookup", app, 1000))
-        validate_recheck(rows)
+        validate_recheck(rows, lookup_digit(checked["selection.csv"][1][0]))
         checked["recheck.csv"] = (["session", *LOOKUP], rows)
     output.mkdir(exist_ok=True, parents=True)
     for filename, (header, rows) in checked.items():
@@ -127,14 +131,23 @@ def export(logs, output, scenarios):
             writer.writerows(rows)
 
 
-def groups(test, rows, apps, sizes=SIZES):
+def lookup_digit(row):
+    """Recognize archived series without allowing mixed targets in one comparison."""
+    digit = row["target"][-1:]
+    require(digit in (str(LEGACY_LOOKUP_DIGIT), str(LOOKUP_DIGIT)), "Invalid lookup series")
+    return int(digit)
+
+
+def groups(test, rows, apps, sizes=SIZES, *, digit=None):
     data = defaultdict(list)
     for row in rows:
         require(set(row) == set(SCENARIOS[test][1]) and all(row.values()), "Incomplete timing row")
         n, i = int(row["items"]), int(row["iteration"])
         require(n in sizes and row["app"] in apps, "Unexpected app or folder size")
         if test == "lookup":
-            target = ((n * 4 // 5 + 130 + i * 7910) % n) + 7
+            if digit is None:
+                digit = lookup_digit(row)
+            target = ((n * 4 // 5 + 130 + i * 7910) % n) + digit
             require(row["target"] == f"ledger-{target:05d}", "Unexpected selection target")
             require(int(row["changed_pixels"]) >= 20, "Insufficient pixel change")
             metrics = ["selected_ms"]
@@ -163,22 +176,24 @@ def metric(samples, column):
     return first, median(values), values[math.ceil(0.95 * len(values)) - 1]
 
 
-def validate_recheck(rows):
+def validate_recheck(rows, digit=None):
     expected = [(str(i), app) for i, order in enumerate(RECHECK, 1) for app in order for _ in range(21)]
     require([(r["session"], r["app"]) for r in rows] == expected, "Wrong recheck order or missing session")
+    if digit is None:
+        digit = lookup_digit(rows[0])
     result = []
     for trial, order in enumerate(RECHECK, 1):
         block = [{k: v for k, v in r.items() if k != "session"} for r in rows if r["session"] == str(trial)]
-        samples = groups("lookup", block, order, sizes=(1000,))
+        samples = groups("lookup", block, order, sizes=(1000,), digit=digit)
         result.append({app: metric(samples[1000, app], "selected_ms") for app in order})
     return result
 
 
-def recheck_table(path):
+def recheck_table(path, digit):
     with path.open(newline="") as stream:
         reader = csv.DictReader(stream)
         require(reader.fieldnames == ["session", *LOOKUP], "Bad recheck header")
-        sessions = validate_recheck(list(reader))
+        sessions = validate_recheck(list(reader), digit)
     print("\n### Repeat the 1,000-file lookup in both orders\n")
     print("Two additional sessions in milliseconds. Each app has one initial lookup and 20 repeats per session.")
     print("Rows follow test order. These samples are separate from the main tables.\n")
@@ -536,7 +551,8 @@ def main():
         print(f"| {size:,} | " + " | ".join(f"{float(r['open_ms']):.2f}" for r in values) + " |")
     rechecks = ()
     if (args.results / "recheck.csv").is_file():
-        rechecks = recheck_table(args.results / "recheck.csv")
+        digit = lookup_digit(data["lookup"][1000, "rove"][0])
+        rechecks = recheck_table(args.results / "recheck.csv", digit)
     launches = startup(args.results)
     if launches:
         startup_table(launches)
