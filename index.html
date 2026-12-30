@@ -50,7 +50,7 @@
         <h1 class="ts-title" id="headline">Find it.<br>Keep your<br> place.</h1>
         <p>A file manager for Mac. Search the folder you’re in, preview with Space and go back to the exact file you left.</p>
         <div class="actions">
-          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
           <a class="film-link" href="#film"><svg><use href="#play"/></svg>Watch the film</a>
         </div>
         <p class="compat">0.1.0 beta · macOS 14+ · Apple silicon and Intel<br>Ad hoc signed. <a href="#download-mac">No Apple notarization.</a></p>
@@ -120,7 +120,7 @@
         </div>
         <div class="demo-preview" tabindex="-1" role="group" aria-label="File preview" hidden></div>
       </div>
-      <div class="demo-note"><p><b>Interactive browser demo.</b> This demo only uses sample files. In the Mac app, Quick Open can also search the Spotlight index.</p><button id="restart" class="inline"><svg><use href="#restore"/></svg>Reset demo</button></div>
+      <div class="demo-note"><p><b>Interactive browser demo.</b> This demo only uses sample files. In the Mac app, Quick Open starts with the Spotlight index.</p><button id="restart" class="inline"><svg><use href="#restore"/></svg>Reset demo</button></div>
       <noscript>Enable JavaScript to try the sample folder or watch the recorded demonstration below.</noscript>
     </section>
 
@@ -191,7 +191,7 @@
             <a class="text-link" href="https://github.com/zcuric/Rove#shortcuts">See every shortcut <svg><use href="#arrow"/></svg></a>
           </div>
           <dl class="key-table">
-            <div><dt>Quick Open</dt><dd><kbd>⌘</kbd><kbd>P</kbd></dd></div>
+            <div><dt>Quick Open on This Mac</dt><dd><kbd>⌘</kbd><kbd>P</kbd></dd></div>
             <div><dt>Search This Mac</dt><dd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>F</kbd></dd></div>
             <div><dt>Preview the selection</dt><dd><kbd>Space</kbd></dd></div>
             <div><dt>Show hidden files</dt><dd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></dd></div>
@@ -224,7 +224,7 @@
       <h2 class="ts-title" id="faq-title">Before you switch.</h2>
       <div>
         <details><summary>Can I just try it alongside Finder?</summary><p>Yes. You can run both. Installing Rove leaves your folder default alone. In Finder, select a file and try Finder → Services → Reveal in Rove. macOS controls when new services appear.</p></details>
-        <details><summary>How do I search beyond the current folder?</summary><p>Choose Subfolders in the toolbar, or press ⌥⌘F to search indexed filenames on this Mac with Spotlight. If a drive is missing from Spotlight, open it in Rove and choose Subfolders.</p></details>
+        <details><summary>How do I search beyond the current folder?</summary><p>Press ⌘P to search indexed filenames on this Mac. Tab narrows the search to the open folder. ⇧Tab from This Mac searches that folder and its subfolders. If a drive is missing from Spotlight, open it in Rove and choose Subfolders.</p></details>
         <details><summary>Will Finder see my tags?</summary><p>Yes, on volumes that support macOS tags. Press ⌃⌘L to edit the selection or drop a file on a tag in the sidebar. Rove keeps its own favorite order.</p></details>
         <details><summary>Can I copy files to another tab or an external drive?</summary><p>Yes. Drag files onto the destination tab or a drive in the sidebar. Rove shows the action and path before you let go. To use the keyboard, press ⌘C, switch tabs with Control-Tab and press ⌘V. Rove asks macOS for access when needed.</p></details>
         <details><summary>What happens to my files?</summary><p>The web demo uses samples in this tab. The Mac app browses real files and uses the system Trash. Search and preview run locally. Commands and AI tools that you choose to run may send data to their own providers.</p></details>
@@ -237,13 +237,13 @@
     <section id="download-mac" class="download-area" aria-labelledby="download-title">
       <img src="art/rove-256.png?v=33" loading="lazy" width="116" height="116" alt="">
       <h2 class="ts-title" id="download-title">Take Rove for a spin.</h2>
-      <p>0.1.0 beta · Build 35 · macOS 14 or later</p>
-      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+      <p>0.1.0 beta · Build 36 · macOS 14 or later</p>
+      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
       <p class="notice">Ad hoc signed. This beta has no Apple notarization.<br>Gatekeeper may block the download. <a href="https://support.apple.com/en-us/102445">Learn why</a></p>
       <div class="alt-downloads">
-        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/Rove-0.1.0-beta-macOS.zip">ZIP</a>
-        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.35/SHA256SUMS">Checksums</a>
-        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.35">Release notes</a>
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.zip">ZIP</a>
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/SHA256SUMS">Checksums</a>
+        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.36">Release notes</a>
         <a href="https://github.com/zcuric/Rove#install">Install guide</a>
       </div>
     </section>
