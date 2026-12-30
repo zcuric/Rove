@@ -262,9 +262,16 @@ final class QuickOpenSessionTests: XCTestCase {
             XCTAssertEqual(palette.picker?.query.text, "Field")
             palette.dismiss()
         }
+        // A file event during the pane search can discard the unfiltered
+        // listing. Here reuses a complete list immediately, otherwise it
+        // asks the index for the unfiltered children asynchronously.
+        let warm = p.unfiltered != nil
         palette.show(.quickOpen, scope: .here)
         XCTAssertEqual(palette.picker?.scope, .here)
+        if warm { XCTAssertTrue(palette.picker?.ready == true) }
+        try await eventually { palette.picker?.ready == true }
         XCTAssertEqual(palette.results.count, 3)
+        XCTAssertEqual(Set(palette.results.map(\.title)), ["Field.md", "First.md", "Sources"])
         palette.dismiss()
         XCTAssertEqual(p.query, "Field")
         XCTAssertEqual(p.firstSelected?.name, "Field.md")

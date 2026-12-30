@@ -457,9 +457,16 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(counter.result.bytes, 523)
         XCTAssertEqual(w.sizes.meter(for: folders[0]).result?.bytes, 105)
         try Data(count: 500).write(to: folders[0].appendingPathComponent("contents.bin"))
-        try await eventually(5) { counter.result.finished == 3 && counter.result.bytes == 918 }
+        // A second filesystem event can invalidate a freshly calculated
+        // total before the throttled selection display has published the
+        // change. Test the synchronous path with a genuinely warm cache.
+        try await eventually(5) {
+            counter.result.finished == 3 && counter.result.bytes == 918
+                && inventory.paths.allSatisfy { w.sizes.totals[$0] != nil }
+        }
         let warm = SelectionSizes(inventory, root: root, cache: w.sizes, automatic: false)
         defer { warm.stop() }
+        XCTAssertEqual(warm.result.finished, 3)
         XCTAssertEqual(warm.result.bytes, 918)
     }
 
