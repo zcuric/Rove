@@ -97,8 +97,9 @@ private final class GridItem: NSCollectionViewItem {
     deinit { request?.cancel() }
 }
 
-private final class FileCollection: NSCollectionView, NSSpringLoadingDestination {
+private final class FileCollection: NSCollectionView, NSSpringLoadingDestination, FileSelectionView {
     weak var pane: Pane?
+    var displayedSelection: IndexSet { selectionIndexes }
     var activeSelection = true {
         didSet {
             guard activeSelection != oldValue else { return }
@@ -127,6 +128,41 @@ private final class FileCollection: NSCollectionView, NSSpringLoadingDestination
 
     var stripWidth: CGFloat?
 
+    private var initialReveal: Int?
+
+    func reveal(_ index: Int, afterLayout: Bool) {
+        // SwiftUI creates the collection at a provisional width. At that
+        // width a file can be in a completely different row. Resolve the
+        // first reveal just before drawing, once the clip has its real size.
+        if afterLayout {
+            initialReveal = index
+            needsDisplay = true
+            return
+        }
+        initialReveal = nil
+        if stripWidth != nil {
+            scrollToVisible(FilmstripLayout.rect(index).insetBy(dx: -6, dy: 0))
+        } else {
+            layoutSubtreeIfNeeded()
+            let path = IndexPath(item: index, section: 0)
+            if let frame = collectionViewLayout?.layoutAttributesForItem(at: path)?.frame {
+                scrollToVisible(frame.insetBy(dx: 0, dy: -6))
+            } else {
+                scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
+            }
+        }
+    }
+
+    override func viewWillDraw() {
+        if let index = initialReveal {
+            initialReveal = nil
+            if showsCurrentRows, selectionIndexes.first == index {
+                reveal(index, afterLayout: false)
+            }
+        }
+        super.viewWillDraw()
+    }
+
     // AppKit sometimes fits the document to the clip width when the scroller
     // appears. Keep the entire intrinsic width available for horizontal reveal.
     override func setFrameSize(_ newSize: NSSize) {
@@ -139,11 +175,13 @@ private final class FileCollection: NSCollectionView, NSSpringLoadingDestination
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard showsCurrentRows else { return }
         pane?.activate()
+        pane?.noteSelectionIntent()
         let hit = indexPathForItem(at: convert(event.locationInWindow, from: nil))
         let revision = pane?.revision
         super.mouseDown(with: event)
-        if event.clickCount == 2, let pane, pane.revision == revision,
+        if event.clickCount == 2, let pane, pane.revision == revision, showsCurrentRows,
             let hit, pane.rows.indices.contains(hit.item)
         {
             pane.owner?.openFromClick(pane.rows[hit.item], modifiers: event.modifierFlags)
@@ -151,18 +189,19 @@ private final class FileCollection: NSCollectionView, NSSpringLoadingDestination
     }
 
     override func keyDown(with event: NSEvent) {
-        if let pane, fileKey(event, pane: pane) { return }
+        if let pane, pane.listView === self, fileKey(event, pane: pane) { return }
         super.keyDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let pane else { return nil }
+        guard let pane, showsCurrentRows else { return nil }
         pane.activate()
         if let hit = indexPathForItem(at: convert(event.locationInWindow, from: nil)) {
             if !selectionIndexPaths.contains(hit) { selectionIndexPaths = [hit] }
         } else {
             selectionIndexPaths = []
         }
+        guard showsCurrentRows else { return nil }
         pane.selection = selectionIndexes
         return pane.owner?.contextMenu()
     }
@@ -302,21 +341,10 @@ struct FileGrid: NSViewRepresentable {
             grid.scroll(.zero)
         }
         if c.reveal != pane.reveal {
+            let firstLayout = c.reveal == -1
             c.reveal = pane.reveal
             if let index = pane.selection.first, c.rows.indices.contains(index) {
-                if strip {
-                    grid.scrollToVisible(FilmstripLayout.rect(index).insetBy(dx: -6, dy: 0))
-                } else {
-                    // reloadData can leave AppKit's item geometry pending.
-                    // Resolve the new frame before revealing a shifted icon.
-                    grid.layoutSubtreeIfNeeded()
-                    let path = IndexPath(item: index, section: 0)
-                    if let frame = grid.collectionViewLayout?.layoutAttributesForItem(at: path)?.frame {
-                        grid.scrollToVisible(frame.insetBy(dx: 0, dy: -6))
-                    } else {
-                        grid.scrollToItems(at: [path], scrollPosition: .nearestVerticalEdge)
-                    }
-                }
+                grid.reveal(index, afterLayout: firstLayout)
             }
         }
     }
@@ -349,7 +377,7 @@ struct FileGrid: NSViewRepresentable {
         }
 
         private func changed(_ grid: NSCollectionView) {
-            guard !syncing, revision == pane.revision else { return }
+            guard !syncing, pane.listView === grid, revision == pane.revision else { return }
             pane.selection = grid.selectionIndexes
         }
         func collectionView(_ grid: NSCollectionView, didSelectItemsAt paths: Set<IndexPath>) { changed(grid) }
@@ -357,7 +385,10 @@ struct FileGrid: NSViewRepresentable {
 
         func collectionView(_ grid: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting?
         {
-            rows.indices.contains(path.item) ? rows[path.item].url as NSURL : nil
+            guard pane.listView === grid, revision == pane.revision, rows.indices.contains(path.item) else {
+                return nil
+            }
+            return rows[path.item].url as NSURL
         }
 
         func collectionView(
@@ -365,7 +396,7 @@ struct FileGrid: NSViewRepresentable {
             proposedIndexPath path: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
             dropOperation op: UnsafeMutablePointer<NSCollectionView.DropOperation>
         ) -> NSDragOperation {
-            guard revision == pane.revision else { return [] }
+            guard pane.listView === grid, revision == pane.revision else { return [] }
             if (grid as? FileCollection)?.spring.targetsBackground(at: info.draggingLocation) != true,
                 let hit = grid.indexPathForItem(at: grid.convert(info.draggingLocation, from: nil)),
                 rows.indices.contains(hit.item), rows[hit.item].isDirectory
@@ -382,7 +413,8 @@ struct FileGrid: NSViewRepresentable {
             _ grid: NSCollectionView, acceptDrop info: NSDraggingInfo,
             indexPath path: IndexPath, dropOperation op: NSCollectionView.DropOperation
         ) -> Bool {
-            guard revision == pane.revision, let urls = fileURLs(info.draggingPasteboard) else { return false }
+            guard pane.listView === grid, revision == pane.revision, let urls = fileURLs(info.draggingPasteboard)
+            else { return false }
             let background = (grid as? FileCollection)?.spring.targetsBackground(at: info.draggingLocation) == true
             let target =
                 !background && op == .on && rows.indices.contains(path.item) && rows[path.item].isDirectory

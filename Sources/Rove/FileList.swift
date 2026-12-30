@@ -1,6 +1,25 @@
 import RoveCore
 import SwiftUI
 
+// A directory scan can publish between two input events. Check the
+// AppKit view before acting on a selection that may not be visible yet.
+@MainActor protocol FileSelectionView: NSView {
+    var pane: Pane? { get }
+    var spring: FolderSpring { get }
+    var displayedSelection: IndexSet { get }
+}
+
+extension FileSelectionView {
+    var showsCurrentRows: Bool {
+        guard let pane else { return false }
+        return pane.listView === self && spring.revision == pane.revision
+    }
+
+    func showsSelection(of source: Pane) -> Bool {
+        pane === source && showsCurrentRows && displayedSelection == source.selection
+    }
+}
+
 @MainActor func fileKey(_ event: NSEvent, pane: Pane, fullKeyboardAccess: Bool? = nil) -> Bool {
     guard let w = pane.owner else { return false }
     // Accessibility and keyboard focus can enter a table without a click.
@@ -76,8 +95,9 @@ import SwiftUI
     return false
 }
 
-final class FileTable: NSTableView, NSSpringLoadingDestination {
+final class FileTable: NSTableView, NSSpringLoadingDestination, FileSelectionView {
     weak var pane: Pane?
+    var displayedSelection: IndexSet { selectedRowIndexes }
     var activeSelection = true {
         didSet {
             guard activeSelection != oldValue else { return }
@@ -150,22 +170,27 @@ final class FileTable: NSTableView, NSSpringLoadingDestination {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard pane?.listView === self else { return }
         pane?.activate()
+        // Clicking an already selected row may not send a change notification.
+        pane?.noteSelectionIntent()
         super.mouseDown(with: event)
     }
     override func keyDown(with event: NSEvent) {
-        if let pane, fileKey(event, pane: pane) { return }
+        if let pane, pane.listView === self, fileKey(event, pane: pane) { return }
         super.keyDown(with: event)
     }
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let pane else { return nil }
+        guard let pane, showsCurrentRows else { return nil }
         pane.activate()
+        pane.noteSelectionIntent()
         let index = row(at: convert(event.locationInWindow, from: nil))
         if index < 0 {
             deselectAll(nil)
         } else if !selectedRowIndexes.contains(index) {
             selectRowIndexes([index], byExtendingSelection: false)
         }
+        guard showsSelection(of: pane) else { return nil }
         return pane.owner?.contextMenu()
     }
     override func otherMouseDown(with event: NSEvent) {
@@ -634,18 +659,19 @@ struct FileList: NSViewRepresentable {
             pane.selection = selected
         }
         @objc func openRow(_ sender: NSTableView) {
-            if rows.indices.contains(sender.clickedRow) {
+            if pane.listView === sender, revision == pane.revision, rows.indices.contains(sender.clickedRow) {
                 pane.owner?.openFromClick(rows[sender.clickedRow], modifiers: NSEvent.modifierFlags)
             }
         }
         func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-            rows.indices.contains(row) ? rows[row].url as NSURL : nil
+            guard pane.listView === tableView, revision == pane.revision, rows.indices.contains(row) else { return nil }
+            return rows[row].url as NSURL
         }
         func tableView(
             _ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
             proposedDropOperation op: NSTableView.DropOperation
         ) -> NSDragOperation {
-            guard revision == pane.revision else { return [] }
+            guard pane.listView === tableView, revision == pane.revision else { return [] }
             if (tableView as? FileTable)?.spring.targetsBackground(at: info.draggingLocation) == true
                 || op != .on || !rows.indices.contains(row) || !rows[row].isDirectory
             {
@@ -657,7 +683,8 @@ struct FileList: NSViewRepresentable {
             _ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
             dropOperation op: NSTableView.DropOperation
         ) -> Bool {
-            guard revision == pane.revision, let urls = fileURLs(info.draggingPasteboard) else { return false }
+            guard pane.listView === tableView, revision == pane.revision, let urls = fileURLs(info.draggingPasteboard)
+            else { return false }
             let background = (tableView as? FileTable)?.spring.targetsBackground(at: info.draggingLocation) == true
             let target =
                 !background && op == .on && rows.indices.contains(row) && rows[row].isDirectory

@@ -137,7 +137,17 @@ extension BrowserTests {
         coordinator.rows = pane.rows
         coordinator.revision = pane.revision
         spring.revision = pane.revision
+        table.pane = pane
+        pane.listView = table
         XCTAssertTrue(spring.update(drag, in: table, pane: pane, index: childRow).isEmpty)
+
+        // A replaced table can still receive a drop from the previous drag
+        // session, even though its revision matches the live table.
+        let detached = FileTable()
+        detached.pane = pane
+        detached.spring.revision = pane.revision
+        XCTAssertFalse(coordinator.tableView(detached, acceptDrop: drag, row: childRow, dropOperation: .on))
+        XCTAssertNil(workspace.activity)
         XCTAssertTrue(coordinator.tableView(table, acceptDrop: drag, row: childRow, dropOperation: .on))
         table.draggingEnded(drag)
         try await eventually { workspace.activity == nil }

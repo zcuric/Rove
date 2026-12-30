@@ -226,6 +226,90 @@ final class HistoryWindowTests: XCTestCase {
         }
     }
 
+    @MainActor func testEscapeReturnsToTheBrowsedSelectionInAllViews() async throws {
+        try await withLists { w, child, window in
+            let p = w.pane
+            defer { p.mode = .list }
+            p.go(child)
+            try await eventually { !p.loading && p.rows.count == 72 }
+            let row = 68
+            let original = p.rows[row]
+            let target = p.rows[1]
+            let search = try XCTUnwrap(w.searchField)
+            for mode in BrowserMode.allCases {
+                p.mode = mode
+                p.selection = [row]
+                p.reveal &+= 1
+                @MainActor func originalHasFocus() -> Bool {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    guard let view = p.listView as? FileSelectionView, view.showsSelection(of: p),
+                        p.firstSelected?.id == original.id, view.window === window, window.firstResponder === view
+                    else { return false }
+                    if let table = view as? FileTable {
+                        guard mode == .list || mode == .columns else { return false }
+                        return table.visibleRect.contains(table.rect(ofRow: row))
+                    }
+                    guard mode == .gallery || mode == .grid, let grid = view as? NSCollectionView,
+                        let frame = grid.item(at: IndexPath(item: row, section: 0))?.view.frame
+                    else { return false }
+                    return grid.visibleRect.contains(frame)
+                }
+                // An immediate second search in the same event would race
+                // the pane's deferred first-responder update.
+                try await eventually(5) { originalHasFocus() }
+                for filter in [true, false] {
+                    search.begin()
+                    let editor = try XCTUnwrap(search.currentEditor() as? NSTextView)
+                    if filter {
+                        editor.insertText(target.name, replacementRange: NSRange(location: NSNotFound, length: 0))
+                        try await eventually(5) { !p.loading && p.searching && p.firstSelected?.id == target.id }
+                    }
+                    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+                    try await eventually(5) { !p.searching && !p.loading && originalHasFocus() }
+                    XCTAssertEqual(p.displayMode, mode)
+                }
+            }
+        }
+    }
+
+    @MainActor func testSplitTransfersRequireTheVisibleSelectionAndListing() async throws {
+        try await withLists { w, child, window in
+            let p = w.pane
+            defer { p.mode = .list }
+            p.go(child)
+            try await eventually { !p.loading && p.rows.count == 72 }
+            w.split(child.deletingLastPathComponent(), stacked: false)
+            w.activate(p)
+            let other = try XCTUnwrap(w.page.other)
+            try await eventually { !other.loading && other.listView != nil }
+            for mode in BrowserMode.allCases {
+                p.mode = mode
+                p.selection = [1]
+                try await eventually(5) {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    let isTable = mode == .list || mode == .columns
+                    guard isTable == (p.listView is NSTableView), let view = p.listView as? FileSelectionView else {
+                        return false
+                    }
+                    return view.showsSelection(of: p) && view.window === window
+                }
+                let view = try XCTUnwrap(p.listView as? FileSelectionView)
+                // No run loop turn between publication and a keyboard event.
+                p.selection = [2]
+                XCTAssertFalse(view.showsSelection(of: p))
+                w.sendToOther(move: true)
+                XCTAssertNil(w.activity)
+                p.selection = [1]
+                XCTAssertTrue(view.showsSelection(of: p))
+                p.revision &+= 1
+                XCTAssertFalse(view.showsSelection(of: p))
+                w.sendToOther(move: false)
+                XCTAssertNil(w.activity)
+                try await eventually(5) { view.showsSelection(of: p) }
+            }
+        }
+    }
+
     @MainActor func testRevealingHiddenRowsKeepsTheVisibleSelectionInView() async throws {
         try await withLists { w, child, window in
             let p = w.pane

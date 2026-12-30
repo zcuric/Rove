@@ -99,6 +99,7 @@ final class Pane: Identifiable {
         set {
             guard newValue != query else { return }
             let wasSearching = searching
+            if !wasSearching { rememberBrowsingSelection() }
             spot.query = newValue
             if !wasSearching || !searching { searchOrder = .relevance }
             if !searching { includesChildren = false }
@@ -113,7 +114,10 @@ final class Pane: Identifiable {
             query = text
             return nil
         }
-        if !searching { searchOrder = .relevance }
+        if !searching {
+            rememberBrowsingSelection()
+            searchOrder = .relevance
+        }
         pendingQuery = text
         let delivery = SearchDelivery()
         reload(reset: true, typing: true, delivery: delivery)
@@ -172,12 +176,19 @@ final class Pane: Identifiable {
         didSet { if rows.isEmpty != oldValue.isEmpty { hasNoRows = rows.isEmpty } }
     }
     private var selectedRows = IndexSet()
+    // A transfer can run across several folder refreshes. An intentional
+    // change of selection takes priority over selecting a new arrival.
+    @ObservationIgnored private(set) var selectionVersion: UInt = 0
+    func noteSelectionIntent() { selectionVersion &+= 1 }
     var selection: IndexSet {
         get {
             let committed = selectedRows
             return calculatingMatches ? [] : committed
         }
-        set { selectedRows = newValue }
+        set {
+            noteSelectionIntent()
+            selectedRows = newValue
+        }
     }
     var firstSelected: Entry? {
         guard let index = selection.first, rows.indices.contains(index) else { return nil }
@@ -260,7 +271,12 @@ final class Pane: Identifiable {
     var skipped = 0
     var past = [Location]()
     var future = [Location]()
-    @ObservationIgnored var unfiltered: [Entry]?
+    // The positions belong only to this exact listing. Replacing, reordering
+    // or evicting it must never leave a selection pointing to different files.
+    @ObservationIgnored private var browsingSelection = IndexSet()
+    @ObservationIgnored var unfiltered: [Entry]? {
+        didSet { browsingSelection = [] }
+    }
     @ObservationIgnored var outline: FolderOutline?
     @ObservationIgnored var excerpts = [String: String]()
     var expanded = Set<String>()
@@ -810,7 +826,15 @@ final class Pane: Identifiable {
             go(from.deletingLastPathComponent(), select: [from])
         }
     }
+    private func rememberBrowsingSelection() {
+        browsingSelection = unfiltered != nil && !loading && debounce == nil && !needsRefresh ? selection : []
+    }
+
     func clearSearch() {
+        guard searching || recursive || !query.isEmpty else {
+            focus()
+            return
+        }
         spot.flat = false
         spot.recursive = false
         spot.query = ""
@@ -873,6 +897,7 @@ final class Pane: Identifiable {
         let token = UUID()
         requestID = token
         let location = spot
+        if reset { noteSelectionIntent() }
         // A tab can be hidden again before its first read completes. Keep
         // deferred URLs until publication, but never carry them into navigation.
         let select = select ?? (reset ? nil : pendingSelection)
@@ -901,10 +926,12 @@ final class Pane: Identifiable {
             excerpts = [:]
             ranked = nil
             prepareSizing(unfilteredInventory)
-            selection = []
+            selection = debounce == nil && !needsRefresh ? browsingSelection : []
+            browsingSelection = []
             revision &+= 1
             scrollReset &+= 1
             loading = false
+            if !selection.isEmpty { reveal &+= 1 }
             if sort.usesTotals { scheduleSizeSort() }
             return
         }
@@ -958,6 +985,7 @@ final class Pane: Identifiable {
         }
         let prior = incremental && ranked != nil && excerpts.isEmpty ? rows : nil
         let priorRevision = revision
+        let priorSelection = selectionVersion
         let priorInventory = inventory
         let update: @Sendable (SearchSnapshot, Bool, FolderOutline?, DirectoryWatch.Connection?) -> Void = {
             [weak self] snapshot, done, tree, connection in
@@ -991,9 +1019,12 @@ final class Pane: Identifiable {
             let apply: SearchDelivery.Update = { [weak self] in
                 guard let self, self.requestID == token, self.loading else { return }
                 if let connection { scan?.accept(connection) }
-                let nextSelection = fixed ?? selection(for: Set(self.selected.lazy.map(\.id)))
+                // A click after the scan started belongs to the old rows. Map
+                // those files into the new listing instead of using stale indexes.
+                let requested = self.selectionVersion == priorSelection ? fixed : nil
+                let nextSelection = requested ?? selection(for: Set(self.selected.lazy.map(\.id)))
                 let keepInView =
-                    done && invalidate && !reset && select == nil && self.selectionMovedOnScreen(to: nextSelection)
+                    done && invalidate && !reset && requested == nil && self.selectionMovedOnScreen(to: nextSelection)
                 // Refine a current-folder search in the existing table before the
                 // inspector and status bar observe a new selection. Excerpts
                 // and queued arrow keys need the normal layout.
@@ -1026,7 +1057,9 @@ final class Pane: Identifiable {
                     self.prepareSizing(inventory)
                     self.revision &+= 1
                 }
-                self.selection = nextSelection
+                // A scan can publish partial results. That is not a new
+                // selection by the user and must not cancel the next batch.
+                self.selectedRows = nextSelection
                 // A retained Gallery can receive a new listing before the
                 // window is back on screen. Select only from the fresh rows.
                 if done, self.displayed, !location.searching, select == nil {
@@ -1044,7 +1077,7 @@ final class Pane: Identifiable {
                     self.pendingSelection = nil
                     self.loading = false
                     if invalidate { self.indexChanged?(false) }
-                    if select != nil || keepInView { self.reveal &+= 1 }
+                    if requested != nil || keepInView { self.reveal &+= 1 }
                     if reset && !disclosure && !presentedSearch && !presentedFolder && !reuse { self.presentList() }
                     let opening = self.submit
                     self.submit = nil

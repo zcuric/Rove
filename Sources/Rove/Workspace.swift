@@ -327,6 +327,10 @@ final class Workspace {
     }
     func sendToOther(move: Bool) {
         guard let other = page.other, !pane.selection.isEmpty else { return }
+        if let view = pane.listView as? FileSelectionView, !view.showsSelection(of: pane) {
+            flash("The file list changed. Check the selection and try again.")
+            return
+        }
         guard other.root.path != pane.root.path else {
             flash("Choose another destination in the other pane")
             return
@@ -512,6 +516,11 @@ final class Workspace {
         }
         activity = verb + "…"
         let origin = pane
+        // Capture intent before scheduling the job. The user can keep
+        // working in either pane or another tab while the files arrive.
+        let selections = tabs.reduce(into: [UUID: UInt]()) { versions, page in
+            for pane in page.panes { versions[pane.id] = pane.selectionVersion }
+        }
         canCancel = action?.isTransfer == true
         let token = UUID()
         transferID = canCancel ? token : nil
@@ -529,12 +538,13 @@ final class Workspace {
                 library.sizes.didCommit(result)
                 library.history.purge()
                 if result.relocations.isEmpty {
-                    refresh(targets: result.selection)
+                    refresh(targets: result.selection, startingSelections: selections)
                 } else {
                     library.follow(result.relocations)
                     for browser in library.browsers.allObjects {
                         browser.refresh(
-                            targets: browser === self ? result.selection : nil, following: result.relocations)
+                            targets: browser === self ? result.selection : nil, following: result.relocations,
+                            startingSelections: selections)
                     }
                 }
                 flash(action == nil ? (redo ? "Redo complete" : "Undo complete") : "Done")
@@ -568,10 +578,13 @@ final class Workspace {
 
     /// The originating window receives the operation's selection. Other
     /// windows update only tabs that follow a moved file or directory.
-    func refresh(targets: [URL]? = [], following moves: FileRelocations? = nil) {
+    func refresh(
+        targets: [URL]? = [], following moves: FileRelocations? = nil, startingSelections: [UUID: UInt]? = nil
+    ) {
         if let moves { updateClosedTabs(moves) }
         let byFolder = Dictionary(grouping: targets ?? []) { $0.deletingLastPathComponent().path }
         for p in tabs.flatMap(\.panes) {
+            let unchanged = startingSelections == nil || startingSelections?[p.id] == p.selectionVersion
             let keep = moves.flatMap { p.follow($0) }
             guard targets != nil || keep != nil else { continue }
             var local = byFolder[p.root.path] ?? []
@@ -580,7 +593,7 @@ final class Workspace {
                     local.append(contentsOf: items)
                 }
             }
-            p.refresh(select: local.isEmpty ? keep : local)
+            p.refresh(select: unchanged && !local.isEmpty ? local : keep)
         }
         volumeRevision &+= 1
     }

@@ -373,21 +373,27 @@ final class DirectoryHistoryTests: XCTestCase {
     }
 
     @MainActor func testHistoryLimitsAndUnusedListingsAreEvicted() async throws {
+        // A new child under the monitored root would refresh the live
+        // pane during this test and turn a one-row snapshot into two.
+        let fm = FileManager.default
+        let third = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: third, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: third) }
+        try await writeLastFixtureFile(Data(count: 12), to: third.appendingPathComponent("Example.txt"))
         let w = try await ready()
         let p = w.pane
         defer { p.leave() }
         let cache = DirectoryHistory(itemLimit: 2, rowLimit: 2)
-        func snapshot(_ path: URL) async -> DirectoryHistory.Snapshot {
-            let monitor = DirectoryMonitor(path)
-            await monitor.beginScan()
-            return .init(
-                key: .init(p, destination: path), rows: p.rows, index: FileIndex(), inventory: p.inventory,
-                monitor: monitor, selection: [])
-        }
-        let third = root.appendingPathComponent("New", isDirectory: true)
-        try FileManager.default.createDirectory(at: third, withIntermediateDirectories: false)
         for folder in [root, child, third] {
-            let listing = await snapshot(folder)
+            let monitor = DirectoryMonitor(folder)
+            await monitor.beginScan()
+            let index = FileIndex()
+            let rows = try index.list(folder, hidden: p.hidden)
+            XCTAssertEqual(rows.count, 1)
+            let listing = DirectoryHistory.Snapshot(
+                key: .init(p, destination: folder), rows: rows, index: index,
+                inventory: FolderInventory(entries: rows, include: SizePolicy.automatic),
+                monitor: monitor, selection: [])
             XCTAssertTrue(cache.store(listing))
         }
         XCTAssertEqual(cache.count, 2)
