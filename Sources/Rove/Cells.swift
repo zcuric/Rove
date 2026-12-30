@@ -88,16 +88,28 @@ final class FileHeader: NSTableHeaderView {
 }
 
 final class HighlightRow: NSTableRowView {
-    static func reusable(in table: NSTableView) -> HighlightRow {
+    // Search keeps the field editor focused while the result is active.
+    // Use the owning pane rather than just the table's first responder.
+    var activeSelection = true {
+        didSet { if isSelected && activeSelection != oldValue { needsDisplay = true } }
+    }
+
+    static func reusable(in table: NSTableView, active: Bool = true) -> HighlightRow {
         let id = NSUserInterfaceItemIdentifier("rove.fileRow")
         let view = table.makeView(withIdentifier: id, owner: nil) as? HighlightRow ?? HighlightRow()
         view.identifier = id
+        view.activeSelection = active
         return view
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor.selection.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6).fill()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 6, dy: 0.5), xRadius: 6, yRadius: 6)
+        (activeSelection ? NSColor.selection : .secondarySelection).setFill()
+        path.fill()
+        if activeSelection, FileColors.palette(effectiveAppearance).increased {
+            NSColor.ink.setStroke()
+            path.stroke()
+        }
     }
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 }

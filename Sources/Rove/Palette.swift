@@ -28,6 +28,17 @@ struct PaletteOption {
     var aliases: String
     var target: PaletteTarget
 
+    func matchesRow(_ next: PaletteOption) -> Bool {
+        guard title.utf8.elementsEqual(next.title.utf8), hint.utf8.elementsEqual(next.hint.utf8),
+            symbol == next.symbol
+        else { return false }
+        switch (target, next.target) {
+        case (.file(let a), .file(let b)): return a == b && a.id.utf8.elementsEqual(b.id.utf8)
+        case (.file, _), (_, .file): return false
+        default: return true
+        }
+    }
+
     init(_ title: String, _ symbol: String, _ hint: String, _ target: PaletteTarget, aliases: String = "") {
         self.title = title
         self.symbol = symbol
@@ -106,8 +117,12 @@ extension Action {
     private var pathIndex = FileIndex()
     private var lastParent: URL?
     private var warm = false
+    private var fileQuery: QuickOpenQuery?
+    private var showingFileResults: Bool { fileQuery != nil }
+    private var fileMode: Bool { picker != nil || showingFileResults }
     private var completingDirectory = false
     private var waitingForReturn = false
+    private var pendingFileMove: Int?
     private weak var previousFocus: NSView?
     private var previousRange: NSRange?
     private var priming = false
@@ -135,8 +150,7 @@ extension Action {
         peek.imagePosition = .imageOnly
         peek.target = self
         peek.action = #selector(togglePreview)
-        peek.toolTip = "Toggle preview   ⌃/"
-        peek.setAccessibilityLabel("Toggle file preview")
+        updatePeekHelp()
         peek.contentTintColor = .muted
         card.addSubview(peek)
         glyph.contentTintColor = .accent
@@ -211,14 +225,15 @@ extension Action {
             needsDisplay = true
         }
         glyph.frame = NSRect(x: 19, y: 20, width: 21, height: 21)
-        input.frame = NSRect(x: 51, y: 18, width: max(1, width - (files ? 285 : 113)), height: 26)
-        peek.frame = NSRect(x: width - 224, y: 17, width: 28, height: 26)
+        input.frame = NSRect(
+            x: 51, y: 18, width: max(1, width - (files ? 285 : showingFileResults ? 146 : 113)), height: 26)
+        peek.frame = NSRect(x: width - (files ? 224 : 87), y: 17, width: 28, height: 26)
         scope.frame = NSRect(x: width - 189, y: 18, width: 128, height: 24)
         escape.frame = NSRect(x: width - 51, y: 18, width: 35, height: 24)
         let resultsWidth = previewHost == nil ? width : (width * 0.53).rounded()
         scroll.frame = NSRect(x: 5, y: 68, width: resultsWidth - 10, height: height - 113)
         previewHost?.frame = NSRect(x: resultsWidth, y: 65, width: width - resultsWidth, height: height - 106)
-        let hints: CGFloat = files ? min(342, width * 0.67) : 152
+        let hints: CGFloat = files ? min(436, width * 0.69) : showingFileResults ? 246 : 152
         status.frame = NSRect(x: 17, y: height - 26, width: max(1, width - hints - 43), height: 17)
         enter.frame = NSRect(x: width - hints - 18, y: height - 26, width: hints, height: 17)
         empty.frame = NSRect(x: 12, y: height / 2, width: resultsWidth - 24, height: 25)
@@ -288,7 +303,6 @@ extension Action {
         let files = mode == .quickOpen
         scope.isHidden = !files
         peek.isHidden = !files
-        if files { enter.stringValue = "⇥ Scope    ⌃V Right    ⌃X Below    ⌘↩ Reveal    ↩ Open" }
         setAccessibilityLabel(files ? "Quick Open" : "Command palette")
         list.setAccessibilityLabel(files ? "Matching files" : "Suggestions")
         let symbol = files ? "magnifyingglass" : jump ? "folder" : "command"
@@ -345,6 +359,7 @@ extension Action {
         picker?.close()
         picker = nil
         removePreview()
+        if mode == .quickOpen { fileQuery = nil }
         if glyph.image == nil || self.mode != mode {
             self.mode = mode
             needsLayout = true
@@ -355,6 +370,8 @@ extension Action {
             picker = QuickOpenSession(w.pane) { [weak self] result, keep in
                 self?.showFiles(result, keep: keep)
             }
+            peek.isHidden = false
+            updateFileHints()
         } else {
             buildOptions()
         }
@@ -367,7 +384,7 @@ extension Action {
     }
 
     @objc func dismiss() { hide(focus: true) }
-    private func hide(focus: Bool) {
+    func hide(focus: Bool) {
         NSAnimationContext.beginGrouping()
         NSAnimationContext.current.duration = 0
         NSAnimationContext.current.allowsImplicitAnimation = false
@@ -379,6 +396,7 @@ extension Action {
         picker = nil
         removePreview()
         waitingForReturn = false
+        pendingFileMove = nil
         lastParent = nil
         pathIndex.invalidate()
         window?.makeFirstResponder(nil)
@@ -478,10 +496,39 @@ extension Action {
 
     func controlTextDidChange(_ note: Notification) { filter(input.stringValue) }
 
+    func resumeEditing() {
+        // Focus changes and clicks must cancel the entire buffered command.
+        // Keeping Return after dropping Down would open the first file.
+        pendingFileMove = nil
+        waitingForReturn = false
+        picker?.pendingMove = 0
+        picker?.pendingAction = nil
+        guard input.navigatingResults else { return }
+        input.resumeEditing()
+        if fileMode { updateFileHints() }
+    }
+
+    private func updatePeekHelp() {
+        let title = previewHost == nil ? "Show file preview" : "Hide file preview"
+        peek.setAccessibilityLabel(title)
+        peek.toolTip = title + " (⌃/ or Space after navigating results)"
+    }
+
+    private func updateFileHints() {
+        let key = input.navigatingResults ? "Space" : "⌃/"
+        let action = previewHost == nil ? "Preview" : "Hide"
+        let hint = key + " " + action
+        let text =
+            mode == .quickOpen
+            ? "⇥ Scope    " + hint + "    ⌃V Right    ⌃X Below    ⌘↩ Reveal    ↩ Open"
+            : "↑↓ Choose    " + hint + "    ↩ Open"
+        if enter.stringValue != text { enter.stringValue = text }
+    }
+
     func filter(_ text: String) {
+        resumeEditing()
         lookup?.cancel()
         lookup = nil
-        waitingForReturn = false
         completingDirectory = false
         generation &+= 1
         if let picker {
@@ -496,6 +543,13 @@ extension Action {
             && (text.hasPrefix("/") || text.hasPrefix("~") || text.hasPrefix("./")
                 || text.hasPrefix("../") || text == "." || text == "..")
         let term = String(text.dropFirst(command || files ? 1 : 0)).trimmingCharacters(in: .whitespaces)
+        if files != showingFileResults {
+            peek.isHidden = !files
+            list.setAccessibilityLabel(files ? "Matching files" : "Suggestions")
+            if !files { removePreview() }
+            needsLayout = true
+        }
+        fileQuery = files ? QuickOpenQuery(term) : nil
         let local: [PaletteOption] =
             files || path
             ? []
@@ -503,9 +557,14 @@ extension Action {
                 let option = options[$0]
                 return command && !option.target.isCommand ? nil : option
             }
-        status.stringValue =
-            jump || path ? "Tab completes a path" : "@ files in " + w.pane.root.displayName + "    ·    > commands"
-        enter.stringValue = jump || path ? "↩  Open folder" : "↑↓  Navigate    ↩  Run"
+        if files {
+            status.stringValue = w.pane.root.displayName
+            updateFileHints()
+        } else {
+            status.stringValue =
+                jump || path ? "Tab completes a path" : "@ files in " + w.pane.root.displayName + "    ·    > commands"
+            enter.stringValue = jump || path ? "↩  Open folder" : "↑↓  Navigate    ↩  Run"
+        }
         update(local)
         guard !command, path || files || !term.isEmpty else { return }
         let folderOnly = jump || path
@@ -542,10 +601,18 @@ extension Action {
             await MainActor.run { [weak self] in
                 guard let self, self.generation == generation, self.visible else { return }
                 self.lookup = nil
+                if files {
+                    let count = snapshot?.matched ?? 0
+                    let prefix = matches.count < count ? "\(matches.count) of " : ""
+                    self.status.stringValue =
+                        snapshot == nil
+                        ? "Couldn’t read this folder"
+                        : "\(prefix)\(count) \(count == 1 ? "match" : "matches")  ·  \(directory.displayName)"
+                }
                 let more = matches.map { file in
                     PaletteOption(
                         path ? file.url.compactPath : file.name, file.isDirectory ? "folder" : "doc",
-                        file.isDirectory ? "Folder" : "File", .file(file))
+                        files ? "" : file.isDirectory ? "Folder" : "File", .file(file))
                 }
                 var combined = local
                 if self.completingDirectory && snapshot != nil {
@@ -555,6 +622,14 @@ extension Action {
                 let anchor = max(self.list.selectedRow + 1, 4)
                 combined.insert(contentsOf: more, at: min(combined.count, anchor))
                 self.update(combined, keep: true)
+                if files, let move = self.pendingFileMove {
+                    self.pendingFileMove = nil
+                    if !combined.isEmpty {
+                        self.select(min(combined.count - 1, move))
+                    } else {
+                        self.resumeEditing()
+                    }
+                }
                 if self.waitingForReturn {
                     self.waitingForReturn = false
                     self.choose(self.list.selectedRow)
@@ -599,6 +674,7 @@ extension Action {
             return
         }
         guard let snapshot else {
+            resumeEditing()
             update([])
             status.stringValue = picker.root.displayName
             empty.stringValue = "Couldn’t read this folder"
@@ -630,8 +706,9 @@ extension Action {
             }
         }
         if picker.ready {
+            if options.isEmpty && !picker.loading { resumeEditing() }
             if picker.pendingMove != 0 {
-                moveSelection(picker.pendingMove)
+                applyMove(picker.pendingMove)
                 picker.pendingMove = 0
             }
             // Return pressed before any results should wait for the full
@@ -644,10 +721,23 @@ extension Action {
     }
 
     func handleKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
-        guard picker != nil, (input.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return false }
+        guard (input.currentEditor() as? NSTextView)?.hasMarkedText() != true else {
+            resumeEditing()
+            return false
+        }
+        if event.isPreviewSpace, input.canPreview(in: window?.firstResponder), picker?.ready != false,
+            fileMode, selectedFile != nil
+        {
+            if !event.isARepeat { togglePreview() }
+            return true
+        }
+        if fileMode, flags == .control, event.charactersIgnoringModifiers == "/" {
+            if !event.isARepeat { togglePreview() }
+            return true
+        }
+        guard picker != nil else { return false }
         if flags == .control {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "/": if !event.isARepeat { togglePreview() }
             case "n", "j": moveSelection(1)
             case "p", "k": moveSelection(-1)
             case "v": if !event.isARepeat { choose(list.selectedRow, action: .right) }
@@ -663,14 +753,22 @@ extension Action {
         return false
     }
 
+    private var selectedFile: Entry? {
+        guard results.indices.contains(list.selectedRow), case .file(let hit) = results[list.selectedRow].target
+        else { return nil }
+        return hit
+    }
+
     @objc private func togglePreview() {
-        guard let picker else { return }
         if previewHost == nil {
-            let host = NSHostingView(rootView: PickerPreview(pane: picker.pane, entry: nil))
+            guard fileMode else { return }
+            let host = NSHostingView(rootView: PickerPreview(pane: picker?.pane ?? w.pane, entry: nil))
             host.sizingOptions = []
             previewHost = host
             card.addSubview(host)
             peek.contentTintColor = .accent
+            updatePeekHelp()
+            updateFileHints()
             needsLayout = true
             updatePreview()
         } else {
@@ -687,21 +785,44 @@ extension Action {
         previewHost.removeFromSuperview()
         self.previewHost = nil
         peek.contentTintColor = .muted
+        updatePeekHelp()
+        if fileMode { updateFileHints() }
         needsLayout = true
     }
 
     private func updatePreview() {
-        guard let previewHost, let picker else { return }
-        var entry: Entry?
-        if results.indices.contains(list.selectedRow), case .file(let hit) = results[list.selectedRow].target {
-            entry = hit
-        }
+        guard let previewHost else { return }
+        let entry = selectedFile
         if previewHost.rootView.entry != entry {
-            previewHost.rootView = PickerPreview(pane: picker.pane, entry: entry)
+            previewHost.rootView = PickerPreview(pane: picker?.pane ?? w.pane, entry: entry)
         }
     }
 
     private func moveSelection(_ delta: Int) {
+        // An @ lookup is asynchronous. Apply arrows to its first batch
+        // before any Return received in the same keyboard burst.
+        if showingFileResults, lookup != nil, results.isEmpty {
+            // Only the keystroke may change editing state. A late batch
+            // must never collapse a subsequent selection in the field.
+            if let editor = input.currentEditor(), editor.selectedRange.length == 0 {
+                input.navigateResults()
+                updateFileHints()
+            }
+            pendingFileMove = max(0, (pendingFileMove ?? 0) + delta)
+            return
+        }
+        guard !results.isEmpty || picker?.ready == false else {
+            resumeEditing()
+            return
+        }
+        if fileMode {
+            input.navigateResults()
+            updateFileHints()
+        }
+        applyMove(delta)
+    }
+
+    private func applyMove(_ delta: Int) {
         if let picker {
             picker.moved = true
             if !picker.ready {
@@ -731,18 +852,19 @@ extension Action {
         // A newly discovered tool or an incoming batch of files can change
         // the tail without touching the visible commands. Keep those cells.
         let prior = results
-        let highlightsChanged = paintedQuery != picker?.query
+        let query = picker?.query ?? fileQuery
+        let highlightsChanged = paintedQuery != query
         let overlap = highlightsChanged ? 0 : min(prior.count, values.count)
         var changed = IndexSet()
         for row in 0..<overlap {
             let lhs = prior[row]
             let rhs = values[row]
-            if lhs.title != rhs.title || lhs.hint != rhs.hint || lhs.symbol != rhs.symbol {
+            if !lhs.matchesRow(rhs) {
                 changed.insert(row)
             }
         }
         results = values
-        paintedQuery = picker?.query
+        paintedQuery = query
         if highlightsChanged || prior.isEmpty || values.isEmpty || changed.count == overlap {
             if !values.isEmpty || !prior.isEmpty { list.reloadData() }
         } else {
@@ -753,7 +875,7 @@ extension Action {
         }
         empty.isHidden = !values.isEmpty
         empty.stringValue =
-            picker != nil ? "No matching files" : jump ? "No matching folders" : "No matching commands or files"
+            fileMode ? "No matching files" : jump ? "No matching folders" : "No matching commands or files"
         if !values.isEmpty {
             let next = min(selection, values.count - 1)
             if list.selectedRow != next { select(next) }
@@ -786,7 +908,7 @@ extension Action {
                 return
             }
         }
-        if row < 0 && results.isEmpty && lookup != nil {
+        if results.isEmpty && lookup != nil {
             waitingForReturn = true
             return
         }
@@ -826,12 +948,17 @@ extension Action {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard !textView.hasMarkedText() else {
+            resumeEditing()
+            return false
+        }
         switch command {
         case #selector(NSResponder.cancelOperation(_:)): dismiss()
         case #selector(NSResponder.insertNewline(_:)): choose(list.selectedRow)
         case #selector(NSResponder.moveDown(_:)): moveSelection(1)
         case #selector(NSResponder.moveUp(_:)): moveSelection(-1)
         case #selector(NSResponder.insertTab(_:)):
+            resumeEditing()
             if let picker {
                 searchFiles(picker, picker.query.text, subfolders: !picker.recursive)
                 return true
@@ -851,7 +978,9 @@ extension Action {
             textView.string = path
             textView.setSelectedRange(NSRange(location: path.utf16.count, length: 0))
             filter(path)
-        default: return false
+        default:
+            resumeEditing()
+            return false
         }
         return true
     }
@@ -862,10 +991,10 @@ extension Action {
     }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard results.indices.contains(row) else { return nil }
-        let id = NSUserInterfaceItemIdentifier(picker == nil ? "choice" : "quickFile")
+        let id = NSUserInterfaceItemIdentifier(fileMode ? "quickFile" : "choice")
         let view = list.makeView(withIdentifier: id, owner: nil) as? PaletteRow ?? PaletteRow()
         view.identifier = id
-        view.configure(results[row], query: picker?.query)
+        view.configure(results[row], query: paintedQuery, thumbnails: fileMode && w.pane.listThumbnails)
         return view
     }
 }
@@ -915,22 +1044,32 @@ private final class PaletteRow: NSTableCellView {
         super.prepareForReuse()
     }
 
-    func configure(_ option: PaletteOption, query: QuickOpenQuery?) {
+    func configure(_ option: PaletteOption, query: QuickOpenQuery?, thumbnails: Bool) {
         iconRequest?.cancel()
         iconRequest = nil
+        var detail = option.hint
         if case .file(let item) = option.target {
             glyph.contentTintColor = nil
-            iconRequest = Icons.display(item) { [weak self] in self?.glyph.image = $0 }
+            // Never start extra decoding while the user is typing. Reuse
+            // a thumbnail from the browser when the setting permits it.
+            if thumbnails, !item.dataless, Icons.isImage(item), let hit = Icons.cachedThumbnail(item, size: 17) {
+                glyph.image = hit
+            } else {
+                iconRequest = Icons.display(item) { [weak self] in self?.glyph.image = $0 }
+            }
+            if detail.isEmpty {
+                detail = item.needsTotal || item.isLink ? item.kind : fileSize(item.size)
+            }
         } else {
             glyph.contentTintColor = .accent
             glyph.image = NSImage(systemSymbolName: option.symbol, accessibilityDescription: nil)
         }
-        fileHint = query != nil
+        fileHint = query != nil && !option.hint.isEmpty
         if let query {
             let marks = query.highlights(name: option.title, folder: option.hint)
             title.attributedStringValue = QuickOpenQuery.label(option.title, highlights: marks.name, size: 14)
             if option.hint.isEmpty {
-                if !hint.stringValue.isEmpty { hint.stringValue = "" }
+                hint.stringValue = detail
             } else {
                 hint.attributedStringValue = QuickOpenQuery.label(
                     option.hint, highlights: marks.folder, size: 12, secondary: true)
@@ -939,7 +1078,7 @@ private final class PaletteRow: NSTableCellView {
             title.stringValue = option.title
             hint.stringValue = option.hint
         }
-        setAccessibilityLabel(option.title + " " + option.hint)
+        setAccessibilityLabel(option.title + " " + detail)
         needsDisplay = true
     }
     override func layout() {

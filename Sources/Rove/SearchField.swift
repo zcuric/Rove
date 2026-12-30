@@ -88,7 +88,19 @@ final class SearchInput: NSTextField {
     // after a result arrow targets the list instead of inserting a space.
     func navigateResults() {
         previewAfter = nil
+        if let editor = currentEditor() as? NSTextView {
+            guard !editor.hasMarkedText() else { return resumeEditing() }
+            let range = editor.selectedRange()
+            if range.length != 0 { editor.setSelectedRange(NSRange(location: NSMaxRange(range), length: 0)) }
+        }
         navigatingResults = true
+    }
+
+    func canPreview(in responder: NSResponder?) -> Bool {
+        guard navigatingResults, let editor = responder as? NSTextView, currentEditor() === editor,
+            editor.selectedRange().length == 0, !editor.hasMarkedText()
+        else { return false }
+        return true
     }
 
     func resumeEditing() { navigatingResults = false }
@@ -168,9 +180,17 @@ struct SearchField: NSViewRepresentable {
             (field.window as? RoveWindow)?.pendingSearch = delivery
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard !textView.hasMarkedText() else {
+                w.searchField?.resumeEditing()
+                return false
+            }
             let p = w.pane
             switch command {
             case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
+                guard !p.rows.isEmpty || p.loading else {
+                    w.searchField?.resumeEditing()
+                    return true
+                }
                 w.searchField?.navigateResults()
                 p.moveResult(command == #selector(NSResponder.moveDown(_:)) ? 1 : -1)
             case #selector(NSResponder.insertNewline(_:)):
@@ -188,7 +208,9 @@ struct SearchField: NSViewRepresentable {
                 }
             case #selector(NSResponder.cancelOperation(_:)): p.clearSearch()
             case #selector(NSResponder.insertTab(_:)): p.focus()
-            default: return false
+            default:
+                w.searchField?.resumeEditing()
+                return false
             }
             return true
         }

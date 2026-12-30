@@ -99,6 +99,7 @@ final class Workspace {
     var reader: ReadingSession?
     @ObservationIgnored var galleryWork: Task<Void, Never>?
     var assistant: AssistantRequest?
+    var browserCovered: Bool { gallery != nil || reader != nil || assistant != nil }
     var catalog: ToolCatalog { library.catalog }
     var sizes: FolderSizeCache { library.sizes }
     @ObservationIgnored private let operations = FileOperations()
@@ -187,10 +188,27 @@ final class Workspace {
         sidebar = true
         flash("Saved search")
     }
+    /// Keyboard navigation and tab drops can change the active pane
+    /// while a file search still has pending results.
+    func endPaletteForNavigation() {
+        if let commandPalette, commandPalette.visible { commandPalette.hide(focus: false) }
+    }
     func activate(_ item: Pane) {
-        if page.panes.contains(where: { $0 === item }) && pane !== item { page.active = item }
+        if page.panes.contains(where: { $0 === item }) && pane !== item {
+            let previous = pane.listView
+            endPaletteForNavigation()
+            page.active = item
+            // A menu can switch panes without ever clicking its table.
+            // Keep arrow keys and commands pointed at the same selection.
+            if let window, window.attachedSheet == nil, let previous, window.firstResponder === previous,
+                let next = item.listView, next.window === window
+            {
+                window.makeFirstResponder(next)
+            }
+        }
     }
     func switchTab(_ tab: Page) {
+        endPaletteForNavigation()
         paneGuide = false
         currentID = tab.id
         record(pane.root)
@@ -253,6 +271,7 @@ final class Workspace {
     func split(_ url: URL? = nil, stacked: Bool? = nil) {
         let tab = page
         if let right = tab.right {
+            endPaletteForNavigation()
             if let url, let other = tab.other {
                 activate(other)
                 other.go(url)

@@ -41,8 +41,13 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
     override func resignKey() {
         HelpTag.shared.dismiss()
         workspace?.paneGuide = false
-        workspace?.searchField?.resumeEditing()
+        resumeEditing()
         super.resignKey()
+    }
+
+    private func resumeEditing() {
+        workspace?.searchField?.resumeEditing()
+        if let workspace, workspace.paletteVisible { workspace.palette.resumeEditing() }
     }
 
     override func sendEvent(_ event: NSEvent) {
@@ -52,7 +57,7 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
             w.palette.dismiss()
             return
         }
-        if event.type == .leftMouseDown { workspace?.searchField?.resumeEditing() }
+        if event.type == .leftMouseDown { resumeEditing() }
         guard event.type == .keyDown else { return super.sendEvent(event) }
         if handlePreviewSpace(event) { return }
         workspace?.searchField?.resumeEditing()
@@ -88,10 +93,17 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
     }
 
     func handlePaletteKey(_ event: NSEvent) -> Bool {
-        guard event.type == .keyDown, let w = workspace, attachedSheet == nil, w.dialog == nil,
-            w.gallery == nil, w.assistant == nil
+        guard event.type == .keyDown, let w = workspace, attachedSheet == nil, w.dialog == nil, w.gallery == nil
         else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if w.assistant != nil {
+            // TextEditor consumes Escape before SwiftUI's cancel shortcut.
+            // Let the input method finish composing before closing the chooser.
+            guard event.keyCode == 53, flags.isEmpty, (firstResponder as? NSTextView)?.hasMarkedText() != true
+            else { return false }
+            if !event.isARepeat { w.dismissAssistant() }
+            return true
+        }
         if let reader = w.reader {
             return reader.key(event, flags: flags, editor: firstResponder as? NSTextView)
         }

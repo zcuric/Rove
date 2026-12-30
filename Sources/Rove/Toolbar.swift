@@ -128,18 +128,3 @@ extension Workspace {
         }
     }
 }
-
-/// AppKit uses the image description for an icon-only menu's accessible
-/// name. A SwiftUI label outside the menu can leave it as “go down”.
-struct MenuSymbol: View {
-    private let image: NSImage?
-
-    init(_ symbol: String, title: String, size: CGFloat, weight: NSFont.Weight = .regular) {
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
-            .withSymbolConfiguration(.init(pointSize: size, weight: weight))
-    }
-
-    var body: some View {
-        if let image { Image(nsImage: image) }
-    }
-}

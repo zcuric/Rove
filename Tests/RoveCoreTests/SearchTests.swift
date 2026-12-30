@@ -32,6 +32,38 @@ final class SearchTests: XCTestCase {
         return url
     }
 
+    func testOpeningAPreviewCanLiftTheRowLimitBeforeAnyRowWasDropped() throws {
+        for i in 1...58 { try file("Ledger \(i).pdf", i) }
+        try file(".hidden")
+        let small = try index.preparePreview(root, hidden: false, limit: 8)
+        XCTAssertNil(small.listing)
+        XCTAssertEqual(small.preview.count, 58)
+        let promoted = try index.preparePreview(
+            root, hidden: false, limit: 8, nameOrder: (true, true), opening: { true })
+        let rows = try XCTUnwrap(promoted.listing)
+        XCTAssertEqual(rows.map(\.name), (1...58).map { "Ledger \($0).pdf" })
+        XCTAssertEqual(promoted.preview.directBytes, 1711)
+        XCTAssertEqual(try search("ledger", recursive: false).matched, 58)
+    }
+
+    func testOpeningAfterThePreviewDiscardedRowsNeedsAFreshRead() throws {
+        final class Delay: @unchecked Sendable {
+            private let lock = NSLock()
+            private var attempts = 0
+            func afterFirstBatch() -> Bool {
+                lock.withLock {
+                    attempts += 1
+                    return attempts > 1
+                }
+            }
+        }
+        for i in 1...32 { try file("item\(i)") }
+        let delay = Delay()
+        XCTAssertThrowsError(
+            try index.preparePreview(root, hidden: false, limit: 8, opening: { delay.afterFirstBatch() })
+        ) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertEqual(try index.list(root, hidden: false).count, 32)
+    }
     private func search(_ query: String, recursive: Bool = true, hidden: Bool = false) throws -> SearchSnapshot {
         try index.search(root, query: query, hidden: hidden, recursive: recursive) { _ in }
     }

@@ -58,15 +58,23 @@ public final class FileIndex: @unchecked Sendable {
     /// same scan to the browser. Cap retained metadata even if a directory
     /// grows during enumeration. A truncated cursor is never searchable.
     public func preparePreview(
-        _ root: URL, hidden: Bool, limit: Int, nameOrder: NameOrder? = nil
+        _ root: URL, hidden: Bool, limit: Int, nameOrder: NameOrder? = nil,
+        opening: @Sendable () -> Bool = { false }
     ) throws -> (preview: FolderPreview, listing: [Entry]?) {
         try Task.checkCancellation()
         let cursor = try Cursor(root: root, hidden: hidden, recursive: false)
         rove_limit_preview(cursor.handle, UInt32(clamping: max(8, limit)))
-        while try cursor.step() { try Task.checkCancellation() }
+        var promoted = false
+        repeat {
+            try Task.checkCancellation()
+            if !promoted, opening() {
+                guard rove_promote_preview(cursor.handle) else { throw CancellationError() }
+                promoted = true
+            }
+        } while try cursor.step()
         let info = rove_preview(cursor.handle)
         let count = Int(info.count)
-        guard count <= limit, cursor.count == info.count else {
+        guard promoted || count <= limit, cursor.count == info.count else {
             let sample = try cursor.entries(count: min(cursor.count, 8)) { $0 }
             return (FolderPreview(count: count, directBytes: info.bytes, sample: sample), nil)
         }
@@ -376,6 +384,44 @@ private final class Cursor {
         return result != 0
     }
 
+    /// The caller holds the scan lock over the fully built index. During
+    /// concurrentPerform the index and order are immutable, each lane
+    /// initializes a disjoint range, and no buffer escapes the join.
+    private struct ListingWriter: @unchecked Sendable {
+        let handle: OpaquePointer
+        let keys: [RoveNameRow]?
+        let start: UnsafeMutablePointer<Entry>
+        func fill(_ range: Range<Int>) {
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            for i in range {
+                let info = rove_read(handle, keys?[i].index ?? UInt32(i), &path)
+                start.advanced(by: i).initialize(to: Entry(path: String(cString: path), metadata: info))
+            }
+        }
+    }
+
+    private func decodeListing(count n: UInt32, keys: [RoveNameRow]? = nil) throws -> [Entry] {
+        let workers = min(4, Int(n) / 8_192)
+        guard workers > 1, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            return try entries(count: n) { keys?[Int($0)].index ?? $0 }
+        }
+        // Keep cancellation bounded even for folders with millions of files.
+        return try [Entry](unsafeUninitializedCapacity: Int(n)) { buffer, initialized in
+            let writer = ListingWriter(handle: handle, keys: keys, start: buffer.baseAddress!)
+            while initialized < buffer.count {
+                try Task.checkCancellation()
+                let base = initialized
+                let length = min(buffer.count - base, workers * 8192)
+                DispatchQueue.concurrentPerform(iterations: workers) { i in
+                    let range = (base + length * i / workers)..<(base + length * (i + 1) / workers)
+                    writer.fill(range)
+                }
+                initialized += length
+            }
+            try Task.checkCancellation()
+        }
+    }
+
     func makeListing(_ order: FileIndex.NameOrder?) throws -> [Entry] {
         try Task.checkCancellation()
         let n = count
@@ -386,16 +432,16 @@ private final class Cursor {
                 rove_name_order(&keys, Int(n), bytes, order.ascending, order.foldersFirst)
                 try Task.checkCancellation()
                 var positions = [UInt32](repeating: 0, count: Int(n))
-                let sorted = try entries(count: n) { position in
-                    let row = keys[Int(position)].index
-                    positions[Int(row)] = position
-                    return row
+                for i in keys.indices {
+                    if i & 0x7fff == 0 { try Task.checkCancellation() }
+                    positions[Int(keys[i].index)] = UInt32(i)
                 }
+                let sorted = try decodeListing(count: n, keys: keys)
                 listing = Listing(entries: sorted, positions: positions)
                 return sorted
             }
         }
-        let raw = try entries(count: n) { $0 }
+        let raw = try decodeListing(count: n)
         listing = Listing(entries: raw, positions: nil)
         guard let order else { return raw }
         return NameSort.sorted(raw, ascending: order.ascending, foldersFirst: order.foldersFirst)

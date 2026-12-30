@@ -20,14 +20,14 @@ struct FolderOutline: Sendable {
     /// lists are reused during expansion. A filesystem refresh re-reads only
     /// folders that are still open and reachable from the new root listing.
     static func read(
-        roots: [Entry], expanded: Set<String>, previous: FolderOutline?, hidden: Bool,
-        sort: ([Entry]) -> [Entry]
+        roots: [Entry], expanded: Set<String>, previous: FolderOutline?,
+        readChildren: (URL) throws -> [Entry]
     ) throws -> FolderOutline {
         var result = FolderOutline(roots: roots)
         try result.flatten(roots, depth: 0) { entry in
             guard expanded.contains(entry.id) else { return nil }
             if let cached = previous?.children[entry.id] { return cached }
-            return try sort(FileIndex().list(entry.url, hidden: hidden))
+            return try readChildren(entry.url)
         }
         return result
     }

@@ -397,4 +397,106 @@ final class DirectoryHistoryTests: XCTestCase {
         cache.purge()
         XCTAssertEqual(cache.count, 0)
     }
+
+    private enum OpenDuringRead: CaseIterable {
+        case matching, edited, truncated, switched, hidden
+    }
+
+    @MainActor func testOpeningDuringAPreviewKeepsOneValidReaderEvenIfTheInspectorDisappears() async throws {
+        try await openDuringRead(.matching)
+    }
+
+    @MainActor func testOpeningDuringAPreviewChecksForEditsBeforePublishing() async throws {
+        try await openDuringRead(.edited)
+    }
+
+    @MainActor func testOpeningDuringATruncatedPreviewDoesNotPublishASample() async throws {
+        try await openDuringRead(.truncated)
+    }
+
+    @MainActor func testNavigationCancelsClaimedPreviews() async throws {
+        try await openDuringRead(.switched)
+    }
+
+    @MainActor func testChangingHiddenStateCancelsClaimedPreviews() async throws {
+        try await openDuringRead(.hidden)
+    }
+
+    @MainActor private func openDuringRead(_ action: OpenDuringRead) async throws {
+        let w = try await ready()
+        let p = w.pane
+        let history = w.library.history
+        let prefs = Preferences.shared
+        let saved = (prefs.preloadFolders, prefs.rememberFolderViews)
+        prefs.preloadFolders = true
+        prefs.rememberFolderViews = false
+        let gate = SuspendedFolderRead()
+        defer {
+            gate.resume()
+            p.leave()
+            (prefs.preloadFolders, prefs.rememberFolderViews) = saved
+        }
+        let entry = try XCTUnwrap(p.firstSelected)
+        let inspector = Task {
+            await history.preview(entry, pane: p) { index, url, hidden, limit, order in
+                let result = try index.preparePreview(
+                    url, hidden: hidden, limit: action == .truncated ? 0 : limit, nameOrder: order)
+                await gate.wait(index)
+                return result
+            }
+        }
+        try await eventually { gate.index != nil }
+        p.go(child, select: [file])
+        XCTAssertTrue(p.loading)
+        inspector.cancel()
+        switch action {
+        case .edited: try Data().write(to: child.appendingPathComponent("new.txt"))
+        case .switched: p.up()
+        case .hidden: p.hidden = true
+        case .matching, .truncated: break
+        }
+        gate.resume()
+        let result = await inspector.value
+        XCTAssertNil(result)
+        try await eventually { !p.loading && !p.rows.isEmpty }
+        switch action {
+        case .matching:
+            XCTAssertFalse(gate.cancelled)
+            XCTAssertTrue(p.index === gate.index)
+            XCTAssertEqual(p.firstSelected?.id, file.path)
+            p.query = "mtrl"
+            try await eventually { !p.loading && p.firstSelected?.id == self.file.path }
+        case .edited:
+            XCTAssertFalse(p.index === gate.index)
+            XCTAssertEqual(Set(p.rows.map(\.name)), ["material.txt", "new.txt"])
+            XCTAssertEqual(p.firstSelected?.id, file.path)
+        case .truncated:
+            XCTAssertFalse(p.index === gate.index)
+            XCTAssertEqual(p.rows.map(\.name), ["material.txt"])
+            XCTAssertEqual(p.firstSelected?.id, file.path)
+        case .switched:
+            XCTAssertEqual(p.root.path, root.path)
+            XCTAssertEqual(p.rows.map(\.name), ["Album"])
+        case .hidden:
+            XCTAssertFalse(p.index === gate.index)
+            XCTAssertEqual(Set(p.rows.map(\.name)), [".secret", "material.txt"])
+        }
+    }
+}
+
+@MainActor final class SuspendedFolderRead {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var index: FileIndex?
+    private(set) var cancelled = false
+
+    func wait(_ index: FileIndex) async {
+        self.index = index
+        await withCheckedContinuation { continuation = $0 }
+        cancelled = Task.isCancelled
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
+    }
 }

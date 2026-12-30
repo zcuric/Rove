@@ -66,6 +66,14 @@ import SwiftUI
 
 final class FileTable: NSTableView, NSSpringLoadingDestination {
     weak var pane: Pane?
+    var activeSelection = true {
+        didSet {
+            guard activeSelection != oldValue else { return }
+            enumerateAvailableRowViews { [activeSelection] row, _ in
+                (row as? HighlightRow)?.activeSelection = activeSelection
+            }
+        }
+    }
     var presentRows: (() -> Void)?
     var restore: ((DirectoryHistory.Snapshot, DirectoryHistory.Snapshot, IndexSet) -> Bool)?
     override var acceptsFirstResponder: Bool {
@@ -74,6 +82,16 @@ final class FileTable: NSTableView, NSSpringLoadingDestination {
     }
     var transition: (([Entry], IndexSet) -> Bool)?
     let spring = FolderSpring()
+
+    /// The empty table must already describe this folder. If a column,
+    /// density or mode has just changed, use the normal synchronized update.
+    func populate(_ entries: [Entry], scrollReset: Int) -> Bool {
+        guard let pane, let page = enclosingScrollView as? FileList.Page, page.files === self,
+            page.owner.canSwitch, page.owner.order == pane.sort, page.owner.ascending == pane.asc,
+            numberOfRows == 0
+        else { return false }
+        return page.owner.transition(to: entries, selection: [], scrollReset: scrollReset)
+    }
 
     // The pinned header occupies the first part of the clip view. Scrolling
     // to (0, 0) hides the top row underneath it in a scrollable table.
@@ -203,6 +221,7 @@ struct FileList: NSViewRepresentable {
             }
             let shown = next.files.present {
                 from.park(leaving)
+                next.files.activeSelection = active.files.activeSelection
                 show(next)
                 to.restore(entering, in: next.files, matching: from, selection: selection)
             }
@@ -277,6 +296,7 @@ struct FileList: NSViewRepresentable {
         return scroll
     }
     func updateNSView(_ host: Host, context: Context) {
+        host.active.files.activeSelection = context.environment.appearsActive && pane.owner?.pane === pane
         synchronize(host.active.files, host.active.owner)
     }
 
@@ -407,10 +427,10 @@ struct FileList: NSViewRepresentable {
             select(selection, in: table)
         }
 
-        private func select(_ selection: IndexSet, in table: FileTable) {
+        private func select(_ selection: IndexSet, in table: FileTable, scrollReset: Int? = nil) {
             revision = pane.revision &+ 1
             table.spring.revision = revision
-            reset = pane.scrollReset &+ 1
+            reset = scrollReset ?? (pane.scrollReset &+ 1)
             table.scrollToStart()
             if table.selectedRowIndexes != selection {
                 table.selectRowIndexes(selection, byExtendingSelection: false)
@@ -431,7 +451,7 @@ struct FileList: NSViewRepresentable {
 
         /// Install the actual data source and the visible rows before the
         /// surrounding inspector and navigation controls have to be laid out.
-        func transition(to entries: [Entry], selection: IndexSet) -> Bool {
+        func transition(to entries: [Entry], selection: IndexSet, scrollReset: Int? = nil) -> Bool {
             guard !syncing, !fitting, revision == pane.revision, let table else { return false }
             presentingRows = true
             syncing = true
@@ -441,7 +461,7 @@ struct FileList: NSViewRepresentable {
             }
             return table.present {
                 install(entries, in: table)
-                select(selection, in: table)
+                select(selection, in: table, scrollReset: scrollReset)
             }
         }
 
@@ -558,7 +578,7 @@ struct FileList: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            HighlightRow.reusable(in: tableView)
+            HighlightRow.reusable(in: tableView, active: (tableView as? FileTable)?.activeSelection ?? true)
         }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard rows.indices.contains(row) else { return nil }

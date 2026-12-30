@@ -133,6 +133,11 @@ func codesign(_ arguments: [String]) throws {
     }
     func reading() -> Bool { find([kAXButtonRole], "Close preview", in: window) != nil }
     func text(_ value: String) -> Bool { find([kAXTextAreaRole], value, in: window) != nil }
+    // Test a row other than the file being read. Its name must not
+    // be available to VoiceOver while a full-window preview covers it.
+    func browserAccessible() -> Bool {
+        find([kAXCellRole], "03 Traveler.rtf", in: window) != nil
+    }
     func panel() -> AXUIElement? {
         let windows = attribute(browser, kAXWindowsAttribute) as? [AXUIElement] ?? []
         return windows.first {
@@ -205,6 +210,44 @@ func codesign(_ arguments: [String]) throws {
     try await wait("Preview fixtures") {
         find([kAXStaticTextRole, kAXCellRole], "01 Field notes.md", in: window) != nil
     }
+    for command in [false, true] {
+        let picker = command ? "Command palette" : "Quick Open"
+        let label = "Matching files"
+        if command {
+            try await key(40, .maskCommand)
+            try await key(19, character: "@")
+        } else {
+            try await key(35, .maskControl)
+        }
+        try await wait(picker) { find([kAXTableRole], label, in: window) != nil }
+        for (code, letter) in [(3, "f"), (34, "i"), (14, "e"), (37, "l"), (2, "d"), (49, " "), (45, "n")] {
+            try await key(CGKeyCode(code), character: letter)
+        }
+        try await wait(picker + " result and editable Space") {
+            guard let list = find([kAXTableRole], label, in: window) else { return false }
+            return find([kAXCellRole], "01 Field notes.md", in: list) != nil
+                && find([kAXTextFieldRole], command ? "@field n" : "field n", in: window) != nil
+        }
+        try await key(125)
+        try await key(49)
+        try await wait(picker + " embedded preview") { !reading() && text("quick look") && !text("**quick look**") }
+        try await key(49)
+        try await wait(picker + " hide preview") {
+            find([kAXTableRole], label, in: window) != nil && !text("quick look")
+        }
+        try await key(125)
+        try await key(0, .maskCommand)
+        try await key(49, character: " ")
+        try await key(45, character: "n")
+        try await wait(picker + " replace selected text") {
+            find([kAXTextFieldRole], " n", in: window) != nil && !text("quick look")
+        }
+        let lastLabel = command ? "Suggestions" : label
+        try await wait(picker + " switched to text entry") { find([kAXTableRole], lastLabel, in: window) != nil }
+        try await key(53)
+        try await wait(picker + " closed") { find([kAXTableRole], lastLabel, in: window) == nil }
+        print("Verified typing spaces, navigating, preview, dismissal and Select All in " + picker)
+    }
     try await key(125)
     for (mode, code) in [("List", 19), ("Icons", 18), ("Columns", 20), ("Gallery", 21)] {
         let horizontal = mode == "Icons" || mode == "Gallery"
@@ -229,8 +272,9 @@ func codesign(_ arguments: [String]) throws {
     }
 
     try await key(19, .maskCommand)
+    try await wait("Accessible browser before preview") { browserAccessible() }
     try await key(49)
-    try await wait("Open reader for handoff") { reading() }
+    try await wait("Open reader for handoff") { reading() && !browserAccessible() }
     try await key(125)
     try await closePanel("reader handoff")
     try await key(125)
@@ -238,16 +282,30 @@ func codesign(_ arguments: [String]) throws {
     try await closePanel("RTF")
     try await key(125)
     try await key(49)
-    try await wait("Photo viewer") { find([kAXButtonRole], "filmstrip", in: window) != nil }
+    try await wait("Photo viewer") {
+        find([kAXButtonRole], "filmstrip", in: window) != nil && !browserAccessible()
+    }
     try await key(49)
-    try await wait("Close photo viewer") { find([kAXButtonRole], "filmstrip", in: window) == nil }
+    try await wait("Close photo viewer") {
+        find([kAXButtonRole], "filmstrip", in: window) == nil && browserAccessible()
+    }
     try await key(125)
     try await key(49)
     try await wait("PDF page 1") { reading() && find([kAXStaticTextRole], "Page 1 of 2", in: window) != nil }
     try await key(124)
     try await wait("PDF page 2") { find([kAXStaticTextRole], "Page 2 of 2", in: window) != nil }
     try await key(49)
-    try await wait("Close PDF") { !reading() }
+    try await wait("Close PDF") { !reading() && browserAccessible() }
+    // Open only the chooser and dismiss it. Never start an assistant.
+    try await key(38, [.maskCommand, .maskShift])
+    try await wait("Inspect Folder chooser") {
+        find([kAXButtonRole], "Add CLI", in: window) != nil && !browserAccessible()
+    }
+    try await key(53)
+    try await wait("Close chooser") {
+        find([kAXButtonRole], "Add CLI", in: window) == nil && browserAccessible()
+    }
+    print("Verified accessibility of the browser after the reader, photo viewer and assistant chooser.")
     try await key(3, .maskCommand)
     for (code, letter) in [(3, "f"), (34, "i"), (14, "e"), (37, "l"), (2, "d"), (49, " "), (45, "n")] {
         try await key(CGKeyCode(code), character: letter)
@@ -368,7 +426,33 @@ func codesign(_ arguments: [String]) throws {
         print("Verified 40 painted cells across two panes, including a selected hidden row.")
     }
 
-    _ = try await lists(1)
+    func divider(_ view: AXUIElement) -> AXUIElement? {
+        for key in [kAXDescriptionAttribute, kAXTitleAttribute] {
+            if attribute(view, key) as? String == "Resize split" { return view }
+        }
+        for child in elements(view) {
+            if let result = divider(child) { return result }
+        }
+        return nil
+    }
+    let initial = try await lists(1)
+    let height = try frame(initial[0]).height
+    for action in [kAXIncrementAction, kAXDecrementAction] {
+        guard let handle = divider(window),
+            attribute(handle, kAXRoleAttribute) as? String == kAXSliderRole,
+            [kAXValueAttribute, kAXValueDescriptionAttribute].contains(where: {
+                (attribute(handle, $0) as? String)?.contains("%") == true
+            }),
+            AXUIElementPerformAction(handle, action as CFString) == .success
+        else { throw CheckError.timeout("split adjustment or percentage unavailable") }
+        try await Task.sleep(for: .milliseconds(210))
+        let adjusted = try await lists(1)
+        let change = try frame(adjusted[0]).height - height
+        guard action == kAXIncrementAction ? change > 5 : abs(change) < 3 else {
+            throw CheckError.timeout("split did not respond to adjustment")
+        }
+    }
+    print("Verified accessible split sizing and percentage.")
     for pass in 0..<2 {
         if pass == 1 {
             try await key(13, .maskControl)

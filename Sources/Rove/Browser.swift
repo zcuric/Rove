@@ -224,7 +224,25 @@ final class Pane: Identifiable {
 
     var scrollReset = 0
     var reveal = 0
-    private var busy = false
+    // A cached folder can finish within one display frame. Keep the
+    // cancel action live, but don't build or flash two progress indicators.
+    private(set) var progressVisible = false
+    @ObservationIgnored private var progressID: UInt = 0
+    private var busy = false {
+        didSet {
+            guard busy != oldValue else { return }
+            progressID &+= 1
+            if busy {
+                let ticket = progressID
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
+                    guard let self, self.busy, self.progressID == ticket else { return }
+                    self.progressVisible = true
+                }
+            } else if progressVisible {
+                progressVisible = false
+            }
+        }
+    }
     // Keep an in-memory search from laying out a spinner, a zero count
     // and an empty inspector just to replace all three on the next turn.
     @ObservationIgnored private var calculatingMatches = false
@@ -476,6 +494,7 @@ final class Pane: Identifiable {
         expanded = branches
         outline = nil
         if let next {
+            if let owner, owner.paletteVisible, owner.pane === self { owner.endPaletteForNavigation() }
             stop()
             spot.root = .folder(next)
             watcher = nil
@@ -605,11 +624,15 @@ final class Pane: Identifiable {
     }
 
     private func set(_ target: Location, select: [URL]? = nil) {
+        if let owner, owner.paletteVisible, owner.pane === self { owner.endPaletteForNavigation() }
         let changed = root.path != target.root.path
         var ready: DirectoryHistory.Snapshot?
+        var opening: DirectoryHistory.Preparation?
         var shown = false
         if changed, !target.searching, !Preferences.shared.rememberFolderViews {
-            ready = owner?.library.history.take(DirectoryHistory.Key(self, destination: target.root))
+            let key = DirectoryHistory.Key(self, destination: target.root)
+            if displayed { opening = owner?.library.history.claim(key) }
+            if opening == nil { ready = owner?.library.history.take(key) }
         }
         let leaving = changed ? saveListing() : nil
         if let ready, displayed, !searching, !loading, expanded.isEmpty, outline == nil, displayMode == .list,
@@ -628,14 +651,23 @@ final class Pane: Identifiable {
             debounce?.cancel()
             debounce = nil
             owner?.record(root)
-            if !target.searching, let snapshot = ready ?? owner?.library.history.take(DirectoryHistory.Key(self)) {
+            if opening == nil, !target.searching,
+                let snapshot = ready ?? owner?.library.history.take(DirectoryHistory.Key(self))
+            {
                 restoreListing(snapshot, select: select, shown: shown)
                 focus()
                 return
             }
-            watch()
+            watch(opening?.monitor)
+            if let opening {
+                let onChange = opening.monitor.onChange
+                opening.monitor.onChange = { [weak opening] paths in
+                    opening?.invalidate()
+                    onChange?(paths)
+                }
+            }
         }
-        reload(reset: true, invalidate: changed, select: select)
+        reload(reset: true, invalidate: changed, select: select, opening: opening)
         focus()
     }
 
@@ -694,6 +726,17 @@ final class Pane: Identifiable {
         revision &+= 1
         scrollReset &+= 1
         if !shown { presentList() }
+    }
+
+    /// On a fresh open, paint the complete list before publishing changes
+    /// that also force layout of the inspector, footer and toolbar. Navigation
+    /// has already reset scroll, while a restored listing increments it below.
+    private func populateList(_ entries: [Entry], restoring: Bool) -> Bool {
+        guard displayed, displayMode == .list, !searching, !progressVisible, !entries.isEmpty,
+            rows.isEmpty, selection.isEmpty, expanded.isEmpty, excerpts.isEmpty, spring == nil,
+            let table = listView as? FileTable, table.pane === self
+        else { return false }
+        return table.populate(entries, scrollReset: restoring ? scrollReset &+ 1 : scrollReset)
     }
 
     /// Publish the live table on the same turn as a navigation. The normal
@@ -784,7 +827,7 @@ final class Pane: Identifiable {
 
     func reload(
         reset: Bool = false, typing: Bool = false, invalidate: Bool = false, select: [URL]? = nil,
-        disclosure: Bool = false, delivery: SearchDelivery? = nil
+        disclosure: Bool = false, delivery: SearchDelivery? = nil, opening: DirectoryHistory.Preparation? = nil
     ) {
         work?.cancel()
         reordering?.cancel()
@@ -826,7 +869,8 @@ final class Pane: Identifiable {
             return
         }
         let scan =
-            cachedRoots == nil && (!location.searching || watcher?.needsWatch == true) ? watcher?.prepareScan() : nil
+            opening == nil && cachedRoots == nil && (!location.searching || watcher?.needsWatch == true)
+            ? watcher?.prepareScan() : nil
         let incremental = reset && typing && location.searching && !invalidate && !location.recursive
         if incremental {
             calculatingMatches = true
@@ -854,6 +898,24 @@ final class Pane: Identifiable {
             skipped = 0
         }
         if !incremental { loading = true }
+        if let opening {
+            // The folder was opened while its inspector scan was still
+            // running. Do not start a second read or block the main actor.
+            work = Task { [weak self] in
+                let snapshot = await opening.finishOpening()
+                guard let self, !Task.isCancelled, self.requestID == token else { return }
+                if let snapshot, snapshot.key == DirectoryHistory.Key(self) {
+                    let shown = select == nil && self.populateList(snapshot.rows, restoring: true)
+                    self.restoreListing(snapshot, select: select, shown: shown)
+                } else {
+                    // A change, replacement or preview limit disqualifies
+                    // this cursor. Reconnect before doing a full read.
+                    self.watch()
+                    self.refresh(select: select)
+                }
+            }
+            return
+        }
         let prior = incremental && ranked != nil && excerpts.isEmpty ? rows : nil
         let priorRevision = revision
         let priorInventory = inventory
@@ -876,27 +938,34 @@ final class Pane: Identifiable {
                 ? priorInventory
                 : FolderInventory(entries: sorted, depths: tree?.depths ?? [], include: SizePolicy.automatic)
             guard !Task.isCancelled else { return }
+            @Sendable func selection(for keep: Set<String>) -> IndexSet {
+                if keep.isEmpty {
+                    return reset && !location.query.isEmpty && !sorted.isEmpty ? IndexSet(integer: 0) : []
+                }
+                return IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
+            }
+            // An explicit selection is fixed for this request. Match its URLs
+            // here, while live selection changes must wait for the UI handoff.
+            let fixed = select.map { selection(for: Set($0.lazy.map(\.path))) }
+            guard !Task.isCancelled else { return }
             let apply: SearchDelivery.Update = { [weak self] in
                 guard let self, self.requestID == token, self.loading else { return }
                 if let connection { scan?.accept(connection) }
-                let keep = Set(select?.map(\.path) ?? self.selected.map(\.id))
-                let nextSelection: IndexSet
-                if keep.isEmpty {
-                    nextSelection = reset && !location.query.isEmpty && !sorted.isEmpty ? IndexSet(integer: 0) : []
-                } else {
-                    nextSelection = IndexSet(sorted.indices.filter { keep.contains(sorted[$0].id) })
-                }
+                let nextSelection = fixed ?? selection(for: Set(self.selected.lazy.map(\.id)))
                 let keepInView =
                     done && invalidate && !reset && select == nil && self.selectionMovedOnScreen(to: nextSelection)
                 // Refine a current-folder search in the existing table before the
                 // inspector and status bar observe a new selection. Excerpts
                 // and queued arrow keys need the normal layout.
                 let reuse = same && self.revision == priorRevision && self.calculatingMatches
-                let presented =
+                let presentedSearch =
                     !reuse && done && self.calculatingMatches && self.pendingArrows == 0
                     && self.excerpts.isEmpty && snapshot.excerpts.isEmpty && self.displayed
                     && self.displayMode == .list
                     && (self.listView as? FileTable)?.transition?(sorted, nextSelection) == true
+                let presentedFolder =
+                    done && reset && !location.searching && !disclosure && tree == nil
+                    && select == nil && nextSelection.isEmpty && self.populateList(sorted, restoring: false)
                 if self.calculatingMatches {
                     self.loading = !done
                     self.scrollReset &+= 1
@@ -918,6 +987,11 @@ final class Pane: Identifiable {
                     self.revision &+= 1
                 }
                 self.selection = nextSelection
+                // A retained Gallery can receive a new listing before the
+                // window is back on screen. Select only from the fresh rows.
+                if done, self.displayed, !location.searching, select == nil {
+                    self.selectGalleryItemIfNeeded()
+                }
                 self.matched = snapshot.matched
                 self.scanned = snapshot.scanned
                 self.skipped = snapshot.skipped
@@ -930,7 +1004,7 @@ final class Pane: Identifiable {
                     self.loading = false
                     if invalidate { self.indexChanged?(false) }
                     if select != nil || keepInView { self.reveal &+= 1 }
-                    if reset && !disclosure && !presented && !reuse { self.presentList() }
+                    if reset && !disclosure && !presentedSearch && !presentedFolder && !reuse { self.presentList() }
                     let opening = self.submit
                     self.submit = nil
                     opening?()
@@ -964,23 +1038,22 @@ final class Pane: Identifiable {
                     ) { update($0, false, nil, nil) }
                     update(result, true, nil, connection)
                 } else {
-                    func sort(_ items: [Entry]) -> [Entry] {
-                        order.sorted(items, ascending: asc, foldersFirst: first, totals: totals)
+                    func read(_ url: URL, with index: FileIndex) throws -> [Entry] {
+                        if order == .name {
+                            return try index.list(url, hidden: showHidden, nameOrder: (asc, first))
+                        }
+                        let entries = try index.list(url, hidden: showHidden)
+                        try Task.checkCancellation()
+                        return order.sorted(entries, ascending: asc, foldersFirst: first, totals: totals)
                     }
-                    let items: [Entry]
-                    if let cachedRoots {
-                        items = cachedRoots
-                    } else if order == .name {
-                        items = try index.list(location.root, hidden: showHidden, nameOrder: (asc, first))
-                    } else {
-                        items = try sort(index.list(location.root, hidden: showHidden))
-                    }
+                    let items = try cachedRoots ?? read(location.root, with: index)
                     try Task.checkCancellation()
                     let tree =
                         folders.isEmpty
                         ? nil
                         : try FolderOutline.read(
-                            roots: items, expanded: folders, previous: cachedOutline, hidden: showHidden, sort: sort)
+                            roots: items, expanded: folders, previous: cachedOutline,
+                            readChildren: { try read($0, with: FileIndex()) })
                     update(
                         SearchSnapshot(entries: items, scanned: items.count, matched: items.count, skipped: 0), true,
                         tree, connection)

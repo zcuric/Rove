@@ -394,10 +394,10 @@ extension Workspace {
         case .hidden: pane.hidden
         case .pin: pinned(pinURL)
         case .verticalTabs: verticalTabs
-        case .list: pane.mode == .list
-        case .columnsView: pane.mode == .columns
-        case .galleryView: pane.mode == .gallery
-        case .grid: pane.grid
+        case .list: pane.displayMode == .list
+        case .columnsView: pane.displayMode == .columns
+        case .galleryView: pane.displayMode == .gallery
+        case .grid: pane.displayMode == .grid
         case .flat: pane.flat
         case .compare: page.comparing
         default: false

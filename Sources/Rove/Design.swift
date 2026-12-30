@@ -15,14 +15,80 @@ extension NSColor {
             $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(rgb: dark) : NSColor(rgb: light)
         }
     }
-    static let canvas = pair(0xffffff, 0x1b1c20)
+}
+
+/// AppKit supplies the effective appearance, including Increase Contrast.
+/// Build the four solid palettes once, then resolve only the user's accent.
+struct FileColors {
+    let dark: Bool
+    let increased: Bool
+    let canvas: NSColor
+    let ink: NSColor
+    let muted: NSColor
+    let separator: NSColor
+
+    init(dark: Bool, increased: Bool) {
+        self.dark = dark
+        self.increased = increased
+        canvas = NSColor(rgb: dark ? (increased ? 0x0d0e10 : 0x1b1c20) : 0xffffff)
+        if increased {
+            ink = dark ? .white : .black
+            muted = NSColor(rgb: dark ? 0xd7dbe0 : 0x353942)
+            separator = NSColor(rgb: dark ? 0x898c92 : 0x777a81)
+        } else {
+            ink = NSColor(rgb: dark ? 0xf0f1f5 : 0x1e222b)
+            muted = NSColor(rgb: dark ? 0xacb0ba : 0x5c626e)
+            separator = NSColor(rgb: dark ? 0x303136 : 0xe4e6eb)
+        }
+    }
+
+    private static let light = FileColors(dark: false, increased: false)
+    private static let night = FileColors(dark: true, increased: false)
+    private static let strongLight = FileColors(dark: false, increased: true)
+    private static let strongNight = FileColors(dark: true, increased: true)
+
+    static func palette(_ appearance: NSAppearance) -> FileColors {
+        switch appearance.name {
+        case .accessibilityHighContrastAqua, .accessibilityHighContrastVibrantLight: .strongLight
+        case .accessibilityHighContrastDarkAqua, .accessibilityHighContrastVibrantDark: .strongNight
+        default: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .night : .light
+        }
+    }
+
+    func selection(_ tint: NSColor) -> NSColor {
+        // A near-black accent on a dark list and a light yellow on a light
+        // list need a little separation from the row behind them.
+        let source = tint.usingColorSpace(.sRGB) ?? ink
+        let luma = source.luma
+        let weak = dark ? luma < 0.33 : luma > 0.69
+        let color = weak ? (source.blended(withFraction: 0.36, of: ink) ?? source) : source
+        return canvas.blended(withFraction: dark ? (luma > 0.65 ? 0.15 : 0.24) : 0.15, of: color) ?? canvas
+    }
+
+    /// Keep a bright accent readable on light shapes and a dark accent on dark ones.
+    func accent(_ tint: NSColor) -> NSColor {
+        let target: NSColor = dark ? .white : .black
+        guard !increased, let c = tint.usingColorSpace(.sRGB) else { return target }
+        let luma = c.luma
+        let mix = dark ? (0.66 - luma) / max(0.01, 1 - luma) : (luma - 0.29) / max(0.01, luma)
+        return c.blended(withFraction: max(0, mix), of: target) ?? target
+    }
+}
+
+extension NSColor {
+    fileprivate var luma: CGFloat { 0.213 * redComponent + 0.715 * greenComponent + 0.072 * blueComponent }
+
+    static let canvas = NSColor(name: nil) { FileColors.palette($0).canvas }
     static let rail = pair(0xf1f3f7, 0x16171b)
     static let chrome = pair(0xf8f9fb, 0x212226)
-    static let accent = pair(0x0866d8, 0x64b2ff)
-    static let ink = pair(0x1e222b, 0xf0f1f5)
-    static let muted = pair(0x606673, 0xa2a6b0)
-    static let selection = pair(0xdbebff, 0x233d61)
-    static let separator = pair(0xe4e6eb, 0x303136)
+    static let ink = NSColor(name: nil) { FileColors.palette($0).ink }
+    static let muted = NSColor(name: nil) { FileColors.palette($0).muted }
+    static let separator = NSColor(name: nil) { FileColors.palette($0).separator }
+    static let accent = NSColor(name: nil) { FileColors.palette($0).accent(.controlAccentColor) }
+    static let selection = NSColor(name: nil) { FileColors.palette($0).selection(.controlAccentColor) }
+    static let secondarySelection = NSColor(name: nil) {
+        FileColors.palette($0).selection(.unemphasizedSelectedContentBackgroundColor)
+    }
 }
 
 extension Color {

@@ -44,6 +44,7 @@ typedef bool (*RoveCopyProgress)(void *context, uint64_t files, int64_t bytes);
 int rove_copy(const char *src, const char *dst, bool directory, RoveCopyProgress progress, void *context);
 typedef struct { uint64_t count; int64_t bytes; } RovePreview;
 void rove_limit_preview(RoveIndex *index, uint32_t rows);
+bool rove_promote_preview(RoveIndex *index);
 RovePreview rove_preview(const RoveIndex *index);
 RoveMetadata rove_read(const RoveIndex *index, uint32_t row, char path[MAXPATHLEN]);
 

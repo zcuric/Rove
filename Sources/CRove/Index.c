@@ -193,6 +193,13 @@ const uint8_t *rove_name_keys(const RoveIndex *index, RoveNameRow *rows, uint32_
 void rove_limit_preview(RoveIndex *index, uint32_t rows) {
     if (!index->recursive && !index->count) index->previewLimit = rows;
 }
+// Only the scan thread changes the limit. Once a row has been skipped
+// the inspector's cursor can no longer become a complete listing.
+bool rove_promote_preview(RoveIndex *index) {
+    if (!index->previewLimit || index->preview.count != index->count) return false;
+    index->previewLimit = UINT32_MAX;
+    return true;
+}
 RovePreview rove_preview(const RoveIndex *index) { return index->preview; }
 
 RoveMetadata rove_read(const RoveIndex *index, uint32_t row, char path[MAXPATHLEN]) {

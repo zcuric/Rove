@@ -6,6 +6,13 @@ struct AssistantRequest: Identifiable {
     let suggested: AgentTool?
 }
 
+extension Workspace {
+    func dismissAssistant() {
+        assistant = nil
+        pane.focus()
+    }
+}
+
 struct AssistantView: View {
     let w: Workspace
     let request: AssistantRequest
@@ -30,14 +37,14 @@ struct AssistantView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.30).contentShape(Rectangle()).onTapGesture { close() }
+            Color.black.opacity(0.30).contentShape(Rectangle()).onTapGesture { w.dismissAssistant() }
             VStack(alignment: .leading, spacing: 16) {
                 HStack(spacing: 10) {
                     Image(systemName: "sparkles").foregroundStyle(Color.tint).font(.system(size: 19))
                     Text("Inspect Folder").font(.system(size: 17, weight: .semibold))
                     Spacer()
                     Tool("arrow.clockwise", "Rescan for installed tools", size: 13) { w.catalog.refresh() }
-                    Tool("xmark", "Cancel", shortcut: "Esc", size: 13) { close() }
+                    Tool("xmark", "Cancel", shortcut: "Esc", size: 13) { w.dismissAssistant() }
                 }
                 HStack(spacing: 8) {
                     Image(systemName: "folder.fill").foregroundStyle(Color.tint)
@@ -99,7 +106,7 @@ struct AssistantView: View {
                 HStack {
                     Button("Add CLI…") { w.catalog.addTool(w.window) }
                     Spacer()
-                    Button("Cancel") { close() }.keyboardShortcut(.cancelAction)
+                    Button("Cancel") { w.dismissAssistant() }.keyboardShortcut(.cancelAction)
                     Button(
                         sending ? "Ask in " + (external?.name ?? "Panel") : "Start in " + (external?.name ?? "Panel")
                     ) {
@@ -118,10 +125,6 @@ struct AssistantView: View {
             question = text
             editing = true
         }.controlSize(.small)
-    }
-    private func close() {
-        w.assistant = nil
-        w.pane.focus()
     }
     private func start() {
         guard let tool else { return }

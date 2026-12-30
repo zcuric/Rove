@@ -69,7 +69,9 @@ final class StartupTests: XCTestCase {
         }
         pane.mode = .gallery
         pane.start()
-        try await eventually { !pane.loading && pane.rows.count == 1 }
+        // The creation event for First.md can still be queued after the
+        // initial scan. Exercise reuse only with no pending invalidation.
+        try await eventually { pane.canKeepListing && pane.rows.count == 1 }
         pane.selection = [0]
         let revision = pane.revision
         w.suspendForReopen()
@@ -78,6 +80,27 @@ final class StartupTests: XCTestCase {
         XCTAssertEqual(pane.revision, revision)
         XCTAssertFalse(pane.loading)
         XCTAssertEqual(pane.firstSelected?.name, "First.md")
+    }
+
+    @MainActor func testParkedGalleryChoosesTheNewStageAfterAnInvalidation() async throws {
+        let w = Workspace(root: child)
+        let pane = w.pane
+        let mode = pane.mode
+        defer {
+            pane.leave()
+            pane.mode = mode
+        }
+        pane.mode = .gallery
+        pane.start()
+        try await eventually { !pane.loading && pane.firstSelected?.name == "First.md" }
+        w.suspendForReopen()
+        try FileManager.default.moveItem(
+            at: child.appendingPathComponent("First.md"), to: child.appendingPathComponent("Updated.md"))
+        pane.refresh()
+        pane.start()
+        XCTAssertTrue(pane.selection.isEmpty)
+        try await eventually { !pane.loading && pane.firstSelected?.name == "Updated.md" }
+        XCTAssertEqual(pane.rows.count, 1)
     }
 
     @MainActor func testReopeningRestoresBothPanesAndRefreshesChangedRows() async throws {

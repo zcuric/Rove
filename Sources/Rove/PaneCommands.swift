@@ -63,6 +63,7 @@ extension Workspace {
     func attach(_ second: Pane, at edge: PaneEdge) {
         let tab = page
         guard tab.right == nil else { return }
+        endPaletteForNavigation()
         second.owner = self
         tab.stacked = edge.stacked
         tab.ratio = 0.5

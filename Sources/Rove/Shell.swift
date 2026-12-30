@@ -59,6 +59,7 @@ struct Shell: View {
                     }
                 }
             }
+            .accessibilityHidden(w.browserCovered)
             .onChange(of: BrowserToolbar.Layout(w, sidebar: w.sidebar ? side : 0, glass: glass), initial: true) {
                 _, layout in
                 (w.window as? RoveWindow)?.browserToolbar?.update(layout)
@@ -90,6 +91,11 @@ struct Shell: View {
             w.window?.title = root.displayName + " — Rove"
         }
         .onChange(of: w.page.id, initial: true) { w.pane.focus() }
+    }
+
+    private func splitDescription(_ first: CGFloat, length: CGFloat, stacked: Bool) -> Text {
+        let percent = Int((100 * first / max(1, length)).rounded())
+        return stacked ? Text("Top pane \(percent)%") : Text("Left pane \(percent)%")
     }
 
     private var panes: some View {
@@ -129,7 +135,16 @@ struct Shell: View {
                             NSCursor.pop()
                         }
                     }
-                    .accessibilityLabel("Resize split")
+                    .accessibilityRepresentation {
+                        // Express the displayed size, not the saved ratio,
+                        // which may be clamped in a narrow window.
+                        ResizeSlider(
+                            label: "Resize split",
+                            detail: splitDescription(first, length: length, stacked: stacked),
+                            position: first / max(1, length), range: 0.2...0.8, step: 0.05
+                        ) { tab.ratio = $0 }
+                        .accessibilityAction(named: "Make panes equal") { tab.ratio = 0.5 }
+                    }
             }
         }.coordinateSpace(name: "panes")
     }
@@ -170,7 +185,7 @@ struct Browser: View {
                         }
                     }.frame(maxWidth: 270).padding()
                 }
-                if p.hasNoRows && p.loading {
+                if p.hasNoRows && p.progressVisible {
                     ProgressView().controlSize(.small)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
@@ -208,7 +223,7 @@ struct Footer: View {
                     Button("Undo " + title) { w.perform(.undo) }.buttonStyle(.plain).foregroundStyle(Color.tint)
                 }
             } else {
-                if p.loading { ProgressView().controlSize(.small) }
+                if !p.hasNoRows && p.progressVisible { ProgressView().controlSize(.small) }
                 if !p.selection.isEmpty {
                     Text("\(p.selection.count) selected").foregroundStyle(Color.tint)
                     dot
@@ -297,6 +312,29 @@ struct Footer: View {
     private var dot: some View { Circle().fill(Color.muted.opacity(0.55)).frame(width: 3, height: 3) }
 }
 
+/// A clear gesture target otherwise appears as AXUnknown. Expose a
+/// real adjustable control only in the accessibility tree.
+private struct ResizeSlider: View {
+    let label: LocalizedStringKey
+    let detail: Text
+    let position: CGFloat
+    let range: ClosedRange<CGFloat>
+    let step: CGFloat
+    let update: (CGFloat) -> Void
+
+    var body: some View {
+        if range.upperBound > range.lowerBound {
+            Slider(
+                value: Binding(get: { min(range.upperBound, max(range.lowerBound, position)) }, set: update),
+                in: range, step: min(step, range.upperBound - range.lowerBound)
+            ) { Text(label) }
+            .accessibilityValue(detail)
+        } else {
+            Text(label).accessibilityValue(detail).disabled(true)
+        }
+    }
+}
+
 private struct WidthHandle: View {
     @Binding var value: CGFloat
     let current: CGFloat
@@ -325,10 +363,16 @@ private struct WidthHandle: View {
             ).onTapGesture(count: 2) {
                 value = 0
                 defaults.removeObject(forKey: key)
-            }.accessibilityLabel(leading ? "Resize inspector" : "Resize sidebar")
-            .accessibilityAdjustableAction { direction in
-                value = min(limits.upperBound, max(limits.lowerBound, current + (direction == .increment ? 12 : -12)))
-                defaults.set(Double(value), forKey: key)
+            }
+            .accessibilityRepresentation {
+                ResizeSlider(
+                    label: leading ? "Resize inspector" : "Resize sidebar",
+                    detail: Text("\(Int(current.rounded())) points"),
+                    position: current, range: limits, step: 12
+                ) { width in
+                    value = width
+                    defaults.set(Double(width), forKey: key)
+                }
             }
     }
 }

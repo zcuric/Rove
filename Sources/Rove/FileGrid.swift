@@ -4,6 +4,9 @@ import SwiftUI
 private final class TileView: NSView {
     let icon = NSImageView()
     let title = NSTextField(wrappingLabelWithString: "")
+    var activeSelection = true {
+        didSet { if selected && activeSelection != oldValue { needsDisplay = true } }
+    }
     var selected = false { didSet { needsDisplay = true } }
     var dropTarget = false { didSet { needsDisplay = true } }
 
@@ -30,9 +33,9 @@ private final class TileView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard selected || dropTarget else { return }
         let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
-        NSColor.selection.setFill()
+        (activeSelection || dropTarget ? NSColor.selection : .secondarySelection).setFill()
         box.fill()
-        if dropTarget {
+        if dropTarget || (activeSelection && FileColors.palette(effectiveAppearance).increased) {
             NSColor.accent.setStroke()
             box.lineWidth = 2
             box.stroke()
@@ -96,6 +99,12 @@ private final class GridItem: NSCollectionViewItem {
 
 private final class FileCollection: NSCollectionView, NSSpringLoadingDestination {
     weak var pane: Pane?
+    var activeSelection = true {
+        didSet {
+            guard activeSelection != oldValue else { return }
+            for item in visibleItems() { (item.view as? TileView)?.activeSelection = activeSelection }
+        }
+    }
     let spring = FolderSpring()
     private func hovered(_ info: NSDraggingInfo) -> Int? {
         indexPathForItem(at: convert(info.draggingLocation, from: nil))?.item
@@ -253,6 +262,7 @@ struct FileGrid: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let grid = scroll.documentView as? FileCollection else { return }
+        grid.activeSelection = context.environment.appearsActive && pane.owner?.pane === pane
         let c = context.coordinator
         c.syncing = true
         defer { c.syncing = false }
@@ -326,6 +336,7 @@ struct FileGrid: NSViewRepresentable {
             -> NSCollectionViewItem
         {
             let item = grid.makeItem(withIdentifier: GridItem.reuseID, for: path) as! GridItem
+            (item.view as? TileView)?.activeSelection = (grid as? FileCollection)?.activeSelection ?? true
             item.display(rows[path.item], size: size)
             return item
         }

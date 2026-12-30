@@ -3,7 +3,7 @@ import AppKit
 // Build menus on demand. Tool discovery and the active folder can change
 // at any time, including while another browser has focus.
 extension Workspace {
-    private func toolbarCommand(_ action: Action) -> NSMenuItem {
+    func toolbarCommand(_ action: Action) -> NSMenuItem {
         let item = BlockItem(label(action), symbol: action.symbol) { [weak self] in self?.perform(action) }
         let shortcut = action.shortcut
         item.keyEquivalent = shortcut.0

@@ -145,6 +145,34 @@ final class HistoryWindowTests: XCTestCase {
         }
     }
 
+    @MainActor func testSwitchingPanesFromAControlMovesListFocusWithoutChangingSelections() async throws {
+        try await withLists { w, child, window in
+            let parent = w.pane
+            w.split(child, stacked: true)
+            let other = w.pane
+            defer { other.leave() }
+            try await eventually(5) { other.listView != nil && !other.loading }
+            let left = try XCTUnwrap(parent.listView as? FileTable)
+            let right = try XCTUnwrap(other.listView as? FileTable)
+            parent.activate()
+            XCTAssertTrue(window.makeFirstResponder(left))
+            let selection = parent.selection
+            other.activate()
+            XCTAssertTrue(window.firstResponder === right)
+            XCTAssertTrue(w.pane === other)
+            XCTAssertEqual(parent.selection, selection)
+            parent.activate()
+            XCTAssertTrue(window.firstResponder === left)
+            XCTAssertEqual(parent.selection, selection)
+            let editable = SearchInput(frame: NSRect(x: 0, y: 0, width: 180, height: 24))
+            window.contentView?.addSubview(editable)
+            editable.begin()
+            let editor = try XCTUnwrap(editable.currentEditor())
+            other.activate()
+            XCTAssertTrue(window.firstResponder === editor)
+        }
+    }
+
     @MainActor func testHiddenFilesInStackedPanesAndAfterSwapping() async throws {
         try await withLists { w, child, window in
             let stored = defaults.object(forKey: "hidden")
@@ -268,6 +296,56 @@ final class HistoryWindowTests: XCTestCase {
             table.selectRowIndexes([0], byExtendingSelection: false)
             XCTAssertTrue(p.selection.isEmpty)
             p.rows = original
+        }
+    }
+
+    @MainActor func testOpeningFromAnEmptyListKeepsRowsScrollAndKeyboardInSync() async throws {
+        try await withLists { w, child, window in
+            let p = w.pane
+            let table = try XCTUnwrap(p.listView as? FileTable)
+            let page = try XCTUnwrap(table.enclosingScrollView as? FileList.Page)
+            let entry = try XCTUnwrap(p.firstSelected)
+            let history = w.library.history
+            history.purge()
+            let gate = SuspendedFolderRead()
+            defer { gate.resume() }
+            let preview = Task {
+                await history.preview(entry, pane: p) { index, url, hidden, limit, order in
+                    let result = try index.preparePreview(url, hidden: hidden, limit: limit, nameOrder: order)
+                    await gate.wait(index)
+                    return result
+                }
+            }
+            try await eventually { gate.index != nil }
+            p.go(child)
+            preview.cancel()
+            try await eventually { p.loading && table.numberOfRows == 0 && page.owner.canSwitch }
+            gate.resume()
+            _ = await preview.value
+            try await eventually { !p.loading && table.numberOfRows == 72 && page.owner.canSwitch }
+            XCTAssertTrue(gate.index === p.index)
+            XCTAssertTrue(window.firstResponder === table)
+            XCTAssertTrue(table.selectedRowIndexes.isEmpty)
+            XCTAssertEqual(page.owner.reset, p.scrollReset)
+            for row in [0, 71] {
+                table.scrollRowToVisible(row)
+                table.layoutSubtreeIfNeeded()
+                let cell = try XCTUnwrap(table.view(atColumn: 0, row: row, makeIfNecessary: false) as? NameCell)
+                XCTAssertEqual(cell.name.stringValue, p.rows[row].name)
+                XCTAssertEqual(cell.accessibilityValue() as? String, p.rows[row].name)
+            }
+            table.selectRowIndexes([71], byExtendingSelection: false)
+            XCTAssertEqual(p.selection, [71])
+            p.up()
+            try await eventually { !p.loading && p.firstSelected?.id == child.path }
+            let target = child.appendingPathComponent("Example-53.txt")
+            history.purge()
+            p.go(child, select: [target])
+            try await eventually { !p.loading && p.firstSelected?.id == target.path }
+            let current = try XCTUnwrap(p.listView as? FileTable)
+            let selected = try XCTUnwrap(p.selection.first)
+            XCTAssertEqual(current.selectedRow, selected)
+            XCTAssertTrue(current.visibleRect.contains(current.rect(ofRow: selected)))
         }
     }
 

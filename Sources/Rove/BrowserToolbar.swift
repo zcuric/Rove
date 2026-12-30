@@ -14,7 +14,7 @@ import SwiftUI
             self.glass = glass
             let prefs = w.preferences
             tools = prefs.showTools ? prefs.toolbar : []
-            covered = w.gallery != nil || w.reader != nil || w.assistant != nil
+            covered = w.browserCovered
         }
     }
 

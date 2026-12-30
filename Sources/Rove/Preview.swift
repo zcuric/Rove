@@ -17,14 +17,14 @@ extension RoveWindow {
         else { return false }
 
         if let editor = firstResponder as? NSTextView, editor.isEditable {
-            guard let field = w.searchField, field.currentEditor() === editor, field.navigatingResults,
-                !editor.hasMarkedText(), w.pane.searching, w.pane.loading || w.pane.firstSelected != nil
+            guard let field = w.searchField, field.canPreview(in: editor), w.pane.searching,
+                w.pane.loading || w.pane.firstSelected != nil
             else { return false }
             if !event.isARepeat {
                 let pane = w.pane
                 pane.whenSearchReady { [weak self, weak pane, weak field] in
                     guard let self, let pane, let field, let w = self.workspace, w.pane === pane,
-                        field.navigatingResults, field.currentEditor() === self.firstResponder,
+                        field.canPreview(in: self.firstResponder),
                         self.attachedSheet == nil, !w.paletteVisible, w.assistant == nil, w.dialog == nil,
                         pane.firstSelected != nil
                     else { return }

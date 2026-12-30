@@ -277,7 +277,7 @@ struct PathBar: View {
     var body: some View {
         if w.preferences.pathBar {
             GeometryReader { bounds in
-                controls(compact: bounds.size.width < 540)
+                controls(compact: bounds.size.width < (split ? 344 : 540))
             }.frame(height: 47)
         } else if split {
             (w.pane === pane ? Color.tint : Color.line).frame(height: 2)
@@ -370,14 +370,17 @@ struct PathBar: View {
                             let action = mode.action
                             Tool(
                                 action.symbol, action.rawValue, detail: w.toolDetail(action), shortcut: action.hint,
-                                active: pane.mode == mode,
+                                active: pane.displayMode == mode,
                                 size: 14, width: 26
                             ) { pane.mode = mode }
                         }
                     }
                 }
             }
-            if split && w.page.stacked { sortMenu }
+            if split {
+                if w.page.stacked || !compact { sortMenu }
+                if !compact { modeMenu }
+            }
             moreMenu.padding(.leading, 4)
         }.padding(.horizontal, 12).frame(height: 47)
             .background(Color.canvas, ignoresSafeAreaEdges: [])
@@ -389,18 +392,10 @@ struct PathBar: View {
     // Leave the current folder legible when both side panels are open.
     // Use the selected mode as the button and keep all four shortcuts.
     private var modeMenu: some View {
-        Menu {
-            Picker("View", selection: Binding(get: { pane.mode }, set: { pane.mode = $0 })) {
-                ForEach(BrowserMode.allCases, id: \.self) { mode in
-                    Label(mode.action.rawValue, systemImage: mode.action.symbol).tag(mode)
-                }
-            }.pickerStyle(.inline)
-        } label: {
-            MenuSymbol(pane.mode.action.symbol, title: "View Mode", size: 14).frame(width: 26, height: 28)
-        }
-        .menuStyle(.borderlessButton).fixedSize()
-        .toolHelp("View Mode", detail: "Choose how to display files")
-        .accessibilityValue(pane.mode.action.rawValue)
+        PathMenu(pane: pane, kind: .view(pane.displayMode))
+            .frame(width: 26, height: 28)
+            .toolHelp("View Mode", detail: "Choose how to display files")
+            .accessibilityValue(pane.displayMode.action.rawValue)
     }
 
     private var saveSearch: some View {
@@ -433,31 +428,13 @@ struct PathBar: View {
         }
     }
 
-    private var ancestors: [URL] {
-        var url = pane.root
-        var result = [url]
-        while url.path != "/" && result.count < 64 {
-            url = url.deletingLastPathComponent()
-            result.insert(url, at: 0)
-        }
-        return result
-    }
     private func breadcrumbs(_ count: Int) -> some View {
-        let parts = ancestors
+        let parts = pane.pathTail(count + 1)
         return HStack(spacing: 3) {
             if parts.count > count || split {
-                Menu {
-                    ForEach(parts.reversed(), id: \.path) { url in
-                        Button(url.displayName) {
-                            pane.activate()
-                            pane.go(url)
-                        }
-                    }
-                } label: {
-                    MenuSymbol("ellipsis", title: "Enclosing Folders", size: 12).frame(width: 20, height: 24)
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .toolHelp("Enclosing Folders", detail: "Go to an enclosing folder")
+                PathMenu(pane: pane, kind: .ancestors)
+                    .frame(width: 20, height: 24)
+                    .toolHelp("Enclosing Folders", detail: "Go to an enclosing folder")
             }
             ForEach(parts.suffix(count), id: \.path) { url in
                 let here = url.path == pane.root.path
@@ -499,83 +476,15 @@ struct PathBar: View {
         }
     }
     private var sortMenu: some View {
-        Menu {
-            ForEach(Order.allCases.filter { $0 != .relevance || pane.searching }, id: \.rawValue) { order in
-                Button {
-                    pane.changeSort(order)
-                } label: {
-                    if pane.sort == order {
-                        Label(order.rawValue, systemImage: pane.asc ? "arrow.up" : "arrow.down")
-                    } else {
-                        Text(order.rawValue)
-                    }
-                }
-            }
-            Divider()
-            Menu("Show Columns") {
-                ForEach(Order.columns, id: \.self) { column in
-                    Toggle(
-                        column.rawValue,
-                        isOn: Binding(
-                            get: { pane.columns.contains(column) },
-                            set: { _ in pane.toggleColumn(column) })
-                    ).disabled(column == .name)
-                }
-                Divider()
-                Button("Reset Columns") { pane.resetColumns() }
-            }
-            Toggle("Image Thumbnails", isOn: Binding(get: { pane.listThumbnails }, set: { pane.listThumbnails = $0 }))
-            Toggle("Calculate Folder Sizes", isOn: Binding(get: { pane.autoSize }, set: { pane.autoSize = $0 }))
-            Toggle("Folders First", isOn: Binding(get: { pane.foldersFirst }, set: { pane.foldersFirst = $0 }))
-        } label: {
-            MenuSymbol("arrow.up.arrow.down", title: "Sort and Columns", size: 14).frame(width: 28, height: 28)
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .toolHelp("Sort and Columns", detail: "Change sorting and visible columns")
-        .accessibilityValue(pane.sort.rawValue + (pane.asc ? ", ascending" : ", descending"))
+        PathMenu(pane: pane, kind: .sort)
+            .frame(width: 28, height: 28)
+            .toolHelp("Sort and Columns", detail: "Change sorting and visible columns")
+            .accessibilityValue(pane.sort.rawValue + (pane.asc ? ", ascending" : ", descending"))
     }
     private var moreMenu: some View {
-        Menu {
-            actions([.folder, .file, .group])
-            Divider()
-            if split {
-                actions([.up, .list, .grid, .columnsView, .galleryView, .switchPane, .compare])
-                Divider()
-            } else if inlineSearch {
-                actions([.list, .grid, .columnsView, .galleryView])
-                Divider()
-            }
-            actions([.pin, .jump, .copyPath, .console, .terminal, .reveal])
-            Divider()
-            actions([.photos, .slideshow])
-            Divider()
-            actions([.flat, .hidden, .viewOptions, .reload, .palette])
-        } label: {
-            MenuSymbol("ellipsis.circle", title: "More Actions", size: 16).frame(width: 26, height: 28)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().toolHelp(
-            "More Actions", detail: "Show more folder actions")
-    }
-    private func actions(_ list: [Action]) -> some View {
-        ForEach(list, id: \.self) { action in
-            if action == .hidden {
-                Toggle(
-                    "Show Hidden Files",
-                    isOn: Binding(
-                        get: { pane.hidden },
-                        set: { _ in
-                            pane.activate()
-                            w.toggleHidden()
-                        }))
-            } else {
-                Button {
-                    pane.activate()
-                    w.perform(action)
-                } label: {
-                    Label(w.label(action), systemImage: action.symbol)
-                }
-                .disabled(action == .group && pane.selection.isEmpty)
-            }
-        }
+        PathMenu(pane: pane, kind: .more)
+            .frame(width: 26, height: 28)
+            .toolHelp("More Actions", detail: "Show more folder actions")
     }
 }
 

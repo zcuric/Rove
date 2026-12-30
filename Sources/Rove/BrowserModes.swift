@@ -217,9 +217,7 @@ private struct AdjacentDirectory: View {
             let hidden = pane.hidden
             let first = pane.foldersFirst
             let work = Task.detached(priority: .userInitiated) { [folder] in
-                let result = try FileIndex().list(folder, hidden: hidden)
-                try Task.checkCancellation()
-                return NameSort.sorted(result, ascending: true, foldersFirst: first)
+                try FileIndex().list(folder, hidden: hidden, nameOrder: (true, first))
             }
             do {
                 let snapshot = try await withTaskCancellationHandler(
@@ -312,7 +310,7 @@ private struct AdjacentTable: NSViewRepresentable {
         weak var owner: Pane?
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            HighlightRow.reusable(in: tableView)
+            HighlightRow.reusable(in: tableView, active: false)
         }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard rows.indices.contains(row) else { return nil }

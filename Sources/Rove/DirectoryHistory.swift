@@ -187,8 +187,48 @@ final class DirectoryWatch: @unchecked Sendable {
     }
 
     private var snapshots = [Snapshot]()
-    private var preparation: DirectoryMonitor?
-    private var cancelPreparation: ((_ changed: Bool) -> Void)?
+    /// The inspector can disappear as soon as the user opens a folder.
+    /// Transfer the single reader on the main actor. Only a flag checked
+    /// between batches needs to cross to the worker.
+    @MainActor final class Preparation {
+        final class Intent: @unchecked Sendable {
+            private let lock = NSLock()
+            private var claimed = false
+            func claim() { lock.withLock { claimed = true } }
+            var opening: Bool { lock.withLock { claimed } }
+        }
+
+        typealias Result = (FolderPreview, [Entry]?, FolderInventory?)
+        let monitor: DirectoryMonitor
+        let key: Key
+        let index = FileIndex()
+        let intent = Intent()
+        var task: Task<Result, Error>?
+        var changed = false
+
+        init(_ url: URL, key: Key) {
+            monitor = DirectoryMonitor(url)
+            self.key = key
+        }
+
+        func invalidate() {
+            changed = true
+            task?.cancel()
+        }
+
+        func finishOpening() async -> Snapshot? {
+            guard let task else { return nil }
+            let result = await withTaskCancellationHandler(
+                operation: { try? await task.value }, onCancel: { task.cancel() })
+            guard !Task.isCancelled, !changed, !task.isCancelled,
+                let (_, listing, stats) = result, let rows = listing, let inventory = stats, monitor.reusable
+            else { return nil }
+            return Snapshot(
+                key: key, rows: rows, index: index, inventory: inventory, monitor: monitor, selection: [])
+        }
+    }
+
+    private var preparation: Preparation?
     private var pressure: DispatchSourceMemoryPressure?
     private let itemLimit: Int
     private let rowLimit: Int
@@ -214,7 +254,7 @@ final class DirectoryWatch: @unchecked Sendable {
     /// Any change during the read disqualifies it from history.
     func preview(
         _ entry: Entry, pane: Pane, retry: Bool = true,
-        using load: @escaping ReadPreview = { try $0.preparePreview($1, hidden: $2, limit: $3, nameOrder: $4) }
+        using load: ReadPreview? = nil
     ) async -> FolderPreview? {
         let url = entry.url
         let key = Key(pane, destination: url)
@@ -241,18 +281,24 @@ final class DirectoryWatch: @unchecked Sendable {
             return await withTaskCancellationHandler(operation: { try? await read.value }, onCancel: { read.cancel() })
         }
         if !isLocal || preparation != nil { return await sample() }
-        let monitor = DirectoryMonitor(url)
-        preparation = monitor
-        defer {
-            if preparation === monitor { stopPreparation() }
-        }
+        let pending = Preparation(url, key: key)
+        let monitor = pending.monitor
+        preparation = pending
+        defer { if preparation === pending { stopPreparation() } }
         await monitor.beginScan()
-        guard !Task.isCancelled, preparation === monitor else { return nil }
+        guard !Task.isCancelled, preparation === pending else { return nil }
         let limit = min(rowLimit, 60_000)
-        let index = FileIndex()
-        let read = Task.detached(priority: .utility) { () throws -> (FolderPreview, [Entry]?, FolderInventory?) in
+        let index = pending.index
+        let intent = pending.intent
+        let read = Task.detached(priority: .utility) { () throws -> Preparation.Result in
             let nameOrder: FileIndex.NameOrder? = key.order == .name ? (key.ascending, key.foldersFirst) : nil
-            let result = try await load(index, url, key.hidden, limit, nameOrder)
+            let result: (preview: FolderPreview, listing: [Entry]?)
+            if let load {
+                result = try await load(index, url, key.hidden, limit, nameOrder)
+            } else {
+                result = try index.preparePreview(
+                    url, hidden: key.hidden, limit: limit, nameOrder: nameOrder, opening: { intent.opening })
+            }
             guard let entries = result.listing else { return (result.preview, nil, nil) }
             try Task.checkCancellation()
             let sorted =
@@ -264,18 +310,20 @@ final class DirectoryWatch: @unchecked Sendable {
                 count: sorted.count, directBytes: result.preview.directBytes, sample: Array(sorted.prefix(8)))
             return (preview, sorted, inventory)
         }
-        var changed = false
-        cancelPreparation = { invalidated in
-            changed = invalidated
-            read.cancel()
-        }
-        monitor.onChange = { [weak self, weak monitor] _ in
-            if let self, self.preparation === monitor { self.stopPreparation(changed: true) }
+        pending.task = read
+        monitor.onChange = { [weak self, weak pending] _ in
+            if let self, let pending, self.preparation === pending { self.stopPreparation(changed: true) }
         }
         let result = await withTaskCancellationHandler(
-            operation: { try? await read.value }, onCancel: { read.cancel() })
+            operation: { try? await read.value },
+            onCancel: { [weak self, weak pending] in
+                Task { @MainActor in
+                    guard let self, let pending, self.preparation === pending else { return }
+                    self.stopPreparation()
+                }
+            })
         guard !Task.isCancelled else { return nil }
-        if changed {
+        if pending.changed {
             // A write can arrive between reading the last row and returning
             // to the main actor. Only restart for the same selected folder.
             // Under steady edits, fall back to a single uncached sample.
@@ -283,23 +331,31 @@ final class DirectoryWatch: @unchecked Sendable {
             if retry { return await preview(entry, pane: pane, retry: false, using: load) }
             return await sample()
         }
-        guard preparation === monitor, let (preview, rows, inventory) = result else { return nil }
+        guard preparation === pending, let (preview, rows, inventory) = result else { return nil }
         if let rows, let inventory, pane.firstSelected?.id == entry.id,
             Preferences.shared.preloadFolders
         {
             preparation = nil
-            cancelPreparation = nil
             _ = store(
                 Snapshot(key: key, rows: rows, index: index, inventory: inventory, monitor: monitor, selection: []))
         }
         return preview
     }
 
-    private func stopPreparation(changed: Bool = false) {
-        cancelPreparation?(changed)
-        cancelPreparation = nil
-        preparation?.onChange = nil
+    func claim(_ key: Key) -> Preparation? {
+        guard let pending = preparation, pending.key == key, Preferences.shared.preloadFolders,
+            pending.task?.isCancelled == false, pending.monitor.reusable
+        else { return nil }
         preparation = nil
+        pending.intent.claim()
+        return pending
+    }
+
+    private func stopPreparation(changed: Bool = false) {
+        guard let pending = preparation else { return }
+        preparation = nil
+        pending.monitor.onChange = nil
+        if changed { pending.invalidate() } else { pending.task?.cancel() }
     }
 
     func store(_ snapshot: Snapshot) -> Bool {
@@ -316,7 +372,7 @@ final class DirectoryWatch: @unchecked Sendable {
     }
 
     func take(_ key: Key) -> Snapshot? {
-        if preparation?.path == key.path { stopPreparation() }
+        if preparation?.key.path == key.path { stopPreparation() }
         guard let i = snapshots.firstIndex(where: { $0.key.path == key.path }) else { return nil }
         guard snapshots[i].key == key, snapshots[i].monitor.reusable else {
             discard(at: i)
@@ -328,7 +384,7 @@ final class DirectoryWatch: @unchecked Sendable {
     }
 
     func invalidate(_ path: String) {
-        if preparation?.path == path { stopPreparation(changed: true) }
+        if preparation?.key.path == path { stopPreparation(changed: true) }
         if let i = snapshots.firstIndex(where: { $0.key.path == path }) { discard(at: i) }
     }
     func purge() {
