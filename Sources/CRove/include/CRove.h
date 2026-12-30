@@ -30,6 +30,8 @@ void rove_name_order(RoveNameRow *rows, size_t count, const uint8_t *names, bool
 
 RoveIndex *rove_create(const char *root, bool hidden, bool recursive);
 void rove_destroy(RoveIndex *index);
+// Lexical only. Uncertain changes must still trigger a refresh.
+bool rove_can_affect_recursive_search(const char *path, const char *root, bool hidden);
 int rove_step(RoveIndex *index); // 1 more, 0 done, or negative errno
 uint32_t rove_count(const RoveIndex *index);
 uint32_t rove_skipped(const RoveIndex *index);

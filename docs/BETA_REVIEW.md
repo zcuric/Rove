@@ -41,6 +41,25 @@ In build 31, the same gestures worked on a horizontal tab, a vertical tab and th
 
 APFS supports exclusive rename. For filesystems that reject that operation, Rove coordinates the move with other cooperating clients and asks Foundation to reject existing names. A process that ignores coordination, hardware failure, and filesystem-specific behavior remain reasons to keep backups. A disk image measures filesystem behavior. Physical drive speed and reliability need separate hardware tests.
 
+## Searching while files change
+
+Build 34 keeps the first useful results in the toolbar search while a recursive scan finishes. Further typing keeps the old list visible until matching rows arrive. A pending Return belongs to the newest query. Stop discards it. A change to the selected file or a new match must still appear.
+
+We ran the same [window check](../script/verify_tags.swift) against the build 33 and 34 apps on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
+
+| Observation | Build 33 | Build 34 |
+| --- | ---: | ---: |
+| Background writes | 98 | 103 |
+| Sampled frames during editing | 158 | 193 |
+| Large changes in the sampled list area | 34 | 0 |
+| Large changes in the sampled inspector area | 34 | 0 |
+| Samples with the wrong selection | 203 of 323 | 0 of 348 |
+| Empty lists or lost search focus | 0 | 0 |
+
+A large change affected at least 8% of the sampled pixels between adjacent frames. The selection counts describe observations rather than distinct actions. The test samples part of a single window, so it can miss other changes. The separate `--subfolders` mode inserts a new matching track and checks that it appears without losing the selection. The `--shortcuts` mode checks macOS tag metadata, Undo, Quick Open, capital P and Space.
+
+The [indexed filename test](../benchmarks/SPOTLIGHT.md) measures the Mac-wide picker separately. Opening the toolbar’s local search never requires a system-wide query.
+
 ## Working at speed
 
 A comparison with Rex suggested a useful test of attention to detail. After splitting a tab, zooming a pane and returning to the split, did the same pane, scroll position and selection survive? In Rove, **⌃W**, then **Z** toggles the active pane. Both views stay mounted. Transfers to the unseen pane are disabled.

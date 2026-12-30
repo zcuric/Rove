@@ -157,74 +157,229 @@ struct ConnectDialog: View {
     }
 }
 
+/// Keep only per-tag counts for the original selection. Staged changes never
+/// write files and a favorite name is always one tag, even if it contains commas.
+struct TagEdits: Sendable {
+    let itemCount: Int
+    private var counts = [String: Int]()
+    private var existing = [String]()
+    private(set) var additions = [String: String]()
+    private(set) var removals = [String: String]()
+
+    init(itemCount: Int, tagsAt: (Int) throws -> [String]) rethrows {
+        self.itemCount = itemCount
+        for index in 0..<itemCount {
+            var seen = Set<String>()
+            for name in try tagsAt(index) {
+                let key = FinderTag.key(name)
+                guard seen.insert(key).inserted else { continue }
+                if counts[key] == nil { existing.append(name) }
+                counts[key, default: 0] += 1
+            }
+        }
+        existing.sort { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var changed: Bool { !additions.isEmpty || !removals.isEmpty }
+    var names: [String] {
+        if additions.isEmpty { return existing }
+        return additions.values.filter { count($0) == 0 }.sorted() + existing
+    }
+
+    func count(_ name: String) -> Int { counts[FinderTag.key(name)] ?? 0 }
+
+    func selectedCount(_ name: String) -> Int {
+        let key = FinderTag.key(name)
+        if additions[key] != nil { return itemCount }
+        if removals[key] != nil { return 0 }
+        return counts[key] ?? 0
+    }
+
+    mutating func toggle(_ name: String) {
+        set(name, selected: selectedCount(name) != itemCount)
+    }
+
+    mutating func set(_ name: String, selected: Bool) {
+        let key = FinderTag.key(name)
+        let original = counts[key] ?? 0
+        additions[key] = selected && original < itemCount ? name : nil
+        removals[key] = !selected && original > 0 ? name : nil
+    }
+
+    mutating func restore(_ name: String) {
+        let key = FinderTag.key(name)
+        additions[key] = nil
+        removals[key] = nil
+    }
+
+    func includingDraft(_ draft: String) -> Self? {
+        var result = self
+        for part in draft.split(separator: ",") {
+            guard !part.contains(where: \.isNewline) else { return nil }
+            let name = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { continue }
+            guard FinderTag.isValid(name) else { return nil }
+            if result.selectedCount(name) != itemCount { result.set(name, selected: true) }
+        }
+        return result
+    }
+}
+
 struct TagEditor: View {
     let w: Workspace
     let items: [Entry]
     @State private var draft = ""
-    @State private var existing = [String: Int]()
-    @State private var removals = Set<String>()
-    @State private var loading = true
+    @State private var edits: TagEdits?
     @State private var failure: String?
     @FocusState private var focus: Bool
-    private var additions: [String] {
-        draft.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        let pending = edits?.includingDraft(draft)
+        VStack(alignment: .leading, spacing: 12) {
             Label("Edit Finder Tags", systemImage: "tag").font(.title3.bold())
             Text(items.count == 1 ? items[0].name : "\(items.count) selected items")
                 .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-            TextField("Add tags, separated by commas", text: $draft).controlSize(.large).focused($focus)
-            if loading { ProgressView().controlSize(.small) }
-            if let failure { Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
-            if !existing.isEmpty {
-                Text("Existing tags").font(.headline)
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(existing.keys.sorted(), id: \.self) { tag in
-                            let removed = removals.contains(tag)
-                            HStack {
-                                Image(systemName: "tag").foregroundStyle(.secondary)
-                                Text(tag).strikethrough(removed)
-                                if items.count > 1 { Text("\(existing[tag] ?? 0) items").foregroundStyle(.secondary) }
-                                Spacer()
-                                Button(removed ? "Keep" : "Remove") {
-                                    if removed { removals.remove(tag) } else { removals.insert(tag) }
-                                }.buttonStyle(.borderless)
-                            }.frame(height: 25)
-                        }
-                    }
-                }.frame(height: min(174, CGFloat(existing.count) * 29))
+            if let edits {
+                favorites(pending ?? edits).disabled(pending == nil)
+            }
+            TextField("Add tags, separated by commas", text: $draft)
+                .controlSize(.large).focused($focus).accessibilityIdentifier("tag-editor.input")
+                .help("To add a name containing a comma, choose it from Favorites.")
+            if let failure {
+                Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            } else if let edits {
+                if let pending {
+                    rows(pending)
+                } else {
+                    Text("Use a single-line name up to 255 bytes. The name * is reserved for search.")
+                        .foregroundStyle(.red)
+                    rows(edits).disabled(true)
+                }
+            } else {
+                ProgressView("Reading tags…").controlSize(.small)
             }
             HStack {
                 Spacer()
                 Button("Cancel") { w.dialog = nil }.keyboardShortcut(.cancelAction)
                 Button("Apply") {
-                    let change = FileAction.tags(items.map(\.url), adding: additions, removing: Array(removals))
+                    guard let pending, pending.changed else { return }
+                    let change = FileAction.tags(
+                        items.map(\.url), adding: Array(pending.additions.values),
+                        removing: Array(pending.removals.values))
                     w.dialog = nil
                     w.run(change, "Updating tags")
-                }.keyboardShortcut(.defaultAction).disabled(
-                    loading || failure != nil || (removals.isEmpty && additions.isEmpty))
+                }.keyboardShortcut(.defaultAction).disabled(pending?.changed != true)
+                    .accessibilityIdentifier("tag-editor.apply")
             }
-        }.frame(width: 410).padding(22)
-            .task {
-                focus = true
-                let lookup = Task.detached(priority: .userInitiated) { [items] in
-                    var result = [String: Int]()
-                    for entry in items {
-                        try Task.checkCancellation()
-                        let values = try entry.url.resourceValues(forKeys: [.tagNamesKey])
-                        for tag in values.tagNames ?? [] { result[tag, default: 0] += 1 }
-                    }
-                    return result
+        }.frame(width: 472).padding(22).task { await load() }
+    }
+
+    private func favorites(_ pending: TagEdits) -> some View {
+        let names = w.preferences.favoriteTags
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: min(4, names.count))
+        let lines = (names.count + 3) / 4
+        return VStack(alignment: .leading, spacing: 6) {
+            if !names.isEmpty {
+                Text("Favorites").font(.headline)
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 6) {
+                        ForEach(Array(names.enumerated()), id: \.element) { index, name in
+                            favorite(name, index: index, pending: pending)
+                        }
+                    }.padding(2)
+                }.frame(height: CGFloat(min(lines, 3) * 32))
+            }
+        }
+    }
+
+    private func favorite(_ name: String, index: Int, pending: TagEdits) -> some View {
+        let count = pending.selectedCount(name)
+        let selected = count == items.count
+        let status = selected ? "On all items" : count == 0 ? "Not applied" : "On \(count) of \(items.count) items"
+        let action = selected ? "Remove" : "Add"
+        let hint = index < 7 ? "\n⌃\(index + 1) toggles this tag in the browser." : ""
+        return Button {
+            var next = pending
+            next.toggle(name)
+            edits = next
+            draft = ""
+        } label: {
+            HStack(spacing: 5) {
+                swatch(name)
+                Text(name).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if count > 0 {
+                    Image(systemName: selected ? "checkmark" : "minus").font(.caption.bold())
                 }
-                do {
-                    existing = try await withTaskCancellationHandler(
-                        operation: { try await lookup.value },
-                        onCancel: { lookup.cancel() })
-                } catch { failure = error.localizedDescription }
-                loading = false
+            }.frame(maxWidth: .infinity)
+        }.buttonStyle(.bordered)
+            .help("\(action) “\(name)” \(selected ? "from" : "to") the selection.\(hint)")
+            .accessibilityLabel(name).accessibilityValue(status)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("tag-editor.favorite.\(index + 1)")
+    }
+
+    @ViewBuilder private func swatch(_ name: String) -> some View {
+        if let color = SystemTags.shared.colors[FinderTag.key(name)] {
+            Circle().fill(Color(nsColor: color))
+                .overlay(Circle().strokeBorder(.primary.opacity(0.2), lineWidth: 0.5))
+                .frame(width: 11, height: 11)
+        } else {
+            Image(systemName: "tag").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func rows(_ pending: TagEdits) -> some View {
+        let names = pending.names
+        return VStack(alignment: .leading, spacing: 6) {
+            if !names.isEmpty {
+                Text("Tags").font(.headline)
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(names, id: \.self) { name in
+                            let key = FinderTag.key(name)
+                            let removed = pending.removals[key] != nil
+                            let added = pending.additions[key] != nil
+                            let count = pending.count(name)
+                            HStack {
+                                swatch(name)
+                                Text(name).lineLimit(1).truncationMode(.middle).strikethrough(removed)
+                                Spacer()
+                                if added || removed {
+                                    Text(added ? "Adding" : "Removing").foregroundStyle(.secondary)
+                                } else if items.count > 1 {
+                                    Text("\(count) of \(items.count)").foregroundStyle(.secondary)
+                                }
+                                Button(added || removed ? "Undo" : "Remove") {
+                                    var next = pending
+                                    if added || removed { next.restore(name) } else { next.set(name, selected: false) }
+                                    edits = next
+                                    draft = ""
+                                }.buttonStyle(.borderless)
+                                    .accessibilityLabel(added || removed ? "Undo change to \(name)" : "Remove \(name)")
+                            }.frame(height: 25).help(name)
+                        }
+                    }
+                }.frame(height: CGFloat(min(6, names.count) * 29))
             }
+        }
+    }
+
+    private func load() async {
+        focus = true
+        let lookup = Task.detached(priority: .userInitiated) { [items] in
+            try TagEdits(itemCount: items.count) { index in
+                try Task.checkCancellation()
+                return try items[index].url.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+            }
+        }
+        do {
+            let result = try await withTaskCancellationHandler(
+                operation: { try await lookup.value }, onCancel: { lookup.cancel() })
+            if !Task.isCancelled { edits = result }
+        } catch {
+            if !Task.isCancelled { failure = error.localizedDescription }
+        }
     }
 }
 

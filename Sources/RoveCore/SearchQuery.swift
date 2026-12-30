@@ -58,7 +58,7 @@ public enum AudioFormat: Sendable {
 /// user can still search for a colon in a name without escaping it.
 final class SearchQuery {
     let handle: OpaquePointer
-    private(set) var tags = [(name: String, excluding: Bool)]()
+    private(set) var tags = [(name: String, excluding: Bool, any: Bool)]()
     private(set) var contents = [String]()
     var skipped = 0
 
@@ -113,10 +113,13 @@ final class SearchQuery {
                 contents.append(SearchSyntax.unquoted(String(word.dropFirst(5))).lowercased())
                 continue
             }
-            if !quoted && lower.hasPrefix("tag:") && lower.count > 4 {
-                let value = SearchSyntax.unquoted(String(word.dropFirst(negative ? 5 : 4)))
-                tags.append((value.lowercased(), negative))
-                continue
+            if !quoted && !word.hasPrefix("-\"") && lower.hasPrefix("tag:") {
+                let expression = String(word.dropFirst(negative ? 5 : 4))
+                let value = SearchSyntax.unquoted(expression)
+                if !value.isEmpty {
+                    tags.append((FinderTag.key(value), negative, expression == "*"))
+                    continue
+                }
             }
             if !quoted && lower.hasPrefix("ext:") {
                 let extensions = lower.dropFirst(4).split(separator: ",").map {

@@ -211,6 +211,7 @@ final class NameCell: NSTableCellView {
     private var folder: Entry?
     private var indent: CGFloat = 0
     private var request: Task<Void, Never>?
+    private let tags = TagIndicator()
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
@@ -222,6 +223,7 @@ final class NameCell: NSTableCellView {
     override func prepareForReuse() {
         request?.cancel()
         request = nil
+        tags.unbind()
         super.prepareForReuse()
     }
     deinit { request?.cancel() }
@@ -304,9 +306,9 @@ final class NameCell: NSTableCellView {
         let detail = search ? excerpt ?? sharedParent ?? url.deletingLastPathComponent().compactPath : ""
         hasPath = search && (sharedParent == nil || excerpt != nil)
         path.stringValue = hasPath ? detail : ""
-        toolTip = url.compactPath
         setAccessibilityLabel(item.name)
-        setAccessibilityValue(search ? item.name + " " + detail : item.name)
+        tags.bind(
+            item, to: self, tooltip: url.compactPath, accessibility: search ? item.name + " " + detail : item.name)
         if expandButton != nil || disclosure != nil { needsLayout = true }
         needsDisplay = true
     }
@@ -318,6 +320,7 @@ final class NameCell: NSTableCellView {
         disclosure?.frame = NSRect(x: bounds.width - 21, y: mid - 7, width: 10, height: 14)
     }
     override func draw(_ dirtyRect: NSRect) {
+        tags.willDraw()
         // The list draws cells into a shared layer. A translucent NSView
         // can disappear there. Dim only the icon and text being painted.
         let context = hiddenFile ? NSGraphicsContext.current?.cgContext : nil
@@ -337,10 +340,13 @@ final class NameCell: NSTableCellView {
             icon.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
         let trailing: CGFloat = disclosure?.isHidden == false ? 75 : 58
-        name.draw(
-            withFrame: NSRect(
-                x: 46 + offset, y: mid - 9 + (hasPath ? 8 : 0),
-                width: max(0, bounds.width - trailing - offset + 4), height: 18), in: self)
+        var frame = NSRect(
+            x: 46 + offset, y: mid - 9 + (hasPath ? 8 : 0),
+            width: max(0, bounds.width - trailing - offset + 4), height: 18)
+        if let mark = tags.mark {
+            frame.size.width -= mark.draw(right: frame.maxX, y: frame.midY, available: frame.width - 26)
+        }
+        name.draw(withFrame: frame, in: self)
         if hasPath {
             path.draw(withFrame: NSRect(x: 46, y: mid - 17, width: max(0, bounds.width - 54), height: 16), in: self)
         }

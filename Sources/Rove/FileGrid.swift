@@ -4,6 +4,7 @@ import SwiftUI
 private final class TileView: NSView {
     let icon = NSImageView()
     let title = NSTextField(wrappingLabelWithString: "")
+    let tags = TagIndicator()
     var activeSelection = true {
         didSet { if selected && activeSelection != oldValue { needsDisplay = true } }
     }
@@ -31,14 +32,21 @@ private final class TileView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard selected || dropTarget else { return }
-        let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
-        (activeSelection || dropTarget ? NSColor.selection : .secondarySelection).setFill()
-        box.fill()
-        if dropTarget || (activeSelection && FileColors.palette(effectiveAppearance).increased) {
-            NSColor.accent.setStroke()
-            box.lineWidth = 2
-            box.stroke()
+        tags.willDraw()
+        if selected || dropTarget {
+            let box = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
+            (activeSelection || dropTarget ? NSColor.selection : .secondarySelection).setFill()
+            box.fill()
+            if dropTarget || (activeSelection && FileColors.palette(effectiveAppearance).increased) {
+                NSColor.accent.setStroke()
+                box.lineWidth = 2
+                box.stroke()
+            }
+        }
+        // The icon has a 13-point gutter on each side. Stay clear of its
+        // image, the selection border and the two-line title underneath.
+        if let mark = tags.mark, bounds.maxX - icon.frame.maxX >= 12 {
+            mark.draw(right: bounds.maxX - 3, y: icon.frame.maxY - 5, available: icon.frame.height, vertical: true)
         }
     }
 }
@@ -64,11 +72,12 @@ private final class GridItem: NSCollectionViewItem {
     }
 
     func display(_ entry: Entry, size: CGFloat) {
-        view.toolTip = entry.url.compactPath
+        request?.cancel()
+        request = nil
         view.setAccessibilityLabel(entry.name)
+        (view as? TileView)?.tags.bind(entry, to: view, tooltip: entry.url.compactPath, accessibility: entry.name)
         textField?.stringValue = entry.label(hideExtensions: Preferences.shared.hideExtensions)
         highlight()
-        cancel()
         // Keep the selection and drop highlight at full opacity.
         imageView?.alphaValue = entry.isHidden ? 0.76 : 1
         textField?.textColor = entry.isHidden ? NSColor.ink.withAlphaComponent(0.76) : .ink
@@ -88,6 +97,7 @@ private final class GridItem: NSCollectionViewItem {
     func cancel() {
         request?.cancel()
         request = nil
+        (view as? TileView)?.tags.unbind()
     }
 
     override func prepareForReuse() {
@@ -341,8 +351,8 @@ struct FileGrid: NSViewRepresentable {
                     NSSize(width: max(content, scroll.contentSize.width), height: max(114, scroll.contentSize.height)))
             }
         }
-        if grid.selectionIndexes != pane.selection {
-            grid.selectionIndexes = pane.selection
+        if grid.selectionIndexes != pane.selectedRows {
+            grid.selectionIndexes = pane.selectedRows
         }
         if c.reset != pane.scrollReset {
             c.reset = pane.scrollReset

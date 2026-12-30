@@ -33,6 +33,11 @@ extension FileAction {
             let count = if case .move = self { result.relocations.count } else { result.selection.count }
             let name = count == 1 ? "1 item" : "\(count.formatted()) items"
             return "\(verb) \(name) to \(folder.displayName)"
+        case .tags, .toggleTag, .clearTags:
+            let count = result.selection.count
+            let items = count == 1 ? "1 item" : "\(count.formatted()) items"
+            if case .clearTags = self { return "Removed tags from " + items }
+            return "Updated tags on " + items
         case .aliases(let files, let folder):
             let result = files.count == 1 ? "Created alias" : "Created \(files.count.formatted()) aliases"
             return folder.map { result + " in " + $0.displayName } ?? result

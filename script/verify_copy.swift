@@ -457,12 +457,17 @@ func inputCounts() -> [UInt32] {
             }
         }
         try await key(35, window, flags: [.maskCommand, .maskShift], text: "P")
-        try await Task.sleep(for: .milliseconds(450))
-        try check(window)
-        guard tables(window).contains(where: { focused($0) && rows($0, kAXSelectedRowsAttribute) == [aac] }) else {
-            throw Failure.wrongSelection
+        try await wait("⇧⌘P focused the command palette") {
+            guard let field = element(ax, kAXFocusedUIElementAttribute), role(field) == kAXTextFieldRole
+            else { return false }
+            return attr(field, kAXDescriptionAttribute) as? String == "Search commands, tabs and files"
+                || attr(field, kAXPlaceholderValueAttribute) as? String == "Search commands, tabs and files"
         }
-        print("Shift-P typed P. ⇧⌘P left the audio selection in the list.")
+        try await key(53, window)
+        try await wait("Escape restored the selected track") {
+            tables(window).contains { focused($0) && rows($0, kAXSelectedRowsAttribute) == [aac] }
+        }
+        print("Shift-P typed P. ⇧⌘P opened commands and Escape restored the selected track.")
         try await key(49, window)
         func panel() -> AXUIElement? { windows.first { !CFEqual($0, window) && title($0) == "Quick Look" } }
         try await wait("Space opened Quick Look") {

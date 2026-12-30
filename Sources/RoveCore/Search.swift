@@ -39,6 +39,14 @@ public final class FileIndex: @unchecked Sendable {
 
     public init() {}
 
+    /// An event matters if its path or its immediate parent could be a result.
+    /// Compare logical paths without stat calls, resolving aliases or guessing
+    /// volume case sensitivity. Unknown spellings conservatively trigger a scan.
+    public static func canAffectRecursiveSearch(_ path: String, root: String, hidden: Bool) -> Bool {
+        guard !path.utf8.contains(0), !root.utf8.contains(0) else { return true }
+        return rove_can_affect_recursive_search(path, root, hidden)
+    }
+
     /// Only small directories need a full sort for the eight inspector links.
     /// In large ones we count everything and materialize just the visible names.
     public static func preview(_ root: URL, hidden: Bool) throws -> FolderPreview {
@@ -155,13 +163,13 @@ public final class FileIndex: @unchecked Sendable {
     /// task. A cancelled cursor is resumable by a later query of the same scope.
     public func search(
         _ root: URL, query: String, hidden: Bool, recursive: Bool, limit: Int = FileIndex.resultLimit,
-        progress: @escaping @Sendable (SearchSnapshot) -> Void
+        reportProgress: Bool = true, progress: @escaping @Sendable (SearchSnapshot) -> Void
     ) throws -> SearchSnapshot {
         try Task.checkCancellation()
         let limit = min(Self.resultLimit, max(1, limit))
         return try scan(
             root, compiled: SearchQuery(query, limit: limit), hidden: hidden, recursive: recursive,
-            paths: false, limit: limit, progress: progress)
+            paths: false, limit: limit, reportProgress: reportProgress, progress: progress)
     }
 
     /// A small, finished directory can answer a plain name edit before the
@@ -193,18 +201,18 @@ public final class FileIndex: @unchecked Sendable {
     /// Only a subfolder lookup can match the path above a filename.
     public func quickOpen(
         _ root: URL, query: QuickOpenQuery, hidden: Bool, recursive: Bool = false, limit: Int = 200,
-        progress: @escaping @Sendable (SearchSnapshot) -> Void = { _ in }
+        reportProgress: Bool = true, progress: @escaping @Sendable (SearchSnapshot) -> Void = { _ in }
     ) throws -> SearchSnapshot {
         try Task.checkCancellation()
         let limit = min(Self.resultLimit, max(1, limit))
         return try scan(
             root, compiled: SearchQuery(query, limit: limit, recursive: recursive), hidden: hidden,
-            recursive: recursive, paths: recursive, limit: limit, progress: progress)
+            recursive: recursive, paths: recursive, limit: limit, reportProgress: reportProgress, progress: progress)
     }
 
     private func scan(
         _ root: URL, compiled: SearchQuery, hidden: Bool, recursive: Bool, paths: Bool, limit: Int,
-        progress: @escaping @Sendable (SearchSnapshot) -> Void
+        reportProgress: Bool = true, progress: @escaping @Sendable (SearchSnapshot) -> Void
     ) throws -> SearchSnapshot {
         try Task.checkCancellation()
         let current = folder(root, hidden: hidden)
@@ -253,7 +261,7 @@ public final class FileIndex: @unchecked Sendable {
                         }
                         evaluated = high
                     }
-                    if ContinuousClock.now >= nextReport {
+                    if reportProgress && ContinuousClock.now >= nextReport {
                         progress(
                             try cursor.snapshot(compiled, scanned: evaluated, limit: min(limit, 256), capacity: limit))
                         try Task.checkCancellation()
@@ -560,7 +568,7 @@ private final class FilePredicate {
                 url = URL(fileURLWithPath: String(cString: path), isDirectory: metadata.directory)
             }
             do {
-                tags = try (url.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []).map { $0.lowercased() }
+                tags = try (url.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []).map(FinderTag.key)
                 if tags.isEmpty {
                     cursor.untagged.insert(Int(row))
                 } else if cursor.tagsByRow.count < 50_000 {
@@ -572,7 +580,7 @@ private final class FilePredicate {
             }
         }
         return query.tags.allSatisfy { term in
-            let includes = term.name == "*" ? !tags.isEmpty : tags.contains(term.name)
+            let includes = term.any ? !tags.isEmpty : tags.contains(term.name)
             return includes != term.excluding
         }
     }

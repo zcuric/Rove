@@ -577,8 +577,12 @@ final class Workspace {
                 onSuccess?()
                 library.sizes.didCommit(result)
                 library.history.purge()
-                if result.relocations.isEmpty {
-                    refresh(targets: result.selection, startingSelections: selections)
+                if result.editedTags {
+                    // A tag change doesn't create or move a file. Each pane
+                    // keeps its own selection, including on Undo and Redo.
+                    refreshTags(result.selection)
+                } else if result.relocations.isEmpty {
+                    if result.didChange { refresh(targets: result.selection, startingSelections: selections) }
                 } else {
                     library.follow(result.relocations)
                     for browser in library.browsers.allObjects {
@@ -610,6 +614,22 @@ final class Workspace {
         }
         if canCancel { runningTransfer = job }
     }
+    private func refreshTags(_ urls: [URL]) {
+        TagBadges.shared.invalidate(paths: urls.map(\.path))
+        let folders = Set(urls.map { $0.deletingLastPathComponent().path })
+        for browser in library.browsers.allObjects {
+            for p in browser.tabs.flatMap(\.panes) {
+                let root = p.root.path
+                let prefix = root == "/" ? "/" : root + "/"
+                guard
+                    folders.contains(root) || !p.expanded.isDisjoint(with: folders)
+                        || (p.recursive && folders.contains(where: { $0.hasPrefix(prefix) }))
+                else { continue }
+                p.refresh()
+            }
+        }
+    }
+
     private func updateClosedTabs(_ moves: FileRelocations) {
         var saved = closed
         var changed = false

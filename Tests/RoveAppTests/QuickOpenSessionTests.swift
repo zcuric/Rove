@@ -143,6 +143,65 @@ final class QuickOpenSessionTests: XCTestCase {
         XCTAssertEqual(p.firstSelected?.name, "Field.md")
     }
 
+    @MainActor func testTabAndBacktabCycleTheThreeScopesWithoutChangingThePane() async throws {
+        let w = try await start()
+        let p = w.pane
+        let palette = w.palette
+        defer {
+            palette.dismiss()
+            p.leave()
+        }
+        palette.show(.quickOpen)
+        let field = NSTextField()
+        let editor = NSTextView()
+        XCTAssertEqual(palette.picker?.scope, .here)
+        for expected in [QuickOpenSession.Scope.subfolders, .mac, .here] {
+            XCTAssertTrue(palette.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:))))
+            try await eventually { palette.picker?.loading == false }
+            XCTAssertEqual(palette.picker?.scope, expected)
+        }
+        for expected in [QuickOpenSession.Scope.mac, .subfolders, .here] {
+            XCTAssertTrue(
+                palette.control(field, textView: editor, doCommandBy: #selector(NSResponder.insertBacktab(_:))))
+            try await eventually { palette.picker?.loading == false }
+            XCTAssertEqual(palette.picker?.scope, expected)
+        }
+        palette.dismiss()
+        p.query = "Field"
+        try await eventually { !p.loading }
+        w.perform(.searchMac)
+        XCTAssertEqual(palette.picker?.scope, .mac)
+        XCTAssertEqual(palette.picker?.query.text, "Field")
+        palette.dismiss()
+        XCTAssertFalse(p.recursive)
+        XCTAssertEqual(p.root, root)
+        XCTAssertEqual(p.query, "Field")
+        XCTAssertEqual(p.firstSelected?.name, "Field.md")
+    }
+
+    @MainActor func testReturnDuringBackgroundRefreshRevealsDisplayedFile() async throws {
+        let w = try await start()
+        let p = w.pane
+        let palette = w.palette
+        defer {
+            palette.dismiss()
+            p.leave()
+        }
+        palette.show(.quickOpen, query: "first", scope: .subfolders)
+        try await eventually { palette.picker?.loading == false && palette.results.count == 2 }
+        XCTAssertEqual(palette.results[palette.selectedRow].hint, "")
+        let picker = try XCTUnwrap(palette.picker)
+        p.index.invalidateSubfolders()
+        picker.search("first", refresh: true)
+        XCTAssertTrue(picker.loading)
+        XCTAssertTrue(picker.ready)
+        palette.choose(palette.selectedRow, action: .reveal)
+        XCTAssertFalse(palette.visible)
+        XCTAssertNil(picker.pendingAction)
+        XCTAssertEqual(p.root, root)
+        XCTAssertEqual(p.firstSelected?.id, root.appendingPathComponent("First.md").path)
+    }
+
     @MainActor func testTabChangesScopeAndPendingReturnRevealsLatestHit() async throws {
         let w = try await start()
         let p = w.pane
@@ -224,7 +283,7 @@ final class QuickOpenSessionTests: XCTestCase {
         try await eventually { picker.ready }
         XCTAssertFalse(picker.recursive)
         XCTAssertEqual(palette.results.count, 1)
-        picker.search("first", subfolders: true)
+        picker.search("first", scope: .subfolders)
         palette.filter("src/first")
         palette.filter("first")
         try await eventually { picker.ready }
@@ -242,7 +301,7 @@ final class QuickOpenSessionTests: XCTestCase {
         try await eventually { palette.picker?.loading == false }
         XCTAssertEqual(palette.results.map(\.title), ["QuickOpen.swift"])
         let picker = try XCTUnwrap(palette.picker)
-        picker.search("first", subfolders: false)
+        picker.search("first", scope: .here)
         try await eventually { !picker.loading }
         palette.dismiss()
         try Data().write(to: source.appendingPathComponent("QuickOption.swift"))
@@ -273,7 +332,7 @@ final class QuickOpenSessionTests: XCTestCase {
         try Data().write(to: nested.appendingPathComponent("A.wav"))
         p.index.invalidateSubfolders()
         p.indexChanged?(true)
-        try await eventually { palette.picker?.loading == false }
+        try await eventually { palette.picker?.loading == false && palette.results.count == 3 }
         XCTAssertEqual(palette.results.count, 3)
         XCTAssertEqual(palette.results[palette.selectedRow].title, chosen)
         palette.dismiss()

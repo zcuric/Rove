@@ -284,8 +284,8 @@ struct Footer: View {
                 }
             } else {
                 if !p.hasNoRows && p.progressVisible { ProgressView().controlSize(.small) }
-                if !p.selection.isEmpty {
-                    Text("\(p.selection.count) selected").foregroundStyle(Color.tint)
+                if !p.selectedRows.isEmpty {
+                    Text("\(p.selectedRows.count) selected").foregroundStyle(Color.tint)
                     dot
                 }
                 if p.searching {

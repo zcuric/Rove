@@ -10,13 +10,22 @@ final class DirectoryWatch: @unchecked Sendable {
     private let source: DispatchSourceFileSystemObject
     private let descriptor: Int32
 
-    private init?(_ path: String, onChange: @escaping @MainActor @Sendable () -> Void) {
+    private init?(
+        _ path: String, onReplacement: (@MainActor @Sendable () -> Void)?,
+        onChange: @escaping @MainActor @Sendable () -> Void
+    ) {
         let fd = open(path, O_EVTONLY | O_CLOEXEC | O_DIRECTORY)
         guard fd >= 0 else { return nil }
         descriptor = fd
         source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd, eventMask: [.write, .rename, .delete, .revoke], queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { onChange() } }
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            let replaced = !self.source.data.isDisjoint(with: [.rename, .delete, .revoke])
+            MainActor.assumeIsolated {
+                if replaced, let onReplacement { onReplacement() } else { onChange() }
+            }
+        }
         source.setCancelHandler { close(fd) }
         source.resume()
     }
@@ -36,6 +45,7 @@ final class DirectoryWatch: @unchecked Sendable {
     static func connect(
         _ path: String, using current: DirectoryWatch? = nil, stamp: Bool = false,
         on queue: DispatchQueue = .global(qos: .userInitiated),
+        onReplacement: (@MainActor @Sendable () -> Void)? = nil,
         onChange: @escaping @MainActor @Sendable () -> Void
     ) async -> Connection {
         if current != nil && !stamp { return (current, nil) }
@@ -45,7 +55,7 @@ final class DirectoryWatch: @unchecked Sendable {
                     result.resume(returning: (current, match))
                     return
                 }
-                let watch = DirectoryWatch(path, onChange: onChange)
+                let watch = DirectoryWatch(path, onReplacement: onReplacement, onChange: onChange)
                 result.resume(returning: (watch, stamp ? watch?.verifiedStamp(path) : nil))
             }
         }
@@ -90,8 +100,24 @@ final class DirectoryWatch: @unchecked Sendable {
     init(_ url: URL, queue: DispatchQueue = .global(qos: .userInitiated)) {
         self.queue = queue
         path = url.path
+        watchTree(url)
+    }
+
+    private func watchTree(_ url: URL) {
         events = TreeWatch(url) { [weak self] paths in self?.onChange?(paths) }
     }
+
+    private func rootReplaced() {
+        // A descriptor follows the original inode, even if a different
+        // directory already occupies its path. Reject late scan completions.
+        generation &+= 1
+        pending = nil
+        descriptor = nil
+        stamp = nil
+        watchTree(URL(fileURLWithPath: path, isDirectory: true))
+        onChange?(nil)
+    }
+
     /// Mounted volumes and network providers can block on a synchronous
     /// stat. Leave their navigation to the normal background reader.
     nonisolated static func canCache(_ path: String) -> Bool {
@@ -118,8 +144,9 @@ final class DirectoryWatch: @unchecked Sendable {
             pending
             ?? Task.detached(priority: .userInitiated) { [path, descriptor, queue, weak self] in
                 await DirectoryWatch.connect(
-                    path, using: descriptor, stamp: Self.canCache(path), on: queue
-                ) { [weak self] in self?.onChange?(nil) }
+                    path, using: descriptor, stamp: Self.canCache(path), on: queue,
+                    onReplacement: { [weak self] in self?.rootReplaced() }
+                ) { [weak self] in self?.onChange?([path]) }
             }
         pending = opening
         return Scan(connection: opening) { [weak self] ready in
@@ -288,8 +315,18 @@ final class DirectoryWatch: @unchecked Sendable {
         let monitor = pending.monitor
         preparation = pending
         defer { if preparation === pending { stopPreparation() } }
+        // A parent watcher can invalidate this folder while the descriptor
+        // is opening, before a read task exists. Treat it exactly like a
+        // change during the read, without reviving an abandoned selection.
+        func updatedPreview() async -> FolderPreview? {
+            guard !Task.isCancelled, pending.changed, pane.firstSelected?.id == entry.id,
+                key == Key(pane, destination: url)
+            else { return nil }
+            if retry { return await preview(entry, pane: pane, retry: false, using: load) }
+            return await sample()
+        }
         await monitor.beginScan()
-        guard !Task.isCancelled, preparation === pending else { return nil }
+        guard !Task.isCancelled, preparation === pending else { return await updatedPreview() }
         let limit = min(rowLimit, 60_000)
         let index = pending.index
         let intent = pending.intent
@@ -326,14 +363,7 @@ final class DirectoryWatch: @unchecked Sendable {
                 }
             })
         guard !Task.isCancelled else { return nil }
-        if pending.changed {
-            // A write can arrive between reading the last row and returning
-            // to the main actor. Only restart for the same selected folder.
-            // Under steady edits, fall back to a single uncached sample.
-            guard pane.firstSelected?.id == entry.id, key == Key(pane, destination: url) else { return nil }
-            if retry { return await preview(entry, pane: pane, retry: false, using: load) }
-            return await sample()
-        }
+        if pending.changed { return await updatedPreview() }
         guard preparation === pending, let (preview, rows, inventory) = result else { return nil }
         if let rows, let inventory, pane.firstSelected?.id == entry.id,
             Preferences.shared.preloadFolders

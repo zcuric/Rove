@@ -352,7 +352,10 @@ final class WindowTests: XCTestCase {
         XCTAssertEqual(w.palette.selectedRow, 0)
         try await shot("03-quick-open")
         pickerEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
-        try await eventually { w.palette.picker?.ready == true && w.palette.picker?.recursive == false }
+        try await eventually { w.palette.picker?.ready == true && w.palette.picker?.scope == .mac }
+        XCTAssertTrue(w.palette.results.isEmpty)
+        pickerEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        try await eventually { w.palette.picker?.ready == true && w.palette.picker?.scope == .here }
         XCTAssertTrue(w.palette.results.isEmpty)
         pickerEditor.doCommand(by: #selector(NSResponder.insertTab(_:)))
         try await eventually { w.palette.picker?.ready == true && w.palette.results.count == 12 }

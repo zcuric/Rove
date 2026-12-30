@@ -130,21 +130,32 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
                 return true
             }
         }
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "k" {
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if (flags == .command && key == "k")
+            || (flags == [.command, .shift] && key == "p" && !w.preferences.finderKeys && !w.terminalFocused)
+        {
             if !event.isARepeat { w.palette.toggleFromKeyboard(event) }
+            return true
+        }
+        if flags == .command, key == "p", !w.terminalFocused,
+            !(firstResponder is NSTextView) || w.paletteVisible || w.searchField?.currentEditor() === firstResponder
+        {
+            if !event.isARepeat { w.palette.show(.quickOpen) }
             return true
         }
         if w.paletteVisible { return w.palette.handleKey(event, flags: flags) }
         // AppKit and SwiftUI can both claim standard editing shortcuts.
         // File controls use the focused pane, including the first key after
         // a tab switch. Text, terminal and preview editing stay with AppKit.
-        if flags == .command || flags == [.command, .option], !w.terminalFocused,
+        if flags == .command || flags == [.command, .option] || flags == [.command, .shift], !w.terminalFocused,
             firstResponder == nil || firstResponder === self || firstResponder === contentView
                 || w.page.panes.contains(where: { $0.listView === firstResponder })
         {
             let action: Action
-            switch event.charactersIgnoringModifiers?.lowercased() {
-            case "v": action = flags.contains(.option) ? .moveHere : .paste
+            switch key {
+            case "z" where flags == .command: action = .undo
+            case "z" where flags == [.command, .shift]: action = .redo
+            case "v" where !flags.contains(.shift): action = flags.contains(.option) ? .moveHere : .paste
             case "x" where flags == .command: action = .cut
             case "c" where flags == .command: action = .copy
             default: return false
@@ -158,7 +169,12 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "p": if !event.isARepeat { w.palette.show(.quickOpen) }
             case "w": if !event.isARepeat { w.paneGuide = true }
-            default: return false
+            default:
+                guard let list = w.pane.listView, firstResponder === list, let key, key.utf8.count == 1,
+                    let digit = Int(key),
+                    (0...7).contains(digit)
+                else { return false }
+                return event.isARepeat || w.keyboardTag(digit)
             }
             return true
         }
@@ -677,7 +693,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 [
                     .cut, .copy, .copyPath, .copyRelativePaths, .copyQuotedPaths, .paste, .moveHere, .select,
                     .selectInverse,
-                ], [.search, .save],
+                ], [.search, .searchMac, .save],
             ])
         _ = submenu(
             "View",

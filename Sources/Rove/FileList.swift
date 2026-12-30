@@ -410,8 +410,8 @@ struct FileList: NSViewRepresentable {
             table.spring.revision = c.revision
             c.install(pane.rows, in: table, layout: layout)
         }
-        if table.selectedRowIndexes != pane.selection {
-            table.selectRowIndexes(pane.selection, byExtendingSelection: false)
+        if table.selectedRowIndexes != pane.selectedRows {
+            table.selectRowIndexes(pane.selectedRows, byExtendingSelection: false)
         }
         if c.reset != pane.scrollReset {
             c.reset = pane.scrollReset

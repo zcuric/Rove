@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.33/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.33/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.33/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.34/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.34/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.34/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 33** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 34** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.33 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.34 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -58,7 +58,7 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 Hover over a toolbar icon to see its action and current keyboard shortcut. Closing the last window keeps Rove ready to reopen by default. Press **⌘Q** to quit.
 
 1. Open a folder and type a few letters. Use ↑ and ↓ to choose a hit, Return to open it, Tab to focus the results, and Escape to clear the search.
-2. Press **⌃P** for [Quick Open](#quick-open). Type initials or a path fragment. Press ↓ and Space to preview a match or ⌘Return to reveal it.
+2. Press **⌘P** for [Quick Open](#quick-open). Type initials or a path fragment. Press ↓ and Space to preview a match or ⌘Return to reveal it.
 3. Press **⌘K**. Look up commands, tabs, active terminal sessions, pinned searches, recent folders, and files here. Type `@` for files only, `>` for commands only, or a path beginning with `/`, `~`, `./`, or `../`. Tab completes folder names.
 4. Press **⌘B** on a selection to collect it. Visit another folder, collect more items, then press **⌥⌘B** at the destination to copy the shelf.
 5. Open **⌘,** for settings. **Shortcuts** contains a searchable guide and a Finder preset.
@@ -127,9 +127,11 @@ With macOS keyboard navigation enabled, **Tab** follows the window’s focus ord
 
 **⇧⌘.** shows or hides hidden files in both panes, even after swapping their positions. Rove dims dotfiles and files marked hidden by macOS. In List, Icons and Gallery, a single selected item stays in view as hidden files appear above it. If you scrolled away from the selection, Rove leaves you there.
 
+[Compare workflows in Rove, ForkLift, Marta and Raycast](docs/COMPARISON.md)
+
 ## Quick Open
 
-Press **Control-P** in the file list, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick Open starts with the active folder’s existing index. It runs inside Rove and needs no shell, editor or external search tool.
+Press **⌘P**, choose **Go → Quick Open**, or type `fzf` in **⌘K**. Quick Open starts with the active folder’s existing index. It runs inside Rove and needs no shell, editor or external search tool.
 
 ![Rove Quick Open matching a filename and its parent folders](docs/images/quick-open.png)
 
@@ -142,13 +144,15 @@ Press **Control-P** in the file list, choose **Go → Quick Open**, or type `fzf
 | `^readme.md$` | Match the whole name in the current folder. With Subfolders on, the anchors apply to the relative path. |
 | `cv !'tst` | Find `cv` while excluding fuzzy matches for `tst`, such as `Tests`. |
 
-- **Tab** switches between Here and Subfolders. Removing the slash restores your chosen scope. **⇧⌘.** toggles hidden files in both the picker and browser.
+- **Tab** cycles through **Here**, **Subfolders** and **This Mac**. **⇧Tab** goes back. In a local search, typing a slash expands the scope to Subfolders. Removing it restores your chosen scope. **⇧⌘.** toggles hidden files in both the picker and browser.
 - **↑ / ↓**, **⌃P / ⌃N** and **⌃K / ⌃J** move through results. **Return** opens the selection. **⌘Return** reveals it in Rove. **Escape** goes back to your existing view, selection and filter.
 - **Space** toggles the preview beside your matches after ↑ or ↓. **⌃/** and the eye button also work from the text field. Use the arrows to browse with the preview open. This also works on file results in **⌘K**. Type `@` to limit the palette to files.
 - **⌃V** opens to the right and **⌃X** opens below. Selecting a file reveals it in its folder. If a split is already open, Rove reuses the other pane.
-- **⌃P** leaves shell history and text editing shortcuts alone while those controls have focus. **⌘P** still opens Photos. Add Quick Open to the tab bar in **Settings → Toolbar**.
+- **⌃P** also opens the picker from a file view. In an editor or terminal it keeps its usual meaning. **⇧P** types a capital P. Add Quick Open to the tab bar in **Settings → Toolbar**.
 
-Quick Open searches names and relative paths. It counts every hit, shows up to 200 and highlights the matches in visible rows. A new search cancels the last one. You can type words in either order. For example, `cv src/` and `src/ cv` give you the same ranking. Rove can score a shared folder once for each group of siblings. If a word rules out a file, Rove tries it earlier on the next file.
+**Here and Subfolders** search names and relative paths. Rove counts every hit, shows up to 200 and highlights the matches in visible rows. A new search cancels the last one. You can type words in either order. For example, `cv src/` and `src/ cv` give you the same ranking. Rove can score a shared folder once for each group of siblings. If a word rules out a file, Rove tries it earlier on the next file.
+
+**This Mac** uses the [Spotlight index](https://support.apple.com/en-us/102321) only when you choose it. Press **⌥⌘F** or click the computer button next to the search scope to carry a filename into this view. Each word must occur in the name. For path fragments, fuzzy matching or files on an unindexed drive, use Subfolders. For a first word of three or more characters, Rove checks up to 64 prefix matches first. It then ranks up to 600 recent candidates from a broader query and shows up to 200. The indexed count includes results removed by visibility checks. Spotlight’s coverage depends on the volume, permissions and privacy exclusions.
 
 Fresh subfolder scans can show partial results while the rest of the tree is indexed. Pressing Return before the first result waits for the full ranking. Use the [main search field](#search) for tags, dates and file contents.
 
@@ -161,6 +165,8 @@ On 50,000 names, [Rove’s matcher](benchmarks/archive/build-30/quick-open-match
 ## Search
 
 Every fresh search starts in the current folder of the active pane. Choose **Subfolders** to include descendants, or **⇧⌘F** in the Rove preset for a flat view of descendants. Expanding a disclosure arrow keeps the search scope unchanged. Use the sliders beside the search field to build a query.
+
+While a subfolder search runs, Rove keeps the last results visible until the next matches arrive. Edits to unrelated files leave the selection, scroll position and inspector in place. Pressing Return during a search waits for matches from the latest query. Stop discards any pending open.
 
 In a single pane, the scope switch and Save Search button take the place of the view buttons while you type. The list stays at the same height. Use the **…** menu or **⌘1–4** to switch views during a search. With a split or the path bar hidden, scope controls appear above the results.
 
@@ -192,11 +198,14 @@ Only an explicit `text:` filter reads file contents for search. It matches case-
 
 ## Shortcuts
 
-The following keys use the default Rove preset. **⌘K**, **⌃P** and the terminal keys stay available in both presets.
+The following keys use the default Rove preset. **⌘K**, **⌘P**, **⌃P** and the terminal keys stay available in both presets.
 
 | Keys | Action |
 | --- | --- |
-| ⌃P | Open the file picker while browsing |
+| ⌘P / ⌃P | Quick Open. The Control shortcut works while browsing. |
+| ⇧⌘P | Command palette in Rove, inspector in the Finder preset |
+| ⌥⌘P / ⌥⌘F | Toggle the path bar or search This Mac |
+| ⌃⌘L / ⌃1–7 / ⌃0 | Edit tags, toggle a favorite or remove all tags from the selection |
 | ⌘F / ⌘K / ⇧⌘G | Focus search, open the command palette, go to a folder |
 | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Icons, List, Columns, Gallery |
 | ⌥→ / ⌥← | Expand or collapse the selected folder in List view |
@@ -210,7 +219,7 @@ The following keys use the default Rove preset. **⌘K**, **⌃P** and the termi
 | ⌥⌘N | New window |
 | ⇧⌘\ | Toggle vertical tabs |
 | ⌘\ / ⌥⌘\ | Split side by side or top and bottom. Repeat to close the split. |
-| Tab / ⌥⌘P / ⌥⌘S | Switch panes with Tab when keyboard navigation is off, or use ⌥⌘P with Rove shortcuts. Swap sides with ⌥⌘S. |
+| Tab / ⌃W W / ⌥⌘S | Switch panes with Tab when keyboard navigation is off, or press ⌃W then W. Swap sides with ⌥⌘S. |
 | ⌃W | Show [pane commands](#split-a-tab) |
 | ⌘Return / ⌥⌘Return / ⇧⌥⌘Return | Open the selected folder in a tab, in the other pane or below |
 | ⇧⌘D / ⌘S | Pin the folder or save the active search |
@@ -226,7 +235,7 @@ The following keys use the default Rove preset. **⌘K**, **⌃P** and the termi
 | ⌥⌘R | Read this folder again |
 | ⌥⌘K / ⌘E | Connect to a server or eject a supported volume |
 | Space / F3 / ⌘Y | Preview the selection. ⌘Y always requests system Quick Look. |
-| ⌘P / ⌥⌘Y | Photo viewer or slideshow |
+| ⌃⌘Y / ⌥⌘Y | Photo viewer or slideshow |
 | ⌘J / ⌃⌘J / ⌥⌘J | Toggle the terminal panel, start a new terminal tab here, open the external terminal |
 | ⇧⌘J | Inspect this folder with an installed assistant |
 
@@ -264,7 +273,7 @@ Right-click a List column header to choose columns. Drag headers to reorder or r
 - **Drag and drop** copies by default on new installations. Settings → Advanced retains an explicit Copy or Move preference for drops into a file view. Dropping directly onto a tab or a sidebar folder defaults to Copy. Hold ⌥ to copy, ⌘ to move inside Rove, or ⌥⌘ to make an alias when the source supports it. Drops from other apps default to copying. When a file arrives under a name already in use, a copy takes the next available name. A move stops on a conflict.
 - **Spring-loaded folders** open while you hold a dragged file over them. Rove uses the system’s hover timing. Stay still after a folder opens and release to drop there, or move to another folder to go deeper. Escape returns to the original location, search and selection. Change this in **Advanced → Dragging files**.
 - **Cut and Paste** works across Rove windows. Replacing the clipboard cancels the pending move. For other file managers, use their normal Paste or Move command.
-- **Tags** appear when you turn on **Settings → Sidebar → Show Finder tags**. Click a tag to filter this folder. Right-click for subfolders and selection actions, or drop files onto a tag to apply it. Use **+** beside Tags or right-click an inspector tag to add a favorite. Hiding a tag leaves your files unchanged.
+- **Finder tags** use macOS file metadata. New installations show the Tags section by default. Change it in **Settings → Sidebar → Show Finder tags**. Click a tag to filter this folder. Right-click for subfolders and selection actions, or drop files onto a tag to apply it. Use **+** beside Tags or right-click an inspector tag to add a favorite. Hiding a tag leaves your files unchanged. With the file list focused, **⌃1–7** toggles the first seven Rove favorites and **⌃0** clears the selected files’ tags. **⌘Z** undoes a change. **⌃⌘L** edits a mixed selection. Standard colors follow the Mac’s localized labels. Other names have a neutral dot. Badges load for visible, local entries and skip cloud placeholders and symlinks. A tag change needs a writable volume that supports the metadata.
 - **Context menus** offer Open With, Share, Tags, Get Info, Show Original, package browsing, compression, terminal access and other actions based on the selection. Search ⌘K for “shell-quoted paths” or “relative paths” to use the selection in scripts.
 - **Services** lets supported apps send selected files and folders to **Reveal in Rove** or **Add to Rove Shelf**. macOS controls Services registration and visibility.
 
@@ -296,7 +305,7 @@ With the inspector open, selecting an eligible local folder can prepare up to 60
 
 ![The photo viewer showing a filmstrip, the inspector and a three-item transfer shelf](docs/images/gallery.png)
 
-Select an image and press Space, or use ⌘P to browse photos in the current listing. Select several images first for a smaller slideshow. Turn on **Browsing → Open images in Rove’s photo viewer** to use it for double-clicks. With that setting enabled, select several images and use Open to view them as a single collection. The selection stays intact when you exit. Choose system Quick Look on Space if you prefer.
+Select an image and press Space, or use ⌃⌘Y to browse photos in the current listing. Select several images first for a smaller slideshow. Turn on **Browsing → Open images in Rove’s photo viewer** to use it for double-clicks. With that setting enabled, select several images and use Open to view them as a single collection. The selection stays intact when you exit. Choose system Quick Look on Space if you prefer.
 
 | Key or gesture | Action |
 | --- | --- |
@@ -380,6 +389,10 @@ ROVE_BENCHMARK=1 ROVE_UI_FIXTURE="$PWD/.build/RoveUI/QA" ROVE_GHOSTTY_PROBE=1 \
 ```
 
 Window tests write only their own window renders to **.build/RoveUI/Screens**. The optional external probe needs Ghostty installed and briefly opens a separate instance with a test command. Local PTY and argument tests do not invoke AI providers. Without the environment flags, the opt-in checks skip.
+
+**Check the toolbar and tags.** Run `xcrun swift -O script/verify_tags.swift --subfolders dist/Rove.app` on an idle Mac with Accessibility access. The check creates a disposable copy of the app, searches a generated album and verifies that the list, selection and editor stay in place while files change. Use `--shortcuts` instead to test Finder tags, Undo, Quick Open, capital P and Space. Use `--frames` with Screen Recording access to sample only the isolated test window during repeated edits. The frame check keeps samples in memory and saves no images.
+
+**Check Spotlight.** Run `ROVE_TEST_SPOTLIGHT=1 ./script/swift_macos.sh test -c release --filter FinderIntegrationTests` on a Mac where Spotlight has indexed TextEdit. The ordinary suite uses synthetic metadata and exercises cancellation without requiring the system index.
 
 **Check the search index.** Run `ROVE_BENCHMARK=1 ./script/swift_macos.sh test -c release --filter RefinementTests` to compare 15,300 edits with full scans of 4,096 generated filenames. The [test](Tests/RoveCoreTests/RefinementTests.swift) checks match counts and the order of every result as you type, backspace, change filters and vary the result limit. It needs no screen access or existing files.
 

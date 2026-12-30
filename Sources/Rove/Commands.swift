@@ -29,6 +29,7 @@ enum Action: String, CaseIterable {
     case copyPath = "Copy Path"
     case select = "Select All"
     case search = "Search"
+    case searchMac = "Search This Mac…"
     case save = "Save Search"
     case flat = "Show All Descendants"
     case hidden = "Show Hidden Files"
@@ -134,8 +135,6 @@ enum Action: String, CaseIterable {
             case .desktop: return ("d", [.command, .shift])
             case .sidebar: return ("s", [.command, .option])
             case .swap: return ("s", [.command, .control, .option])
-            case .pathbar: return ("p", [.command, .option])
-            case .switchPane: return ("", [])
             case .inspector: return ("p", [.command, .shift])
             case .rename: return ("", [])
             default: break
@@ -169,6 +168,7 @@ enum Action: String, CaseIterable {
         case .copyPath: return ("c", [.command, .option])
         case .select: return ("a", [.command])
         case .search: return ("f", [.command])
+        case .searchMac: return ("f", [.command, .option])
         case .save: return ("s", [.command])
         case .flat: return ("f", [.command, .shift])
         case .hidden: return (".", [.command, .shift])
@@ -178,7 +178,7 @@ enum Action: String, CaseIterable {
         case .inspector: return ("i", [.command])
         case .split: return ("\\", [.command])
         case .paneCommands: return ("w", [.control])
-        case .switchPane: return ("p", [.command, .option])
+        case .switchPane: return ("", [])
         case .verticalTabs: return ("\\", [.command, .shift])
         case .reopen: return ("t", [.command, .shift])
         case .duplicateTab: return ("", [])
@@ -194,7 +194,7 @@ enum Action: String, CaseIterable {
         case .ai: return ("j", [.command, .shift])
         case .console: return ("j", [.command])
         case .newConsole: return ("j", [.command, .control])
-        case .photos: return ("p", [.command])
+        case .photos: return ("y", [.control, .command])
         case .slideshow: return ("y", [.command, .option])
         case .shelf: return ("b", [.command, .shift])
         case .collect: return ("b", [.command])
@@ -205,10 +205,10 @@ enum Action: String, CaseIterable {
         case .customize: return ("", [])
         case .shortcuts: return ("", [])
         case .status: return ("/", [.command])
-        case .pathbar: return ("", [])
+        case .pathbar: return ("p", [.command, .option])
         case .newWindow: return ("n", [.command, .option])
         case .info: return ("i", [.command, .option])
-        case .tags: return ("", [])
+        case .tags: return ("l", [.control, .command])
         case .share: return ("", [])
         case .compress: return ("", [])
         case .alias: return ("a", [.control, .command])
@@ -244,7 +244,7 @@ enum Action: String, CaseIterable {
         case .shelfAlias: return ("", [])
         case .reload: return ("r", [.command, .option])
         case .palette: return ("k", [.command])
-        case .quickOpen: return ("p", [.control])
+        case .quickOpen: return ("p", [.command])
         case .jump: return ("g", [.command, .shift])
         case .pin: return ("d", [.command, .shift])
         case .up: return ("\u{f700}", [.command])
@@ -262,7 +262,7 @@ enum Action: String, CaseIterable {
         NSApp?.isFullKeyboardAccessEnabled == true ? "⌃W   W" : "Tab"
     }
     @MainActor var hint: String {
-        if self == .switchPane && Preferences.shared.finderKeys { return Self.paneTabHint }
+        if self == .switchPane { return Self.paneTabHint }
         if self == .rename && Preferences.shared.finderKeys { return "↩" }
         if self == .moveAcross { return "F6" }
         if self == .copyAcross { return "F5" }
@@ -303,6 +303,7 @@ enum Action: String, CaseIterable {
         case .copyPath: "link"
         case .select: "checkmark.circle"
         case .search: "magnifyingglass"
+        case .searchMac: "desktopcomputer"
         case .save: "bookmark"
         case .flat: "square.stack.3d.down.right"
         case .hidden: "eye.slash"
@@ -506,6 +507,7 @@ enum Action: String, CaseIterable {
         case .copyPath: copyPaths(p.selection.isEmpty ? [p.root] : p.selected.map(\.url))
         case .select: p.selection = IndexSet(integersIn: 0..<p.rows.count)
         case .search: searchField?.begin()
+        case .searchMac: palette.show(.quickOpen, query: p.query, scope: .mac)
         case .save: saveSearch()
         case .flat: if p.flat { p.clearSearch() } else { p.go(p.root, query: p.query, flat: true) }
         case .hidden: toggleHidden()
@@ -585,6 +587,7 @@ enum Action: String, CaseIterable {
         case .shelfPaths: copyPaths(shelf)
         case .shelfAlias: run(.aliases(shelf, into: p.root), "Creating aliases")
         case .reload:
+            TagBadges.shared.invalidate(paths: [p.root.path])
             p.reload(invalidate: true)
             volumeRevision &+= 1
         case .palette: present(.command)

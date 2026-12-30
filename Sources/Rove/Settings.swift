@@ -301,7 +301,7 @@ struct SettingsView: View {
                 Toggle("Show Finder tags", isOn: $prefs.showTags)
                 if prefs.showTags {
                     HStack {
-                        Text("Use + next to Tags to add favorites.").foregroundStyle(.secondary)
+                        Text("Use + to pin a tag. ⌃1–7 toggle the first seven favorites.").foregroundStyle(.secondary)
                         Spacer()
                         Button("Reset Tags in Sidebar") { prefs.sidebarTags = nil }.disabled(prefs.sidebarTags == nil)
                     }
@@ -472,8 +472,10 @@ private struct ShortcutGuide: View {
     }
     private var guide: [(String, String)] {
         var items = Action.allCases.map { ($0.rawValue, $0.hint) }.filter { !$0.1.isEmpty }
-        if !prefs.finderKeys { items.append(("Switch panes", Action.paneTabHint)) }
+        if !prefs.finderKeys { items.append(("Command palette", "⇧⌘P")) }
+        items.append(("Quick Open while browsing", "⌃P"))
         items += [
+            ("Toggle a favorite Finder tag", "⌃1–7"), ("Remove all Finder tags", "⌃0"),
             ("Open selection", "⌘↓"), ("Rename selection", "F2"), ("Quick Look", "F3"), ("New folder", "F7"),
             ("Rename in a single pane", "F5"), ("Move between tabs", "⌃Tab / ⌃⇧Tab"),
             ("Expand or collapse a folder in List view", prefs.finderKeys ? "← / →" : "⌥← / ⌥→"),
@@ -481,6 +483,7 @@ private struct ShortcutGuide: View {
             ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),
             ("Search files in the palette", "⌘K   @"), ("Show only commands in the palette", "⌘K   >"),
             ("Quick Open or ⌘K · Preview file results", "↑ or ↓ then Space, or ⌃/"),
+            ("Quick Open · Switch folders or This Mac", "Tab / ⇧Tab"),
             ("Quick Open · Split right or below", "⌃V / ⌃X"),
             ("Pane · Split right or below", "⌃W   V / S"), ("Pane · Focus by direction", "⌃W   H J K L"),
             ("Pane · Grow or shrink", "⌃W   + / −"),

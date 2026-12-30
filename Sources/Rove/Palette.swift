@@ -70,6 +70,7 @@ extension Action {
         case .grid: "thumbnails icons photos"
         case .jump: "navigate path location"
         case .quickOpen: "find files fuzzy picker fzf nvim search path"
+        case .searchMac: "spotlight global filenames indexed computer"
         case .paneCommands: "split focus swap resize right below leader vim neovim lazyvim"
         case .zoomPane: "zoom restore split focus maximize pane"
         case .openSide: "split right other pane"
@@ -103,7 +104,7 @@ extension Action {
     private var previewHost: NSHostingView<PickerPreview>?
     var previewEntry: Entry? { previewHost?.rootView.entry }
     private let scope = NSSegmentedControl(
-        labels: ["Here", "Subfolders"], trackingMode: .selectOne, target: nil, action: nil)
+        labels: ["Here", "Subfolders", "This Mac"], trackingMode: .selectOne, target: nil, action: nil)
     private var options = [PaletteOption]()
     private var labels = [(String, String)]()
     private var index = PaletteIndex([])
@@ -177,7 +178,10 @@ extension Action {
         scope.isHidden = true
         scope.target = self
         scope.action = #selector(changeScope)
-        scope.toolTip = "Include or exclude subfolders   ⇥"
+        scope.toolTip = "Search here, include subfolders or use Spotlight on this Mac   ⇥ / ⇧⇥"
+        scope.setToolTip("Only this folder", forSegment: 0)
+        scope.setToolTip("Search this folder and its subfolders", forSegment: 1)
+        scope.setToolTip("Search indexed filenames on this Mac with Spotlight", forSegment: 2)
         scope.setAccessibilityLabel("Search scope")
         for text in [status, enter, empty] {
             text.font = .systemFont(ofSize: 12)
@@ -228,10 +232,11 @@ extension Action {
             needsDisplay = true
         }
         glyph.frame = NSRect(x: 19, y: 20, width: 21, height: 21)
+        let pickerWidth: CGFloat = files ? max(204, ceil(scope.intrinsicContentSize.width)) : 0
         input.frame = NSRect(
-            x: 51, y: 18, width: max(1, width - (files ? 285 : peek.isHidden ? 113 : 146)), height: 26)
-        peek.frame = NSRect(x: width - (files ? 224 : 87), y: 17, width: 28, height: 26)
-        scope.frame = NSRect(x: width - 189, y: 18, width: 128, height: 24)
+            x: 51, y: 18, width: max(1, width - (files ? pickerWidth + 157 : peek.isHidden ? 113 : 146)), height: 26)
+        peek.frame = NSRect(x: width - (files ? pickerWidth + 96 : 87), y: 17, width: 28, height: 26)
+        scope.frame = NSRect(x: width - pickerWidth - 61, y: 18, width: pickerWidth, height: 24)
         escape.frame = NSRect(x: width - 51, y: 18, width: 35, height: 24)
         let resultsWidth = previewHost == nil ? width : (width * 0.53).rounded()
         scroll.frame = NSRect(x: 5, y: 68, width: resultsWidth - 10, height: height - 113)
@@ -340,9 +345,9 @@ extension Action {
         }
     }
 
-    func show(_ mode: Mode, query: String = "") {
+    func show(_ mode: Mode, query: String = "", scope initialScope: QuickOpenSession.Scope? = nil) {
         finishPriming()
-        if visible && self.mode == mode && query.isEmpty {
+        if visible && self.mode == mode && query.isEmpty && initialScope == nil {
             dismiss()
             return
         }
@@ -380,7 +385,7 @@ extension Action {
         }
         isHidden = false
         layoutSubtreeIfNeeded()
-        filter(query)
+        filter(query, scope: initialScope)
         window?.makeFirstResponder(input)
         input.currentEditor()?.selectedRange = NSRange(location: query.utf16.count, length: 0)
         displayIfNeeded()
@@ -528,7 +533,7 @@ extension Action {
         if enter.stringValue != text { enter.stringValue = text }
     }
 
-    func filter(_ text: String) {
+    func filter(_ text: String, scope initialScope: QuickOpenSession.Scope? = nil) {
         resumeEditing()
         lookup?.cancel()
         lookup = nil
@@ -536,7 +541,7 @@ extension Action {
         folderCompletions = false
         generation &+= 1
         if let picker {
-            searchFiles(picker, text)
+            searchFiles(picker, text, scope: initialScope)
             return
         }
         let generation = generation
@@ -645,29 +650,40 @@ extension Action {
 
     @objc private func changeScope() {
         guard let picker else { return }
-        searchFiles(picker, picker.query.text, subfolders: scope.selectedSegment == 1)
+        resumeEditing()
+        searchFiles(picker, picker.query.text, scope: QuickOpenSession.Scope(rawValue: scope.selectedSegment))
         if input.currentEditor() == nil { window?.makeFirstResponder(input) }
     }
 
-    private func searchFiles(_ picker: QuickOpenSession, _ text: String, subfolders: Bool? = nil) {
+    private func searchFiles(
+        _ picker: QuickOpenSession, _ text: String, scope chosen: QuickOpenSession.Scope? = nil
+    ) {
         let first = picker.query.isEmpty && !picker.loading && !picker.ready
-        let delivery = picker.search(text, subfolders: subfolders)
+        let prior = picker.scope
+        let delivery = picker.search(text, scope: chosen)
         (window as? RoveWindow)?.pendingSearch = delivery
-        let segment = picker.recursive ? 1 : 0
+        let segment = picker.scope.rawValue
         if scope.selectedSegment != segment { scope.selectedSegment = segment }
+        if first || prior != picker.scope {
+            let placeholder = picker.scope == .mac ? "Search indexed filenames" : "Find a file or type a relative path"
+            input.placeholderAttributedString = NSAttributedString(
+                string: placeholder,
+                attributes: [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.muted])
+            input.setAccessibilityLabel(placeholder)
+        }
         guard picker.loading else { return }
         if first {
             update([])
             empty.stringValue = ""
-            status.stringValue = picker.root.displayName
+            status.stringValue = picker.scopeTitle
         }
         // Keep the footer stable while typing. Slow volumes get a progress
         // message, without flashing "Searching" for every in-memory match.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self, weak picker] in
             guard let self, let picker, self.picker === picker,
-                picker.query.text == text, picker.loading, !picker.ready
+                picker.scope.rawValue == segment, picker.query.text == text, picker.loading, !picker.ready
             else { return }
-            self.status.stringValue = "Searching " + picker.root.displayName
+            self.status.stringValue = "Searching " + picker.scopeTitle
             if self.results.isEmpty { self.empty.stringValue = "" }
         }
     }
@@ -681,8 +697,9 @@ extension Action {
         guard let snapshot else {
             resumeEditing()
             update([])
-            status.stringValue = picker.root.displayName
-            empty.stringValue = "Couldn’t read this folder"
+            status.stringValue = picker.scopeTitle
+            empty.stringValue =
+                picker.scope == .mac ? "Spotlight unavailable. Choose Here or Subfolders." : "Couldn’t read this folder"
             return
         }
         var anchor: String?
@@ -698,10 +715,30 @@ extension Action {
         if let anchor, let index = snapshot.entries.firstIndex(where: { $0.id == anchor }) { select(index) }
         let count = snapshot.matched
         let shown = options.count < count ? "\(options.count) of " : ""
-        let state = picker.loading ? "Scanning" : picker.root.displayName
+        let state = picker.loading ? "Scanning" : picker.scopeTitle
         let skipped = snapshot.skipped > 0 ? "  ·  \(snapshot.skipped) skipped" : ""
         status.stringValue = "\(shown)\(count) \(count == 1 ? "match" : "matches")  ·  \(state)\(skipped)"
-        if options.isEmpty {
+        if picker.scope == .mac {
+            // Spotlight reports the count before visibility filtering and
+            // deduplication. Never label that as an exact visible match count.
+            status.stringValue =
+                picker.query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "This Mac  ·  Spotlight"
+                : picker.loading
+                    ? "\(options.count) shown  ·  Searching This Mac…"
+                    : "\(options.count) shown  ·  \(count.formatted()) indexed"
+            if options.isEmpty {
+                if picker.loading {
+                    empty.stringValue = "Searching Spotlight…"
+                } else if picker.query.text.contains("/") {
+                    empty.stringValue = "For a relative path, choose Subfolders."
+                } else if picker.query.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    empty.stringValue = "Type a filename to search this Mac."
+                } else {
+                    empty.stringValue = "No visible matches in Spotlight. Try Subfolders."
+                }
+            }
+        } else if options.isEmpty {
             if picker.loading {
                 empty.stringValue = "Searching subfolders…"
             } else if picker.query.isEmpty {
@@ -985,10 +1022,14 @@ extension Action {
         case #selector(NSResponder.insertNewline(_:)): choose(list.selectedRow)
         case #selector(NSResponder.moveDown(_:)): moveSelection(1)
         case #selector(NSResponder.moveUp(_:)): moveSelection(-1)
+        case #selector(NSResponder.insertBacktab(_:)):
+            guard let picker else { return false }
+            resumeEditing()
+            searchFiles(picker, picker.query.text, scope: picker.scope.next(backwards: true))
         case #selector(NSResponder.insertTab(_:)):
             resumeEditing()
             if let picker {
-                searchFiles(picker, picker.query.text, subfolders: !picker.recursive)
+                searchFiles(picker, picker.query.text, scope: picker.scope.next())
                 return true
             }
             let row = completingDirectory && list.selectedRow == 0 ? 1 : list.selectedRow

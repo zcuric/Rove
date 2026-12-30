@@ -421,10 +421,7 @@ static int append(RoveIndex *index, const Attributes *a) {
 
 // Broad scans leave system, mount and per-user library trees out. An explicit
 // search rooted in one of them still works, as do ordinary folder listings.
-static bool omitSubtree(const RoveIndex *index, const char *path) {
-    char full[MAXPATHLEN];
-    memcpy(full, index->root, index->prefix);
-    strcpy(full + index->prefix, path);
+static bool omittedPath(const char *full) {
     if (!strncmp(full, "/Users/", 7)) {
         const char *tail = strchr(full + 7, '/');
         return tail && !strcmp(tail, "/Library");
@@ -433,6 +430,56 @@ static bool omitSubtree(const RoveIndex *index, const char *path) {
            !strcmp(full, "/Volumes") || !strcmp(full, "/dev") ||
            !strcmp(full, "/private") || !strcmp(full, "/Network") ||
            !strcmp(full, "/cores");
+}
+
+static bool omitSubtree(const RoveIndex *index, const char *path) {
+    char full[MAXPATHLEN];
+    memcpy(full, index->root, index->prefix);
+    strcpy(full + index->prefix, path);
+    return omittedPath(full);
+}
+
+// Use the scanner's case, diacritic and width folding for package extensions.
+// Most directory names contain neither a period nor its full-width equivalent.
+static bool packageAncestor(const char *name) {
+    if (!strchr(name, '.') && !strstr(name, "\xef\xbc\x8e")) return false;
+    char lower[MAXPATHLEN * 3];
+    const char *folded = fold(name, lower, sizeof(lower), NULL);
+    return folded && package(folded);
+}
+
+bool rove_can_affect_recursive_search(const char *path, const char *root, bool hidden) {
+    if (!path || !root || path[0] != '/' || root[0] != '/') return true;
+    char full[MAXPATHLEN];
+    size_t length = strlcpy(full, path, sizeof(full));
+    size_t prefix = strnlen(root, sizeof(full));
+    if (length >= sizeof(full) || prefix >= length || strncmp(full, root, prefix)) return true;
+    if (root[prefix - 1] != '/') {
+        if (full[prefix] != '/') return true;
+        prefix++;
+    }
+
+    // Neither the root nor its ancestors are rows. A create/delete can change
+    // the immediate parent's displayed modification time even if the child
+    // itself is hidden or lives inside a package. Keep those events.
+    bool relevant = true;
+    char *name = full + 1;
+    for (;;) {
+        char *end = strchr(name, '/');
+        if (end) *end = 0;
+        // A malformed path (even after an excluded component) is uncertain.
+        if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return true;
+        if (relevant && name >= full + prefix) {
+            if (!hidden && name[0] == '.') {
+                relevant = !end && name != full + prefix;
+            } else if (end && strchr(end + 1, '/')) {
+                relevant = !omittedPath(full) && !packageAncestor(name);
+            }
+        }
+        if (!end) return relevant;
+        *end = '/';
+        name = end + 1;
+    }
 }
 
 // A breadth-first cursor doubles as the pending-directory queue. Each call

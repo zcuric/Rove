@@ -123,6 +123,7 @@ extension Workspace {
         case .columnsView: "Browse folders in columns"
         case .galleryView: "Show files in a gallery"
         case .quickOpen: "Find and open files in this folder"
+        case .searchMac: "Search indexed filenames on this Mac with Spotlight"
         case .palette: "Search commands"
         case .verticalTabs: verticalTabs ? "Move tabs to the top" : "Move tabs to the sidebar"
         case .pin: pinned(pinURL) ? "Unpin this folder" : "Pin this folder"

@@ -16,10 +16,10 @@ struct Inspector: View {
             }.padding(.horizontal, 17).frame(height: 46)
             Rule()
             ScrollView {
-                if p.selection.count > 1 {
+                if p.selectedRows.count > 1 {
                     multiple()
                 } else {
-                    let one = p.firstSelected
+                    let one = p.selectedRows.first.flatMap { p.rows.indices.contains($0) ? p.rows[$0] : nil }
                     let url = one?.url ?? p.root
                     Details(w: w, url: url, entry: one)
                 }
@@ -27,7 +27,7 @@ struct Inspector: View {
         }.windowSurface(Color.chrome)
     }
     func multiple() -> some View {
-        let sample = p.selection.prefix(3).compactMap { p.rows.indices.contains($0) ? p.rows[$0] : nil }
+        let sample = p.selectedRows.prefix(3).compactMap { p.rows.indices.contains($0) ? p.rows[$0] : nil }
         return VStack(spacing: 12) {
             ZStack {
                 ForEach(Array(sample.enumerated()), id: \.offset) { i, item in
@@ -35,7 +35,7 @@ struct Inspector: View {
                         .rotationEffect(.degrees(Double(i - 1) * 12)).offset(x: CGFloat(i - 1) * 24)
                 }
             }.frame(height: 135).padding(.top, 16)
-            Text("\(p.selection.count) selected").font(.title3.bold())
+            Text("\(p.selectedRows.count) selected").font(.title3.bold())
             SelectionSizeField(pane: p, cache: w.sizes)
             Rule().padding(.vertical, 9)
             ForEach([Action.group, .rename, .copyTo, .moveTo, .trash], id: \.self) { action in
@@ -163,16 +163,27 @@ private struct Details: View {
             }.font(.system(size: 12.5)).padding(.top, 16)
             if entry != nil {
                 HStack(spacing: 5) {
-                    Tool("tag", "Edit Finder Tags", size: 12, width: 21) { w.present(.tags) }
+                    Tool("tag", "Edit Finder Tags", shortcut: Action.tags.hint, size: 12, width: 21) {
+                        w.present(.tags)
+                    }
                     if tags.isEmpty {
                         Button("Add Tags…") { w.present(.tags) }.buttonStyle(.plain).foregroundStyle(Color.muted)
                     } else {
                         ForEach(tags.prefix(2), id: \.self) { tag in
-                            Button(tag) { w.findTag(tag) }
-                                .buttonStyle(.plain).lineLimit(1).padding(.horizontal, 6).padding(.vertical, 3)
-                                .background(Color.hover, in: Capsule())
-                                .help("Search here for \(tag)")
-                                .contextMenu { FavoriteTagButton(tag: tag, prefs: w.preferences) }
+                            Button {
+                                w.findTag(tag)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    if let color = SystemTags.shared.colors[FinderTag.key(tag)] {
+                                        Circle().fill(Color(nsColor: color)).frame(width: 8, height: 8)
+                                    }
+                                    Text(tag)
+                                }
+                            }
+                            .buttonStyle(.plain).lineLimit(1).padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(Color.hover, in: Capsule())
+                            .help("Search here for \(tag)")
+                            .contextMenu { FavoriteTagButton(tag: tag, prefs: w.preferences) }
                         }
                         if tags.count > 2 { Text("+\(tags.count - 2)").foregroundStyle(Color.muted) }
                     }

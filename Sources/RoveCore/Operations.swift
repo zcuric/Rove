@@ -10,6 +10,8 @@ public enum FileAction: Sendable {
     case move([URL], URL)
     case duplicate([URL])
     case tags([URL], adding: [String], removing: [String])
+    case toggleTag([URL], String)
+    case clearTags([URL])
     case aliases([URL], into: URL? = nil)
     case compress([URL], URL)
     case trash([URL])
@@ -24,6 +26,8 @@ public enum FileAction: Sendable {
         case .move: "Move"
         case .duplicate: "Duplicate"
         case .tags: "Edit Tags"
+        case .toggleTag: "Toggle Tag"
+        case .clearTags: "Clear Tags"
         case .aliases: "Make Alias"
         case .compress: "Compress"
         case .trash: "Move to Trash"
@@ -179,7 +183,7 @@ private struct Selection {
     let items: [URL]
     let folders: Set<Identity>
 
-    init(_ urls: [URL]) throws {
+    init(_ urls: [URL], tagging: Bool = false) throws {
         guard !urls.isEmpty else { throw OperationError("Select at least one item.") }
         items = try urls.map(checkedURL)
         var directories: Set<Identity> = []
@@ -191,10 +195,13 @@ private struct Selection {
                 throw OperationError("Choose distinct files or folders below the volume root.")
             }
             let version = try Version.required(url)
+            if tagging && version.mode & S_IFMT == S_IFLNK {
+                throw OperationError("Select the original item before changing its tags.")
+            }
             if version.folder { directories.insert(version.id) }
         }
         folders = directories
-        if !folders.isEmpty {
+        if !tagging && !folders.isEmpty {
             for parent in Set(items.map({ $0.deletingLastPathComponent() })) {
                 try excludeDescendant(parent)
             }
@@ -215,8 +222,110 @@ private struct Selection {
     }
 }
 
+private enum TagEdit {
+    case update([String], [String])
+    case toggle(String)
+    case clear
+
+    func plan(for selection: [TagSnapshot]) throws -> ([String]) -> [String] {
+        switch self {
+        case .clear:
+            return { _ in [] }
+        case .toggle(let name):
+            let key = FinderTag.key(name)
+            let all = selection.allSatisfy { $0.names.contains { FinderTag.key($0) == key } }
+            return try TagEdit.update(all ? [] : [name], all ? [name] : []).plan(for: selection)
+        case .update(let adding, let removing):
+            guard adding.allSatisfy(FinderTag.isValid) else {
+                throw OperationError("Use a nonempty, single-line tag of at most 255 bytes. “*” is reserved.")
+            }
+            let remove = Set(removing.map(FinderTag.key)).subtracting(adding.map(FinderTag.key))
+            return { old in
+                var existing = Set<String>()
+                var next = old.filter { name in
+                    let key = FinderTag.key(name)
+                    existing.insert(key)
+                    return !remove.contains(key)
+                }
+                for name in adding where existing.insert(FinderTag.key(name)).inserted {
+                    next.append(name)
+                }
+                return next
+            }
+        }
+    }
+}
+
+/// NSURL exposes names but omits the per-file color numbers. Keep the
+/// original encoded entries for undo, including colors from another Mac.
+private struct TagSnapshot: Equatable {
+    private static let attribute = "com.apple.metadata:_kMDItemUserTags"
+    let names: [String]
+    private let entries: [String: String]
+
+    init(names: [String], entries: [String: String] = [:]) {
+        self.names = names
+        self.entries = entries
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        // Finder can reorder names. Casing and color changes are significant.
+        Set(lhs.names) == Set(rhs.names) && lhs.entries == rhs.entries
+    }
+
+    static func read(_ url: URL) throws -> Self {
+        let fresh = URL(fileURLWithPath: url.path, isDirectory: false)
+        let names = try fresh.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+        guard !names.isEmpty else { return Self(names: []) }
+        let length = getxattr(url.path, attribute, nil, 0, 0, XATTR_NOFOLLOW)
+        if length == -1 {
+            if errno == ENOATTR || errno == ENOTSUP { return Self(names: names) }
+            throw OperationError.system(errno, url)
+        }
+        guard length <= 1_048_576 else { throw OperationError.changed(url) }
+        var data = Data(count: length)
+        let bytes = data.withUnsafeMutableBytes {
+            getxattr(url.path, attribute, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW)
+        }
+        guard bytes == length,
+            let encoded = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String]
+        else { throw OperationError.changed(url) }
+        var entries = [String: String]()
+        for value in encoded {
+            let name = String(value.prefix { $0 != "\n" })
+            guard entries.updateValue(value, forKey: name) == nil else { throw OperationError.changed(url) }
+        }
+        guard Set(entries.keys) == Set(names) else { throw OperationError.changed(url) }
+        return Self(names: names, entries: entries)
+    }
+
+    /// Let macOS assign colors to new tags. Only repair entries if the
+    /// system rewrote a retained tag or is restoring a removed custom color.
+    func preservingColors(from source: Self, at url: URL, id: Identity) throws -> Self? {
+        var corrected = entries
+        for name in names {
+            if let original = source.entries[name] { corrected[name] = original }
+        }
+        guard corrected != entries else { return nil }
+        let values = names.map { corrected[$0] ?? $0 }
+        let data = try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+        let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw OperationError.system(errno, url) }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_dev == id.device, info.st_ino == id.inode,
+            try Self.read(url) == self
+        else { throw OperationError.changed(url) }
+        let result = data.withUnsafeBytes {
+            fsetxattr(fd, Self.attribute, $0.baseAddress, $0.count, 0, XATTR_REPLACE)
+        }
+        guard result == 0 else { throw OperationError.system(errno, url) }
+        return Self(names: names, entries: corrected)
+    }
+}
+
 private enum Inverse {
-    case tags(URL, Identity, expected: [String], restore: [String])
+    case tags(URL, Identity, expected: TagSnapshot, restore: TagSnapshot)
     case move(URL, URL, Identity)
     case discard(URL, Identity, emptyOnly: Bool, tree: Int? = nil)
     case restore(URL, URL, Identity, emptyOnly: Bool, tree: Int?)
@@ -248,13 +357,16 @@ private struct Change {
     var inverse: [Inverse] = []
     var expected: [URL: GuardedItem] = [:]
     var original: [URL] = []
+    private(set) var editedTags = false
     private(set) var sizeChanges = FolderSizeChanges()
 
     // Keep only the inverse journal in Undo history. The size cache consumes
     // this batch once, and replay records the paths it actually modifies.
     mutating func finish(selecting items: [URL]) -> FileOperations.Outcome {
         defer { sizeChanges = FolderSizeChanges() }
-        return .init(selection: items, relocations: relocations, didChange: !inverse.isEmpty, sizeChanges: sizeChanges)
+        return .init(
+            selection: items, relocations: relocations, didChange: !inverse.isEmpty, editedTags: editedTags,
+            sizeChanges: sizeChanges)
     }
 
     mutating func create(_ url: URL, directory: Bool) throws {
@@ -447,23 +559,53 @@ private struct Change {
         }
     }
 
-    private static func readTags(_ url: URL) throws -> [String] {
-        let fresh = URL(fileURLWithPath: url.path, isDirectory: false)
-        return try fresh.resourceValues(forKeys: [.tagNamesKey]).tagNames ?? []
+    private mutating func editTags(_ urls: [URL], _ edit: TagEdit) throws -> [URL] {
+        original = try Selection(urls, tagging: true).items
+        // Decide a mixed toggle once, from the entire selection. Hard links
+        // share metadata, so keep both paths selected but journal one write.
+        var seen = Set<Identity>()
+        var items: [(url: URL, version: Version, old: TagSnapshot)] = []
+        for url in original {
+            try Task.checkCancellation()
+            let version = try Version.required(url)
+            guard version.mode & S_IFMT != S_IFLNK else { throw OperationError.changed(url) }
+            if seen.insert(version.id).inserted {
+                items.append((url, version, try TagSnapshot.read(url)))
+            }
+        }
+        let plan = try edit.plan(for: items.map(\.old))
+        for item in items {
+            try Task.checkCancellation()
+            let names = plan(item.old.names)
+            guard names != item.old.names else { continue }
+            try writeTags(names, to: item.url, version: item.version, replacing: item.old, preserving: item.old)
+        }
+        return original
     }
 
-    private mutating func writeTags(_ tags: [String], to url: URL, version: Version, replacing old: [String]) throws {
-        guard old != tags else { return }
-        guard version.mode & S_IFMT != S_IFLNK else {
-            throw OperationError("Select the original item before changing its tags.")
-        }
-        // The Swift URLResourceValues setter requires macOS 26. The original
-        // NSURL resource API can also set Finder tags on Sonoma and Sequoia.
-        try (url as NSURL).setResourceValue(tags, forKey: .tagNamesKey)
-        inverse.append(.tags(url, version.id, expected: tags, restore: old))
-        expected[url] = GuardedItem(version: try Version.required(url), tree: nil, emptyOnly: false)
-        guard Set(try Self.readTags(url)) == Set(tags) else {
+    private mutating func writeTags(
+        _ names: [String], to url: URL, version: Version, replacing old: TagSnapshot, preserving source: TagSnapshot
+    ) throws {
+        // Bind the write to a file reference before rechecking the path. A
+        // link or replacement at the selected path must not redirect a write.
+        guard version.mode & S_IFMT != S_IFLNK,
+            let reference = CFURLCreateFileReferenceURL(nil, url as CFURL, nil)?.takeRetainedValue(),
+            try Version.required(url) == version, try TagSnapshot.read(url) == old
+        else { throw OperationError.changed(url) }
+        // URLResourceValues.tagNames is only writable in Swift on macOS 26.
+        try (reference as NSURL).setResourceValue(names, forKey: .tagNamesKey)
+        inverse.append(.tags(url, version.id, expected: TagSnapshot(names: names), restore: old))
+        editedTags = true
+        let after = try Version.required(url)
+        guard after.id == version.id else { throw OperationError.changed(url) }
+        expected[url] = GuardedItem(version: after, tree: nil, emptyOnly: false)
+        let saved = try TagSnapshot.read(url)
+        guard Set(saved.names) == Set(names) else {
             throw OperationError("This volume couldn’t save those Finder tags.")
+        }
+        inverse[inverse.count - 1] = .tags(url, version.id, expected: saved, restore: old)
+        if let corrected = try saved.preservingColors(from: source, at: url, id: version.id) {
+            inverse[inverse.count - 1] = .tags(url, version.id, expected: corrected, restore: old)
         }
     }
 
@@ -604,18 +746,11 @@ private struct Change {
             return results
 
         case .tags(let urls, let adding, let removing):
-            original = try Selection(urls).items
-            guard adding.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 255 && !$0.contains(where: \.isNewline) }) else {
-                throw OperationError("Choose a shorter, single-line tag.")
-            }
-            for url in original {
-                let before = try Version.required(url)
-                let old = try Self.readTags(url)
-                var next = old.filter { !removing.contains($0) }
-                for name in adding where !next.contains(name) { next.append(name) }
-                try writeTags(next, to: url, version: before, replacing: old)
-            }
-            return original
+            return try editTags(urls, .update(adding, removing))
+        case .toggleTag(let urls, let name):
+            return try editTags(urls, .toggle(name))
+        case .clearTags(let urls):
+            return try editTags(urls, .clear)
 
         case .aliases(let urls, let parent):
             let folder = try parent.map(checkedURL)
@@ -653,10 +788,8 @@ private struct Change {
         switch step {
         case .tags(let url, let id, let current, let previous):
             let version = try Version.required(url)
-            guard version.id == id, Set(try Self.readTags(url)) == Set(current) else {
-                throw OperationError.changed(url)
-            }
-            try writeTags(previous, to: url, version: version, replacing: current)
+            guard version.id == id else { throw OperationError.changed(url) }
+            try writeTags(previous.names, to: url, version: version, replacing: current, preserving: previous)
         case .move(let source, let destination, let id):
             guard try Version.required(source).id == id else { throw OperationError.changed(source) }
             try relocate(source, destination)
@@ -715,8 +848,11 @@ public actor FileOperations {
         public let selection: [URL]
         public let relocations: FileRelocations
         public let didChange: Bool
+        public let editedTags: Bool
         let sizeChanges: FolderSizeChanges
     }
+
+    public typealias Result = Outcome
 
     private let trash: TrashHandler
     private struct Step {

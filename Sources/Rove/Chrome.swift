@@ -230,7 +230,7 @@ struct FilterDraft {
         return values.filter { !$0.isEmpty }.joined(separator: " ")
     }
     static func tagQuery(_ tag: String) -> String {
-        "tag:" + SearchSyntax.quoted(tag)
+        tag == "*" ? "tag:*" : FinderTag.query(tag)
     }
 }
 
@@ -396,6 +396,8 @@ struct PathBar: View {
                             Text("This folder").tag(false)
                             Text("Subfolders").tag(true)
                         }.pickerStyle(.inline)
+                        Divider()
+                        Button("Search This Mac…") { searchMac() }
                     } label: {
                         Image(systemName: pane.recursive ? "square.stack.3d.down.right" : "folder")
                             .frame(width: 20, height: 24)
@@ -461,14 +463,30 @@ struct PathBar: View {
     }
 
     private var scope: Binding<Bool> {
-        Binding(get: { pane.recursive }, set: { pane.recursive = $0 })
+        Binding(
+            get: { pane.recursive },
+            set: {
+                pane.activate()
+                pane.recursive = $0
+            })
+    }
+
+    private func searchMac() {
+        pane.activate()
+        w.perform(.searchMac)
     }
 
     private var scopePicker: some View {
-        Picker("Scope", selection: scope) {
-            Text("This folder").tag(false)
-            Text("Subfolders").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 175)
+        HStack(spacing: 4) {
+            Picker("Scope", selection: scope) {
+                Text("This folder").tag(false)
+                Text("Subfolders").tag(true)
+            }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 175)
+            Tool(
+                "desktopcomputer", "Search This Mac…", detail: "Find indexed filenames with Spotlight",
+                shortcut: Action.searchMac.hint, size: 13, width: 23
+            ) { searchMac() }
+        }
     }
 
     @ViewBuilder private func history(forward: Bool) -> some View {
