@@ -194,7 +194,11 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         NSApp.activate(ignoringOtherApps: true)
         requests?.start()
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        pressure.setEventHandler { [weak self] in self?.discardReadyWindow() }
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.discardReadyWindow()
+            for browser in self.browsers.values { browser.trimInactiveTabs() }
+        }
         pressure.activate()
         memoryPressure = pressure
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

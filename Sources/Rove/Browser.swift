@@ -295,7 +295,11 @@ final class Pane: Identifiable {
         spot = source.spot
         searchOrder = source.searchOrder
         searchAscending = source.searchAscending
-        if source.selection.count == 1, let item = source.firstSelected { pendingSelection = [item.url] }
+        if source.selection.count == 1, let item = source.firstSelected {
+            pendingSelection = [item.url]
+        } else if source.selection.isEmpty, source.pendingSelection?.count == 1 {
+            pendingSelection = source.pendingSelection
+        }
     }
 
     @discardableResult private func rememberView() -> Bool {
@@ -381,7 +385,6 @@ final class Pane: Identifiable {
         if needsRefresh || first {
             reload(reset: first && rows.isEmpty, invalidate: needsRefresh, select: pendingSelection, delivery: delivery)
             needsRefresh = false
-            pendingSelection = nil
         } else {
             // The retained Gallery view may have neither remounted nor
             // received a revision after the last window closed.
@@ -418,6 +421,37 @@ final class Pane: Identifiable {
             sortID = UUID()
             stop()
         }
+    }
+
+    /// Only under memory pressure. Don't expand a compact Select All index
+    /// set into thousands of URLs on the main thread while reclaiming RAM.
+    static let retainedSelectionLimit = 256
+
+    func trimInactiveListing() {
+        guard !displayed, watcher != nil, !loading, reordering == nil else { return }
+        index.invalidate()
+        if !searching, pendingSelection == nil, !selection.isEmpty {
+            guard selection.count <= Self.retainedSelectionLimit else { return }
+            pendingSelection = selected.map(\.url)
+        }
+
+        let old = (unfiltered, unfilteredInventory, outline, rows, inventory, ranked, excerpts)
+        defer { DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} } }
+        unfiltered = nil
+        unfilteredInventory = FolderInventory(paths: [])
+        outline = nil
+        // Keep the query, current results, selection and change stream.
+        // Clearing the search will reread the unfiltered folder.
+        guard !searching else { return }
+        watcher = nil
+        needsRefresh = true
+        selection = []
+        rows = []
+        ranked = nil
+        excerpts = [:]
+        inventory = unfilteredInventory
+        viewport = []
+        revision &+= 1
     }
 
     /// The last window can be reopened in place. Drop transient search,
@@ -488,7 +522,9 @@ final class Pane: Identifiable {
         if !future.isEmpty { update(&future) }
         let next = moves.replacement(for: root.path)
         let branches = Set(expanded.map { moves.replacement(for: $0) ?? $0 })
-        let movedSelection = firstSelected.map { moves.replacement(for: $0.id) != nil } ?? false
+        let movedSelection =
+            firstSelected.map { moves.replacement(for: $0.id) != nil }
+            ?? pendingSelection?.contains { moves.replacement(for: $0.path) != nil } ?? false
         guard next != nil || branches != expanded || movedSelection else { return nil }
         let keep = (pendingSelection ?? selected.map(\.url)).map(moves.updated)
         expanded = branches
@@ -837,6 +873,10 @@ final class Pane: Identifiable {
         let token = UUID()
         requestID = token
         let location = spot
+        // A tab can be hidden again before its first read completes. Keep
+        // deferred URLs until publication, but never carry them into navigation.
+        let select = select ?? (reset ? nil : pendingSelection)
+        if pendingSelection != nil { pendingSelection = rows.isEmpty && !location.searching ? select : nil }
         resetSearchIntent()
         beforeFirstMatch = location.searching && reset
         let index = index
@@ -1001,6 +1041,7 @@ final class Pane: Identifiable {
                     self.pendingArrows = 0
                 }
                 if done {
+                    self.pendingSelection = nil
                     self.loading = false
                     if invalidate { self.indexChanged?(false) }
                     if select != nil || keepInView { self.reveal &+= 1 }
@@ -1069,6 +1110,7 @@ final class Pane: Identifiable {
                     self.selection = []
                     self.revision &+= 1
                     self.error = Self.folderError(error, at: location.root)
+                    self.pendingSelection = nil
                     self.resetSearchIntent()
                     self.loading = false
                     if invalidate { self.indexChanged?(false) }

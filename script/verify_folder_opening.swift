@@ -1,6 +1,7 @@
 // Run from the repository root after building. Needs existing Accessibility access.
-// Use --previews for Space and Markdown, --hidden for both split orders, or
-// --reopen for retained windows and folder sizes. Leave keyboard and mouse idle.
+// Use --previews for Space and Markdown, --columns for focus in adjacent
+// columns, --hidden for both split orders or --reopen for retained windows
+// and folder sizes. Leave keyboard and mouse idle.
 // Launch Services targets a temporary app explicitly. Never set the default handler.
 import AppKit
 import ScreenCaptureKit
@@ -113,7 +114,31 @@ func codesign(_ arguments: [String]) throws {
     pdf.closePDF()
 }
 
-@MainActor func checkPreviews(_ app: NSRunningApplication, browser: AXUIElement, in window: AXUIElement) async throws {
+struct AdjacentCheck {
+    let child: Bool
+    let useAX: Bool
+}
+
+@MainActor func prepareColumns(_ parent: URL, domain: String) throws -> URL {
+    let current = parent.appendingPathComponent("00 Current", isDirectory: true)
+    let nested = current.appendingPathComponent("00 Child", isDirectory: true)
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    for (folder, filename) in [(parent, "Parent.md"), (current, "Current.md"), (nested, "Child.md")] {
+        try Data("marker \(filename)\n".utf8).write(to: folder.appendingPathComponent(filename))
+    }
+    UserDefaults.standard.setPersistentDomain(
+        [
+            "browserMode": "columns", "previewDocuments": true, "formatMarkdown": true, "systemQuickLook": false,
+            "hideExtensions": false, "hidden": false, "inspector": false, "sidebar": false, "foldersFirst": true,
+            "rememberFolderViews": false, "rememberRecent": false, "rememberShelf": false,
+        ], forName: domain)
+    UserDefaults.standard.synchronize()
+    return current
+}
+
+@MainActor func checkPreviews(
+    _ app: NSRunningApplication, browser: AXUIElement, in window: AXUIElement, adjacent: AdjacentCheck? = nil
+) async throws {
     func children(_ element: AXUIElement) -> [AXUIElement] {
         attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
     }
@@ -206,6 +231,105 @@ func codesign(_ arguments: [String]) throws {
             guard let focused = attribute(browser, kAXFocusedWindowAttribute) else { return false }
             return CFEqual(focused, window) && panel() == nil
         }
+    }
+
+    if let adjacent {
+        let child = adjacent.child
+        let useAX = adjacent.useAX
+        func elements(_ view: AXUIElement, _ attributeName: String) -> [AXUIElement] {
+            attribute(view, attributeName) as? [AXUIElement] ?? []
+        }
+        func table(containing name: String, in view: AXUIElement, depth: Int = 0) -> AXUIElement? {
+            guard depth < 20 else { return nil }
+            if matches(view, kAXTableRole) || matches(view, kAXOutlineRole) {
+                return elements(view, kAXRowsAttribute).contains(where: { named($0, name) }) ? view : nil
+            }
+            guard !matches(view, kAXToolbarRole) else { return nil }
+            for item in children(view) {
+                if let result = table(containing: name, in: item, depth: depth + 1) { return result }
+            }
+            return nil
+        }
+        func named(_ row: AXUIElement, _ name: String) -> Bool {
+            find([kAXCellRole, kAXStaticTextRole, kAXRowRole], name, in: row) != nil
+        }
+        func selected(_ view: AXUIElement, _ name: String) -> Bool {
+            let selection = elements(view, kAXSelectedRowsAttribute)
+            return selection.count == 1 && named(selection[0], name)
+        }
+        func focused(_ target: AXUIElement) -> Bool {
+            guard let raw = attribute(browser, kAXFocusedUIElementAttribute),
+                CFGetTypeID(raw) == AXUIElementGetTypeID()
+            else { return false }
+            var item = raw as! AXUIElement
+            for _ in 0..<8 {
+                if CFEqual(item, target) { return true }
+                guard let parent = attribute(item, kAXParentAttribute),
+                    CFGetTypeID(parent) == AXUIElementGetTypeID()
+                else { break }
+                item = parent as! AXUIElement
+            }
+            return false
+        }
+        func focus(_ target: AXUIElement) async throws {
+            if focused(target) { return }
+            try verifyTarget(window)
+            let result = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            guard result == .success else { throw CheckError.interrupted("AXFocused \(result.rawValue)") }
+            try await wait("AX focus on table") { focused(target) }
+        }
+        func lookup(_ name: String) async throws -> AXUIElement {
+            try await wait("Column with \(name)") { table(containing: name, in: window) != nil }
+            guard let found = table(containing: name, in: window) else { throw CheckError.timeout(name) }
+            return found
+        }
+
+        try verifyTarget(window)
+        let current = try await lookup("Current.md")
+        try await focus(current)
+        if child && !selected(current, "00 Child") {
+            guard elements(current, kAXSelectedRowsAttribute).isEmpty else {
+                throw CheckError.interrupted("Unexpected starting selection")
+            }
+            try await key(125)
+            try await wait("First row of current folder selected") { selected(current, "00 Child") }
+        }
+        let folder = child ? "00 Child" : "Adjacent Parent"
+        let filename = child ? "Child.md" : "Parent.md"
+        let target = try await lookup(filename)
+        guard !CFEqual(target, current) else { throw CheckError.interrupted("Expected an adjacent column") }
+        try await focus(target)
+        guard child ? elements(target, kAXSelectedRowsAttribute).isEmpty : selected(target, "00 Current") else {
+            throw CheckError.interrupted("Unexpected adjacent starting selection")
+        }
+        if useAX {
+            guard let row = elements(target, kAXRowsAttribute).first(where: { named($0, filename) }) else {
+                throw CheckError.timeout(filename)
+            }
+            try verifyTarget(window)
+            let status = AXUIElementSetAttributeValue(target, kAXSelectedRowsAttribute as CFString, [row] as CFArray)
+            guard status == .success else { throw CheckError.interrupted("AXSelectedRows \(status.rawValue)") }
+        } else {
+            try await key(125)
+        }
+
+        // Promoting a column replaces the table. Re-resolve by filename.
+        try await wait("Focused column with selected row \(filename)") {
+            guard let view = table(containing: filename, in: window) else { return false }
+            return selected(view, filename) && focused(view)
+        }
+        try await wait("Promoted \(folder) before preview") {
+            attribute(window, kAXTitleAttribute) as? String == folder + " — Rove"
+        }
+        try await key(49)
+        try await wait("Space must open reader for \(filename)") { reading() && text("marker " + filename) }
+        try await key(49)
+        try await wait("Dismiss reader and restore \(filename)") {
+            guard !reading(), let view = table(containing: filename, in: window) else { return false }
+            return selected(view, filename)
+        }
+        print("Verified Space on \(filename) via \(useAX ? "AXSelectedRows" : "Down") and restored the selection.")
+        return
     }
 
     try await wait("Preview fixtures") {
@@ -744,14 +868,16 @@ private let reopenRows = [
     print("Verified both reopens in the original process, including the same-count rename.")
 }
 
-@MainActor func verify() async throws {
+@MainActor func verify(_ adjacent: AdjacentCheck? = nil) async throws {
     let args = CommandLine.arguments.dropFirst()
     let intel = args.contains("--intel")
     let hidden = args.contains("--hidden")
     let previews = args.contains("--previews")
     let reopen = args.contains("--reopen")
-    guard [previews, hidden, reopen].filter({ $0 }).count <= 1 else { throw CheckError.usage }
-    let paths = args.filter { $0 != "--intel" && $0 != "--hidden" && $0 != "--previews" && $0 != "--reopen" }
+    guard [previews, hidden, reopen, adjacent != nil].filter({ $0 }).count <= 1 else { throw CheckError.usage }
+    let paths = args.filter {
+        $0 != "--intel" && $0 != "--hidden" && $0 != "--previews" && $0 != "--reopen" && $0 != "--columns"
+    }
     guard paths.count <= 1, paths.first?.hasPrefix("--") != true else { throw CheckError.usage }
     guard AXIsProcessTrusted() else { throw CheckError.accessibilityRequired }
     guard !hidden || CGPreflightScreenCaptureAccess() else { throw CheckError.screenRecordingRequired }
@@ -790,11 +916,16 @@ private let reopenRows = [
     try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: plist)
     try codesign(["--force", "--sign", "-", "--timestamp=none", bundle.path])
 
-    let names =
-        reopen
-        ? ["Left fixture", "Right fixture", "Requested fixture"]
-        : previews
-            ? ["Preview fixtures"] : hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
+    let names: [String]
+    if adjacent != nil {
+        names = ["Adjacent Parent"]
+    } else if reopen {
+        names = ["Left fixture", "Right fixture", "Requested fixture"]
+    } else if previews {
+        names = ["Preview fixtures"]
+    } else {
+        names = hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
+    }
     let destinations = try names.map { name in
         let url = temp.appendingPathComponent(name, isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
@@ -811,7 +942,14 @@ private let reopenRows = [
         config.arguments += ["-AppleLanguages", "(en)"]
     }
     let instance: NSRunningApplication
-    if reopen {
+    let columnRoot = adjacent == nil ? nil : try prepareColumns(destinations[0], domain: id)
+    if let columnRoot {
+        config.arguments = [
+            "-startup", "Choose folder…", "-startPath", columnRoot.path, "-showStorage", "NO",
+            "-bookmarks", "<>", "-AppleLanguages", "(en)",
+        ]
+        instance = try await workspace.openApplication(at: bundle, configuration: config)
+    } else if reopen {
         try prepareReopening(destinations, domain: id)
         config.arguments = ["-startup", "Previous tabs", "-showStorage", "NO", "-bookmarks", "<>"]
         instance = try await workspace.openApplication(at: bundle, configuration: config)
@@ -853,7 +991,9 @@ private let reopenRows = [
     }
     var failure: Error?
     do {
-        if reopen {
+        if let columnRoot, let adjacent {
+            try await checkPreviews(instance, browser: browser, in: expect(columnRoot), adjacent: adjacent)
+        } else if reopen {
             try await checkReopening(instance, browser: browser, bundle: bundle, folders: destinations)
         } else if previews {
             try await checkPreviews(instance, browser: browser, in: expect(destinations[0]))
@@ -890,7 +1030,16 @@ _ = NSApplication.shared
 NSApp.setActivationPolicy(.prohibited)
 Task { @MainActor in
     do {
-        try await verify()
+        if CommandLine.arguments.dropFirst().contains("--columns") {
+            // Each interaction starts from a fresh window and folder selection.
+            for child in [false, true] {
+                for useAX in [false, true] {
+                    try await verify(AdjacentCheck(child: child, useAX: useAX))
+                }
+            }
+        } else {
+            try await verify()
+        }
         exit(0)
     } catch {
         print("Folder opening check failed", error)

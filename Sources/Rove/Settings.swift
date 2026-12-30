@@ -478,7 +478,7 @@ private struct ShortcutGuide: View {
             ("Copy a dragged item", "⌥ drag"), ("Move within Rove", "⌘ drag"), ("Create a Finder alias", "⌥⌘ drag"),
             ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),
             ("Search files in the palette", "⌘K   @"), ("Show only commands in the palette", "⌘K   >"),
-            ("Quick Open or ⌘K @ · Preview", "↑ or ↓ then Space, or ⌃/"),
+            ("Quick Open or ⌘K · Preview file results", "↑ or ↓ then Space, or ⌃/"),
             ("Quick Open · Split right or below", "⌃V / ⌃X"),
             ("Pane · Split right or below", "⌃W   V / S"), ("Pane · Focus by direction", "⌃W   H J K L"),
             ("Pane · Grow or shrink", "⌃W   + / −"),

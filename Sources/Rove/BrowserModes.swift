@@ -237,6 +237,18 @@ private struct AdjacentDirectory: View {
     }
 }
 
+/// During pointer tracking a selection may turn into a drag. Leave that
+/// interaction to NSTableView's normal action on click release.
+private final class AdjacentFileTable: NSTableView {
+    private(set) var trackingClick = false
+
+    override func mouseDown(with event: NSEvent) {
+        trackingClick = true
+        defer { trackingClick = false }
+        super.mouseDown(with: event)
+    }
+}
+
 private struct AdjacentTable: NSViewRepresentable {
     let rows: [Entry]
     let version: Int
@@ -251,7 +263,7 @@ private struct AdjacentTable: NSViewRepresentable {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
-        let table = NSTableView()
+        let table = AdjacentFileTable()
         table.headerView = nil
         table.style = .plain
         table.intercellSpacing = .zero
@@ -277,6 +289,9 @@ private struct AdjacentTable: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let table = scroll.documentView as? NSTableView else { return }
         let c = context.coordinator
+        // Reloading and highlighting the current folder are not user selections.
+        c.syncing = true
+        defer { c.syncing = false }
         let appearance = FileAppearance(Preferences.shared)
         let reload = c.appearance != appearance || c.version != version || c.previews != pane.listThumbnails
         c.owner = pane
@@ -308,6 +323,7 @@ private struct AdjacentTable: NSViewRepresentable {
         var highlight: String?
         var folder: URL?
         weak var owner: Pane?
+        var syncing = false
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             HighlightRow.reusable(in: tableView, active: false)
@@ -341,13 +357,37 @@ private struct AdjacentTable: NSViewRepresentable {
             owner.activate()
             return owner.owner?.acceptDrop(urls, into: target, operation: fileDropOperation(info)) == true
         }
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !syncing, let table = notification.object as? AdjacentFileTable,
+                !table.trackingClick, NSEvent.pressedMouseButtons == 0,
+                table.window?.firstResponder === table, table.numberOfSelectedRows == 1
+            else { return }
+            // Keyboard and accessibility selections have no clickedRow.
+            promote(table.selectedRow, in: table)
+        }
+
         @objc func choose(_ table: NSTableView) {
-            guard let owner, let folder, rows.indices.contains(table.clickedRow) else {
+            guard rows.indices.contains(table.clickedRow) else {
                 owner?.focus()
                 return
             }
+            promote(table.clickedRow, in: table)
+        }
+
+        private func promote(_ row: Int, in table: NSTableView) {
+            // Navigation changes the root synchronously. A late table action
+            // from the old hierarchy must never navigate the same path twice.
+            guard let owner, let folder, let w = owner.owner, let window = table.window,
+                window === w.window, window.attachedSheet == nil, !table.isHiddenOrHasHiddenAncestor,
+                w.dialog == nil, !w.browserCovered, !w.paletteVisible,
+                w.page.panes.contains(where: { $0 === owner }), owner.displayMode == .columns,
+                rows.indices.contains(row), owner.root.path != folder.path
+            else { return }
+            let parent = owner.root.deletingLastPathComponent().path == folder.path
+            let child = owner.selection.count == 1 && owner.firstSelected?.url.path == folder.path
+            guard parent || child else { return }
             owner.activate()
-            let entry = rows[table.clickedRow]
+            let entry = rows[row]
             if entry.id == owner.root.path { owner.focus() } else { owner.go(folder, select: [entry.url]) }
         }
     }

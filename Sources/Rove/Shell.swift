@@ -39,6 +39,9 @@ struct Shell: View {
     @State private var sidebarWidth = CGFloat(defaults.double(forKey: "sidebarWidth"))
     @State private var inspectorWidth = CGFloat(defaults.double(forKey: "inspectorWidth"))
     private var glass: Bool { w.preferences.glass && !reduceTransparency }
+    static let toolbarHeight: CGFloat = 52
+    static let glassInset: CGFloat = 6
+
     static func sideWidth(_ saved: CGFloat, width: CGFloat) -> CGFloat {
         min(max(188, min(360, width - 674)), saved == 0 ? (width < 1050 ? 190 : 214) : saved)
     }
@@ -58,7 +61,7 @@ struct Shell: View {
                 if w.sidebar {
                     Sidebar(w: w)
                         .navigationSurface(.rail, radius: glass ? 18 : 0)
-                        .padding(glass ? 6 : 0)
+                        .padding(glass ? Self.glassInset : 0)
                         .frame(width: side)
                         .overlay(alignment: .trailing) {
                             WidthHandle(value: $sidebarWidth, current: side, limits: 188...sideLimit, leading: false)
@@ -66,7 +69,7 @@ struct Shell: View {
                     if !glass { Rule(vertical: true) }
                 }
                 VStack(spacing: 0) {
-                    (glass ? Color.clear : Color.rail).frame(height: 52)
+                    (glass ? Color.clear : Color.rail).frame(height: Self.toolbarHeight)
                     Rule()
                     if w.page.comparing, let right = w.page.right { ComparisonBar(w: w, right: right) }
                     HStack(spacing: 0) {

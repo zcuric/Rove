@@ -139,6 +139,13 @@ final class Workspace {
         shelfVisible = !shelf.isEmpty
     }
 
+    func trimInactiveTabs() {
+        let current = page
+        for tab in tabs where tab !== current {
+            for pane in tab.panes { pane.trimInactiveListing() }
+        }
+    }
+
     func suspendForReopen() {
         preview.dismiss()
         if paletteVisible { palette.dismiss() }

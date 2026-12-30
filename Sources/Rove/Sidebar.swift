@@ -38,7 +38,8 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: glass ? 40 : 52)
+            // Keep the entire first row below the toolbar's hit area.
+            Color.clear.frame(height: Shell.toolbarHeight - (glass ? Shell.glassInset : 0))
             if prefs.showTabBar && w.verticalTabs && prefs.verticalPosition == .top { tabDock }
             ScrollViewReader { reader in
                 ScrollView {
@@ -64,9 +65,17 @@ struct Sidebar: View {
                             }.padding(.top, 10)
                         }
                     }.padding(.horizontal, glass ? 8 : 10).padding(.bottom, 12)
-                }.scrollIndicators(.automatic).onChange(of: tabsInLocations ? selectedTab : nil, initial: true) {
-                    _, selection in
+                }
+                .scrollIndicators(.automatic)
+                .onChange(of: tabsInLocations ? selectedTab : nil) { _, selection in
                     if let selection { reader.scrollTo(selection.id) }
+                }
+                .onGeometryChange(for: CGFloat.self) {
+                    $0.size.height
+                } action: { _ in
+                    // A shorter viewport can clip a stationary selection. Measure
+                    // the visible sidebar, so ordinary scrolling doesn't jump back.
+                    if tabsInLocations, let selectedTab { reader.scrollTo(selectedTab.id) }
                 }
             }
             if prefs.showTabBar && w.verticalTabs && prefs.verticalPosition == .bottom { tabDock }
