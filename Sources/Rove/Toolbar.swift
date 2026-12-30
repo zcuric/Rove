@@ -111,7 +111,12 @@ extension Workspace {
         case .sidebar: sidebar ? "Hide the sidebar" : "Show the sidebar"
         case .terminal: "Open this folder in " + catalog.preferredTerminal.name
         case .console: page.consoleVisible ? "Hide terminal panel" : "Show terminal panel"
-        case .inspector: inspector ? "Hide inspector" : "Show inspector"
+        case .inspector:
+            if !inspectorFits {
+                "Widen the window or stack the panes to show the inspector"
+            } else {
+                inspector ? "Hide inspector" : "Show inspector"
+            }
         case .hidden: pane.hidden ? "Hide hidden files" : "Show hidden files"
         case .list: "Show files as a list"
         case .grid: "Show files as icons"

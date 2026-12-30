@@ -1,5 +1,65 @@
 import AppKit
 
+/// Launch Services can send requests before the application finishes
+/// launching. Keep folder checks ordered and off the main thread. A stat on
+/// an unavailable volume must not block editing, navigation or termination.
+@MainActor final class FolderRequests {
+    enum Destination: Equatable, Sendable {
+        case folders([URL])
+        case files([URL])
+    }
+
+    private struct Batch: Sendable {
+        var urls: [URL]
+        let reveal: Bool
+    }
+
+    private let worker = DispatchQueue(label: "local.rove.desktop.open", qos: .userInitiated)
+    private let validate: @Sendable ([URL]) -> [URL]
+    private let deliver: @MainActor (Destination) -> Void
+    private var waiting = [Batch]()
+    private(set) var checking = false
+
+    init(
+        validate: @escaping @Sendable ([URL]) -> [URL] = { ServiceRequest.folders($0) },
+        deliver: @escaping @MainActor (Destination) -> Void
+    ) {
+        self.validate = validate
+        self.deliver = deliver
+    }
+
+    func append(_ urls: [URL], reveal: Bool = false) {
+        guard !urls.isEmpty else { return }
+        // Coalesce a launch batch. Each Finder selection has its own intent.
+        if !reveal, waiting.last?.reveal == false {
+            waiting[waiting.count - 1].urls.append(contentsOf: urls)
+        } else {
+            waiting.append(Batch(urls: urls, reveal: reveal))
+        }
+    }
+
+    func start() {
+        guard !checking, !waiting.isEmpty else { return }
+        checking = true
+        let batch = waiting.removeFirst()
+        worker.async { [validate, weak self] in
+            // A single directory opens in place. Multiple items are always
+            // selected in their parent folders without statting every item.
+            let folders = batch.reveal && batch.urls.count > 1 ? [] : validate(batch.urls)
+            let result: Destination = batch.reveal && folders.isEmpty ? .files(batch.urls) : .folders(folders)
+            DispatchQueue.main.async { [weak self] in self?.finish(result) }
+        }
+    }
+
+    private func finish(_ destination: Destination) {
+        // Do not open the saved page for an invalid first batch if a
+        // subsequent launch request is already in flight.
+        checking = false
+        start()
+        if !checking || destination != .folders([]) { deliver(destination) }
+    }
+}
+
 enum ServiceRequest {
     /// Keep incoming folder requests local and ordered. Opening a document
     /// here must never recursively relaunch its default application.
@@ -31,12 +91,7 @@ enum ServiceRequest {
 }
 
 extension Workspace {
-    func revealInBrowser(_ urls: [URL]) {
-        guard let first = urls.first else { return }
-        if urls.count == 1 && first.directory {
-            showFolder(first)
-            return
-        }
+    func revealFiles(_ urls: [URL]) {
         let groups = Dictionary(grouping: urls) { $0.deletingLastPathComponent().path }
         for path in groups.keys.sorted() {
             showFolder(.folder(path))

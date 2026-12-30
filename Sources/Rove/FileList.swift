@@ -1,7 +1,7 @@
 import RoveCore
 import SwiftUI
 
-@MainActor func fileKey(_ event: NSEvent, pane: Pane) -> Bool {
+@MainActor func fileKey(_ event: NSEvent, pane: Pane, fullKeyboardAccess: Bool? = nil) -> Bool {
     guard let w = pane.owner else { return false }
     // Accessibility and keyboard focus can enter a table without a click.
     // Never dispatch a transfer through a different or detached selection.
@@ -35,6 +35,8 @@ import SwiftUI
         case 51: pane.up()
         case 53: if pane.searching { pane.clearSearch() } else { pane.selection = [] }
         case 48:
+            // Let AppKit advance through the full key loop when requested.
+            if fullKeyboardAccess ?? NSApplication.shared.isFullKeyboardAccessEnabled { return false }
             if let other = w.page.other {
                 w.activate(other)
                 other.focus()

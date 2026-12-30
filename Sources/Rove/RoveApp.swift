@@ -38,6 +38,17 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
         super.close()
     }
 
+    @discardableResult
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        // SwiftUI tab hints need to follow the actual responder, including
+        // focus changes made by accessibility or by the terminal itself.
+        if let w = workspace, w.terminalOwnsCloseShortcut != w.terminalFocused {
+            w.terminalOwnsCloseShortcut = w.terminalFocused
+        }
+        return accepted
+    }
+
     override func resignKey() {
         HelpTag.shared.dismiss()
         workspace?.paneGuide = false
@@ -143,13 +154,15 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
 
 @main @MainActor
 final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
-    private lazy var w = Workspace(opening: ServiceRequest.folders(pending))
+    private lazy var w = Workspace()
     private var browsers = [NSWindow: Workspace]()
     private var window: NSWindow? { w.window }
     private var readyWindow: RoveWindow?
     private var memoryPressure: DispatchSourceMemoryPressure?
     private var launched = false
-    private var pending = [URL]()
+    private var requests: FolderRequests?
+    private enum AfterRequests { case reopen, quit }
+    private var afterRequests: AfterRequests?
     private var monitor: Any?
 
     static func main() {
@@ -161,6 +174,13 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A normal launch takes the original synchronous path. When Finder
+        // supplies a folder, select it before starting any saved panes.
+        if let requests { requests.start() } else { finishLaunch(opening: []) }
+    }
+
+    private func finishLaunch(opening folders: [URL]) {
+        if !folders.isEmpty { w = Workspace(opening: folders) }
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.servicesProvider = self
         NSApp.appearance = w.preferences.appearance.appearance
@@ -172,7 +192,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         makeMenu()
         launched = true
         NSApp.activate(ignoringOtherApps: true)
-        pending.removeAll()
+        requests?.start()
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in self?.discardReadyWindow() }
         pressure.activate()
@@ -333,10 +353,47 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        if !launched { pending.append(contentsOf: urls) } else { openFolders(urls) }
+        enqueue(urls)
     }
-    private func openFolders(_ urls: [URL]) {
-        let folders = ServiceRequest.folders(urls)
+
+    private func enqueue(_ urls: [URL], reveal: Bool = false) {
+        guard !urls.isEmpty else { return }
+        if requests == nil {
+            requests = FolderRequests { [weak self] in self?.receive($0) }
+        }
+        requests?.append(urls, reveal: reveal)
+        if launched { requests?.start() }
+    }
+
+    private func receive(_ destination: FolderRequests.Destination) {
+        switch destination {
+        case .folders(let folders):
+            if !launched { finishLaunch(opening: folders) } else { openFolders(folders) }
+        case .files(let urls):
+            // Services register during launch. Choose the window now, since
+            // the previously active browser can close during validation.
+            if browsers.isEmpty { reopenBrowser() }
+            if w.dialog != nil || w.gallery != nil || w.reader != nil || w.assistant != nil
+                || w.window?.attachedSheet != nil
+            {
+                w.newWindow()
+            }
+            if w.paletteVisible { w.palette.dismiss() }
+            w.revealFiles(urls)
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        }
+        guard let afterRequests, requests?.checking != true else { return }
+        self.afterRequests = nil
+        guard browsers.isEmpty else { return }
+        if afterRequests == .reopen {
+            reopenBrowser()
+        } else if !w.preferences.keepReady, !NSApp.windows.contains(where: \.isVisible) {
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func openFolders(_ folders: [URL]) {
         guard let first = folders.first else { return }
         if browsers.isEmpty {
             reopenBrowser(opening: folders)
@@ -365,28 +422,31 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
             error.pointee = "Select files or folders in Finder."
             return
         }
-        if browsers.isEmpty { reopenBrowser() }
-        if userData == "shelf" {
-            w.collect(urls)
-        } else {
-            if w.dialog != nil || w.gallery != nil || w.reader != nil || w.assistant != nil
-                || w.window?.attachedSheet != nil
-            {
-                w.newWindow()
-            }
-            if w.paletteVisible { w.palette.dismiss() }
-            w.revealInBrowser(urls)
+        if userData == "reveal" {
+            enqueue(urls, reveal: true)
+            return
         }
+        if browsers.isEmpty { reopenBrowser() }
+        w.collect(urls)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard launched else { return true }
+        if browsers.isEmpty, requests?.checking == true {
+            afterRequests = .reopen
+            return true
+        }
         if browsers.isEmpty { reopenBrowser() } else { window?.makeKeyAndOrderFront(nil) }
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        !w.preferences.keepReady
+        guard !w.preferences.keepReady else { return false }
+        // A pending folder request can still reopen the last browser.
+        guard requests?.checking == true else { return true }
+        afterRequests = .quit
+        return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if let busy = browsers.values.first(where: { $0.activity != nil }) {

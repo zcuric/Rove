@@ -85,6 +85,34 @@ final class TabGuardTests: XCTestCase {
         XCTAssertTrue(w.page === last)
     }
 
+    @MainActor func testBrowserCloseHintYieldsToTerminalFocusWithoutLaunchingAShell() {
+        _ = NSApplication.shared
+        let w = Workspace(root: folder)
+        let window = RoveWindow(
+            contentRect: .init(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        w.window = window
+        window.workspace = w
+        let other = TabChip(w: w, tab: w.page)
+        w.newTab()
+        let active = TabChip(w: w, tab: w.page)
+        let session = TerminalSession(.shell(in: folder, path: "/usr/bin:/bin"))
+        w.page.sessions = [session]
+        w.page.consoleVisible = true
+        window.contentView?.addSubview(session.view)
+        defer { session.terminate() }
+        XCTAssertEqual(active.closeShortcut, Action.close.hint)
+        XCTAssertEqual(other.closeShortcut, "")
+        XCTAssertTrue(window.makeFirstResponder(session.view))
+        XCTAssertEqual(w.label(.close), "Close Terminal Tab")
+        XCTAssertEqual(active.closeShortcut, "")
+        XCTAssertTrue(window.firstResponder === session.view)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(active.closeShortcut, Action.close.hint)
+        XCTAssertEqual(other.closeShortcut, "")
+        XCTAssertFalse(session.started)
+    }
+
     @MainActor func testCloseLabelsDistinguishDuplicateTabsAndFollowReordering() {
         let w = Workspace(root: folder)
         let first = w.page

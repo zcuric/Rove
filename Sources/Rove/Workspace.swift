@@ -45,6 +45,10 @@ final class Workspace {
     var inspector = defaults.object(forKey: "inspector") as? Bool ?? true {
         didSet { defaults.set(inspector, forKey: "inspector") }
     }
+    // Transient window state never overwrites the user's inspector preference.
+    var inspectorFits = true
+    var inspectorVisible: Bool { inspectorFits && inspector }
+    var terminalOwnsCloseShortcut = false
     let library: WorkspaceLibrary
     let preferences = Preferences.shared
     var pins: [Bookmark] {

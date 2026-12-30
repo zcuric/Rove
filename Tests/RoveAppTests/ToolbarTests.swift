@@ -60,6 +60,47 @@ final class ToolbarTests: XCTestCase {
         try await eventually { !w.inspector && button.accessibilityLabel() == "Show Inspector" }
     }
 
+    @MainActor func testNarrowSplitDisablesInspectorWithoutForgettingItsPreference() async throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        let saved = (w.inspector, w.preferences.quickTooltips)
+        defer { (w.inspector, w.preferences.quickTooltips) = saved }
+        w.inspector = true
+        w.preferences.quickTooltips = true
+        let group = ToolbarActions(w, .inspector, placement: .init())
+        let button = try XCTUnwrap(group.subviews.first as? NSButton)
+        let width: CGFloat = 1024
+        let browser = width - Shell.sideWidth(214, width: width)
+        XCTAssertTrue(Shell.inspectorFits(browserWidth: browser, sideBySide: false))
+        w.inspectorFits = Shell.inspectorFits(browserWidth: browser, sideBySide: true)
+        try await eventually { !button.isEnabled }
+        XCTAssertFalse(w.enabled(.inspector))
+        XCTAssertFalse(w.inspectorVisible)
+        XCTAssertEqual(w.label(.inspector), "Show Inspector")
+        XCTAssertEqual(button.accessibilityLabel(), w.label(.inspector))
+        XCTAssertEqual(button.accessibilityHelp(), "Widen the window or stack the panes to show the inspector")
+        XCTAssertNil(button.toolTip)
+        w.preferences.quickTooltips = false
+        try await eventually { button.toolTip == button.accessibilityHelp() }
+        w.perform(.inspector)
+        XCTAssertTrue(w.inspector)
+        XCTAssertTrue(defaults.bool(forKey: "inspector"))
+        w.palette.show(.command, query: ">inspector")
+        XCTAssertFalse(w.palette.results.contains { $0.title == "Show Inspector" || $0.title == "Hide Inspector" })
+        w.palette.hide(focus: false)
+        w.inspectorFits = Shell.inspectorFits(browserWidth: browser + 1, sideBySide: true)
+        try await eventually { button.isEnabled && button.accessibilityLabel() == "Hide Inspector" }
+        XCTAssertTrue(w.inspectorVisible)
+        w.palette.show(.command, query: ">inspector")
+        XCTAssertTrue(w.palette.results.contains { $0.title == "Hide Inspector" })
+        w.palette.hide(focus: false)
+        w.perform(.inspector)
+        w.inspectorFits = false
+        w.perform(.inspector)
+        w.inspectorFits = true
+        XCTAssertFalse(w.inspectorVisible)
+    }
+
     @MainActor func testSplitControlsKeepTheActivePaneAndFollowSelection() async throws {
         _ = NSApplication.shared
         let w = Workspace(root: root)

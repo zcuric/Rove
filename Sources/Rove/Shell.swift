@@ -42,13 +42,16 @@ struct Shell: View {
     static func sideWidth(_ saved: CGFloat, width: CGFloat) -> CGFloat {
         min(max(188, min(360, width - 674)), saved == 0 ? (width < 1050 ? 190 : 214) : saved)
     }
+    static func inspectorFits(browserWidth: CGFloat, sideBySide: Bool) -> Bool {
+        !sideBySide || browserWidth > 810
+    }
     var body: some View {
         GeometryReader { geo in
             let sideLimit = max(188, min(360, geo.size.width - 674))
             let side = Self.sideWidth(sidebarWidth, width: geo.size.width)
             let browserWidth = geo.size.width - (w.sidebar ? side : 0)
             let split = w.page.right != nil && !w.page.stacked
-            let showInspector = w.inspector && (!split || browserWidth > 810)
+            let inspectorFits = Self.inspectorFits(browserWidth: browserWidth, sideBySide: split)
             let inspectorLimit = min(556, max(225, browserWidth - (split ? 568 : 429)))
             let info = min(inspectorLimit, inspectorWidth == 0 ? (geo.size.width < 1100 ? 236 : 265) : inspectorWidth)
             HStack(spacing: 0) {
@@ -68,7 +71,7 @@ struct Shell: View {
                     if w.page.comparing, let right = w.page.right { ComparisonBar(w: w, right: right) }
                     HStack(spacing: 0) {
                         panes
-                        if showInspector {
+                        if inspectorFits && w.inspector {
                             Rule(vertical: true)
                             Inspector(w: w).frame(width: info)
                                 .overlay(alignment: .leading) {
@@ -92,6 +95,9 @@ struct Shell: View {
                 }
             }
             .accessibilityHidden(w.browserCovered)
+            .onChange(of: inspectorFits, initial: true) { _, fits in
+                if w.inspectorFits != fits { w.inspectorFits = fits }
+            }
             .onChange(of: BrowserToolbar.Layout(w, sidebar: w.sidebar ? side : 0, glass: glass), initial: true) {
                 _, layout in
                 (w.window as? RoveWindow)?.browserToolbar?.update(layout)

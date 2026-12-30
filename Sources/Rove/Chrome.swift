@@ -524,6 +524,9 @@ struct TabChip: View {
     @State private var target = false
     @State private var hovered = false
     private var position: Int? { w.tabs.firstIndex { $0 === tab } }
+    var closeShortcut: String {
+        tab === w.page && !w.terminalOwnsCloseShortcut ? Action.close.hint : ""
+    }
     var closeLabel: String {
         guard let position else { return "Close Tab" }
         return "Close Tab \(position + 1), \(tab.tabTitle)"
@@ -552,7 +555,7 @@ struct TabChip: View {
                 .accessibilityLabel(Text(verbatim: tab.tabTitle))
                 .accessibilityAddTraits(active ? .isSelected : [])
             Tool(
-                "xmark", closeLabel, detail: "Close this tab", shortcut: active ? Action.close.hint : "", size: 10,
+                "xmark", closeLabel, detail: "Close this tab", shortcut: closeShortcut, size: 10,
                 width: 22
             ) {
                 w.close(tab)

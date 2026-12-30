@@ -257,8 +257,11 @@ enum Action: String, CaseIterable {
         }
     }
 
+    @MainActor static var paneTabHint: String {
+        NSApp?.isFullKeyboardAccessEnabled == true ? "⌃W   W" : "Tab"
+    }
     @MainActor var hint: String {
-        if self == .switchPane && Preferences.shared.finderKeys { return "Tab" }
+        if self == .switchPane && Preferences.shared.finderKeys { return Self.paneTabHint }
         if self == .rename && Preferences.shared.finderKeys { return "↩" }
         if self == .moveAcross { return "F6" }
         if self == .copyAcross { return "F5" }
@@ -390,7 +393,7 @@ enum Action: String, CaseIterable {
 @MainActor extension Workspace {
     func label(_ action: Action) -> String {
         switch action {
-        case .inspector: return inspector ? "Hide Inspector" : "Show Inspector"
+        case .inspector: return inspectorVisible ? "Hide Inspector" : "Show Inspector"
         case .sidebar: return sidebar ? "Hide Sidebar" : "Show Sidebar"
         case .shelf: return shelfVisible ? "Hide Transfer Shelf" : "Show Transfer Shelf"
         case .hidden: return pane.hidden ? "Hide Hidden Files" : "Show Hidden Files"
@@ -429,6 +432,7 @@ enum Action: String, CaseIterable {
             return !p.selection.isEmpty
         case .openTab, .openSide, .openBelow: return p.selection.count == 1 && p.firstSelected?.isDirectory == true
         case .switchPane: return page.right != nil
+        case .inspector: return inspectorFits
         case .back: return !p.past.isEmpty
         case .forward: return !p.future.isEmpty
         case .up: return p.root.path != "/" || p.searching
@@ -504,7 +508,7 @@ enum Action: String, CaseIterable {
         case .list: p.grid = false
         case .grid: p.grid = true
         case .sidebar: sidebar.toggle()
-        case .inspector: inspector.toggle()
+        case .inspector: if inspectorFits { inspector.toggle() }
         case .split: split(stacked: false)
         case .paneCommands: paneGuide.toggle()
         case .switchPane:

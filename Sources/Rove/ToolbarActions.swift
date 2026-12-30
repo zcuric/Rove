@@ -368,7 +368,8 @@ extension Workspace {
                 ButtonInfo(
                     action: action, symbol: action.symbol, title: label(action),
                     detail: toolDetail(action) ?? label(action),
-                    shortcut: action.hint, active: toolSelected(action), enabled: enabled(action))
+                    shortcut: action == .inspector && !inspectorFits ? "" : action.hint,
+                    active: toolSelected(action), enabled: enabled(action))
             ]
         }
     }
@@ -396,7 +397,7 @@ extension Workspace {
 
     private func toolSelected(_ action: Action) -> Bool {
         switch action {
-        case .inspector: inspector
+        case .inspector: inspectorVisible
         case .hidden: pane.hidden
         case .pin: pinned(pinURL)
         case .verticalTabs: verticalTabs

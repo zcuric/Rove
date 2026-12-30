@@ -274,6 +274,9 @@ struct SettingsView: View {
                 Toggle("Show path bar", isOn: $prefs.pathBar)
                 Toggle("Show status bar", isOn: $prefs.statusBar)
                 Toggle("Show inspector in this window", isOn: $w.inspector)
+                if !w.inspectorFits, let reason = w.toolDetail(.inspector) {
+                    Text(reason).foregroundStyle(.secondary)
+                }
                 Picker("Tab icons", selection: $prefs.tabIcons) {
                     ForEach(TabIconStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -467,9 +470,10 @@ private struct ShortcutGuide: View {
     }
     private var guide: [(String, String)] {
         var items = Action.allCases.map { ($0.rawValue, $0.hint) }.filter { !$0.1.isEmpty }
+        if !prefs.finderKeys { items.append(("Switch panes", Action.paneTabHint)) }
         items += [
             ("Open selection", "⌘↓"), ("Rename selection", "F2"), ("Quick Look", "F3"), ("New folder", "F7"),
-            ("Rename in a single pane", "F5"), ("Switch panes", "Tab"), ("Move between tabs", "⌃Tab / ⌃⇧Tab"),
+            ("Rename in a single pane", "F5"), ("Move between tabs", "⌃Tab / ⌃⇧Tab"),
             ("Expand or collapse a folder in List view", prefs.finderKeys ? "← / →" : "⌥← / ⌥→"),
             ("Copy a dragged item", "⌥ drag"), ("Move within Rove", "⌘ drag"), ("Create a Finder alias", "⌥⌘ drag"),
             ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),

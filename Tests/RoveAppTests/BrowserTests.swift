@@ -30,15 +30,27 @@ final class BrowserTests: XCTestCase {
         let received = ServiceRequest.urls(from: board)
         XCTAssertEqual(received.map(\.path), [first.path, second.path])
         let w = Workspace(root: root)
-        w.revealInBrowser(received)
+        let requests = FolderRequests { target in
+            switch target {
+            case .folders(let folders): for folder in folders { w.showFolder(folder) }
+            case .files(let items): w.revealFiles(items)
+            }
+        }
+        requests.append(received, reveal: true)
+        requests.start()
+        try await eventually { !requests.checking }
         w.pane.start()
         defer { for pane in w.tabs.flatMap(\.panes) { pane.leave() } }
         try await eventually { w.pane.selection.count == 2 }
         XCTAssertEqual(w.tabs.count, 1)
-        w.revealInBrowser([folders[0]])
+        requests.append([folders[0]], reveal: true)
+        requests.start()
+        try await eventually { !requests.checking }
         XCTAssertEqual(w.tabs.count, 2)
         XCTAssertEqual(w.pane.root.path, folders[0].path)
-        w.revealInBrowser([root])
+        requests.append([root], reveal: true)
+        requests.start()
+        try await eventually { !requests.checking }
         XCTAssertEqual(w.tabs.count, 2)
         XCTAssertEqual(w.pane.root.path, root.path)
         board.clearContents()

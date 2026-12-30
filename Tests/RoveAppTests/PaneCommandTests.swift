@@ -68,6 +68,30 @@ extension BrowserTests {
         }
     }
 
+    @MainActor func testTabRespectsTheSystemKeyLoopInBothSplitDirections() throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        let tab = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+        let first = w.pane
+        XCTAssertFalse(fileKey(tab, pane: first, fullKeyboardAccess: false))
+        w.split()
+        defer { for pane in w.page.panes { pane.leave() } }
+        let other = try XCTUnwrap(w.page.right)
+        for stacked in [false, true] {
+            w.page.stacked = stacked
+            w.activate(first)
+            XCTAssertFalse(fileKey(tab, pane: first, fullKeyboardAccess: true))
+            XCTAssertTrue(w.pane === first)
+            XCTAssertTrue(fileKey(tab, pane: first, fullKeyboardAccess: false))
+            XCTAssertTrue(w.pane === other)
+            w.performPaneCommand(.next)
+            XCTAssertTrue(w.pane === first)
+        }
+    }
+
     @MainActor func testF5NeverChangesToRenameInABusySplit() async throws {
         _ = NSApplication.shared
         let w = Workspace(root: root)
