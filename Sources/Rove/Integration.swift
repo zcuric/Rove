@@ -80,49 +80,75 @@ struct FolderHandlerSettings: View {
     private var isRove: Bool { app != nil && app?.id == rove?.id }
     private var otherCopy: Bool { isRove && app?.url != rove?.url }
 
-    var body: some View {
-        Section {
-            HStack {
-                Text("Default folder app")
-                Spacer()
-                Text(current).foregroundStyle(.secondary)
-                if busy { ProgressView().controlSize(.small) }
-                if isRove {
-                    if let previous, previous.id != FolderApplication.finder {
-                        Button("Restore \(previous.name)…") { confirm(previous) }
-                    }
-                    Button("Restore Finder…") { confirm(finder) }.disabled(finder == nil)
-                } else {
-                    Button("Use Rove…") { confirm(rove) }.disabled(!movable || rove == nil)
-                }
-            }.disabled(busy)
-            if !movable {
-                Label(
-                    "Copy Rove to Applications and open that copy to make it the default.", systemImage: "externaldrive"
-                )
-                .foregroundStyle(.secondary)
-            } else if otherCopy {
-                HStack {
-                    Text("macOS opens a different copy of Rove.").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Use This Copy…") { confirm(rove) }.disabled(busy)
-                }
+    @State private var icon: NSImage?
+    private let explanation =
+        "Apps that respect the folder default open folders here. Finder still manages the desktop and Reveal in Finder."
+
+    @ViewBuilder private var handler: some View {
+        HStack {
+            Text("Default folder app")
+            Spacer()
+            if showExtras, let icon {
+                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
             }
-            if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            if showExtras {
-                Toggle("Use Finder keyboard shortcuts", isOn: $prefs.finderKeys)
-                DisclosureGroup("Finder Services", isExpanded: $showServices) {
-                    Text("Select files in Finder, then choose Finder → Services → Reveal in Rove or Add to Rove Shelf.")
-                    Text("Assign keys in System Settings → Keyboard → Keyboard Shortcuts → Services.")
-                        .foregroundStyle(.secondary)
+            Text(current).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if busy { ProgressView().controlSize(.small) }
+            if isRove {
+                if let previous, previous.id != FolderApplication.finder {
+                    Button("Restore \(previous.name)…") { confirm(previous) }
                 }
+                Button("Restore Finder…") { confirm(finder) }.disabled(finder == nil)
+            } else {
+                Button("Use Rove…") { confirm(rove) }.disabled(!movable || rove == nil)
             }
-        } header: {
-            Text("macOS integration")
-        } footer: {
-            Text(
-                "Apps that respect the folder default open folders here. Finder still manages the desktop and Reveal in Finder."
+        }.disabled(busy)
+        if !movable {
+            Label(
+                "Copy Rove to Applications and open that copy to make it the default.", systemImage: "externaldrive"
             )
+            .foregroundStyle(.secondary)
+        } else if otherCopy {
+            HStack {
+                Text("macOS opens a different copy of Rove.").foregroundStyle(.secondary)
+                Spacer()
+                Button("Use This Copy…") { confirm(rove) }.disabled(busy)
+            }
+        }
+        if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+    }
+
+    var body: some View {
+        Group {
+            if showExtras {
+                VStack(alignment: .leading, spacing: 7) {
+                    SettingsBlock(.integration) {
+                        handler.padding(.vertical, 8)
+                        SettingsRule()
+                        SettingsSwitch(.finderKeys, isOn: $prefs.finderKeys)
+                        SettingsRule()
+                        DisclosureGroup("Finder Services", isExpanded: $showServices) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(
+                                    "Select files in Finder, then choose Finder → Services → Reveal in Rove or Add to Rove Shelf."
+                                )
+                                Text("Assign keys in System Settings → Keyboard → Keyboard Shortcuts → Services.")
+                                    .foregroundStyle(Color.muted)
+                            }.font(.callout).padding(.vertical, 6)
+                        }
+                        .padding(.vertical, 9)
+                    }
+                    SettingsFooter(explanation)
+                }
+            } else {
+                Section {
+                    handler
+                } header: {
+                    Text("macOS integration")
+                } footer: {
+                    Text(explanation)
+                }
+            }
         }
         .onAppear { refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -140,7 +166,11 @@ struct FolderHandlerSettings: View {
     }
 
     private func refresh() {
-        app = FolderApplication(NSWorkspace.shared.urlForApplication(toOpen: UTType.folder))
+        let next = FolderApplication(NSWorkspace.shared.urlForApplication(toOpen: UTType.folder))
+        if showExtras && next?.url != app?.url {
+            icon = next.map { NSWorkspace.shared.icon(forFile: $0.url.path) }
+        }
+        app = next
         finder = FolderApplication.installed(FolderApplication.finder)
         let saved = defaults.string(forKey: FolderApplication.previousKey)
         previous = saved != rove?.id ? FolderApplication.installed(saved) : nil

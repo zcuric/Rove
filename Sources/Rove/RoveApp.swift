@@ -363,7 +363,12 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 return
             }
         }
-        if w === retiring, let next = browsers.values.first { w = next }
+        // A non-key browser may still own Settings. Move its editing surface
+        // to an open browser before detaching the retiring pane.
+        if let next = w === retiring ? browsers.values.first : w {
+            SettingsController.replaceBrowser(retiring, with: next)
+            w = next
+        }
         retiring.window = nil
         key.contentView = nil
         key.delegate = nil
@@ -771,13 +776,24 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         if browsers.isEmpty, NSApp.keyWindow == nil {
             return [.newWindow, .tab, .settings, .shortcuts, .customize].contains(action)
         }
+        // Settings and its search editor own their menu commands even when
+        // a browser in the background has a document or photo open.
+        if let key = NSApp.keyWindow as? SettingsWindow {
+            if let editor, editing(action) != nil {
+                item.title = action.rawValue
+                return editor.isEditable || [.copy, .select].contains(action)
+            }
+            return key.attachedSheet == nil && [.close, .newWindow, .settings, .shortcuts, .customize].contains(action)
+        }
         if w.gallery != nil { return false }
         if w.reader != nil {
             if action == .systemPreview { return true }
             return editor != nil && editing(action) != nil
                 && (editor?.isEditable == true || [.copy, .select].contains(action))
         }
-        if (action == .quickOpen || action == .paneCommands) && editor != nil { return false }
+        if let editor, action == .paneCommands || (action == .quickOpen && w.searchField?.currentEditor() !== editor) {
+            return false
+        }
         if editor != nil && editing(action) != nil {
             item.title = action.rawValue
             return true

@@ -48,44 +48,51 @@ struct ToolbarSettings: View {
     let w: Workspace
     @Bindable var prefs: Preferences
     var body: some View {
-        Form {
-            Section {
-                Toggle("Show tooltips sooner", isOn: $prefs.quickTooltips)
-                    .help("Turn off to use the standard macOS help tags and timing")
-            }
-            Section {
-                if prefs.toolbar.isEmpty { Text("No buttons on the tab bar").foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 7) {
+            SettingsBlock(.buttons) {
+                SettingsSwitch(
+                    .quickTooltips,
+                    "Turn off to use the standard macOS timing.", isOn: $prefs.quickTooltips)
+                if prefs.toolbar.isEmpty {
+                    SettingsRule()
+                    Text("No buttons on the tab bar").foregroundStyle(Color.muted).frame(minHeight: 38)
+                }
                 ForEach(prefs.toolbar, id: \.self) { action in
-                    current(action).modifier(MovableTool(prefs: prefs, action: action))
+                    SettingsRule()
+                    current(action).frame(minHeight: 38)
+                        .modifier(MovableTool(prefs: prefs, action: action))
                 }
-            } header: {
-                HStack {
-                    Text("On the tab bar")
-                    Spacer()
-                    Button("Restore Defaults") { prefs.toolbar = Preferences.initialTools }
-                        .buttonStyle(.borderless).font(.body)
-                }
-            } footer: {
-                Text(
-                    "Drag buttons here or on the tab bar to reorder them. macOS puts extra buttons in the overflow menu."
-                )
+                SettingsRule()
+                Button("Restore Defaults") { prefs.toolbar = Preferences.initialTools }
+                    .disabled(prefs.toolbar == Preferences.initialTools)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .trailing)
             }
-            Section("Add a button") {
-                LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 5) {
-                    ForEach(Preferences.tools.filter { !prefs.toolbar.contains($0) }, id: \.self) { action in
-                        Button {
-                            prefs.place(action, at: prefs.toolbar.count)
-                        } label: {
-                            HStack {
-                                Image(systemName: action.symbol).foregroundStyle(Color.accentColor).frame(width: 20)
-                                Text(action.rawValue).lineLimit(1)
-                                Spacer()
-                                Image(systemName: "plus.circle").foregroundStyle(.secondary)
-                            }.frame(height: 32).padding(.horizontal, 8)
-                        }.buttonStyle(Press())
-                    }
-                }
+            SettingsFooter(
+                "Drag buttons here or on the tab bar to reorder them. Extra buttons appear in the overflow menu.")
+        }
+        SettingsBlock(.availableButtons) {
+            let available = Preferences.tools.filter { !prefs.toolbar.contains($0) }
+            if available.isEmpty {
+                Text("All buttons are on the tab bar.").foregroundStyle(Color.muted).frame(minHeight: 38)
             }
+            LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 4) {
+                ForEach(available, id: \.self) { action in
+                    Button {
+                        prefs.place(action, at: prefs.toolbar.count)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: action.symbol).foregroundStyle(Color.tint).frame(width: 18)
+                            Text(action.rawValue).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                            Image(systemName: "plus.circle").foregroundStyle(Color.muted)
+                        }
+                        .frame(minHeight: 32).padding(.horizontal, 5)
+                        .multilineTextAlignment(.leading)
+                    }.buttonStyle(Press())
+                        .accessibilityLabel("Add " + action.rawValue)
+                        .help("Add " + action.rawValue + " to the tab bar")
+                }
+            }.padding(.vertical, 7)
         }
     }
     private func current(_ action: Action) -> some View {
@@ -96,10 +103,14 @@ struct ToolbarSettings: View {
             Text(action.rawValue)
             Spacer()
             Text(action.hint).foregroundStyle(.secondary).font(.callout)
-            Tool("chevron.up", "Move earlier", size: 11, width: 23) { prefs.place(action, at: slot - 1) }
-                .disabled(slot == 0)
-            Tool("chevron.down", "Move later", size: 11, width: 23) { prefs.place(action, at: slot + 1) }
-                .disabled(slot + 1 >= prefs.toolbar.count)
+            Tool("chevron.up", "Move " + action.rawValue + " earlier", size: 11, width: 23) {
+                prefs.place(action, at: slot - 1)
+            }
+            .disabled(slot == 0)
+            Tool("chevron.down", "Move " + action.rawValue + " later", size: 11, width: 23) {
+                prefs.place(action, at: slot + 1)
+            }
+            .disabled(slot + 1 >= prefs.toolbar.count)
             Tool("minus.circle", "Remove " + action.rawValue, size: 14, width: 23) { prefs.hide(action) }
         }
     }

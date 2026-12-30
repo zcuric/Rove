@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.36/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.37/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 36** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 37** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.36 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.37 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -61,7 +61,7 @@ Hover over a toolbar icon to see its action and current keyboard shortcut. Closi
 2. Press **⌘P** for [Quick Open](#quick-open). Type words from a filename to search this Mac, or press ⇧Tab to search subfolders by path or initials. Press ↓ and Space to preview a match or ⌘Return to reveal it.
 3. Press **⌘K**. Look up commands, tabs, active terminal sessions, pinned searches, recent folders, and files here. Type `@` for files only, `>` for commands only, or a path beginning with `/`, `~`, `./`, or `../`. Tab completes folder names.
 4. Press **⌘B** on a selection to collect it. Visit another folder, collect more items, then press **⌥⌘B** at the destination to copy the shelf.
-5. Open **⌘,** for settings. **Shortcuts** contains a searchable guide and a Finder preset.
+5. Press **⌘,** to open Settings. Use **⌘F** to search for a setting or type a shortcut such as `cmd p`.
 
 ![The command palette in Rove](docs/images/palette.png)
 
@@ -79,6 +79,12 @@ With the icon theme enabled, a red note marks music files such as MP3, FLAC and 
 
 ### Customize your workspace
 
+Press **⌘,** for Settings. **⌘F** focuses the sidebar search. Enter a label such as `Window material`, a keyword like `hidden`, or a supported app name such as `Rex` or `Codex`. Use the arrows to choose a section and press Return. Use **⌘[** and **⌘]** to go back and forward. Rove remembers the last page when you reopen Settings.
+
+[![Rove Appearance settings with System, Light and Dark previews](site/art/settings.png)](site/art/settings.png)
+
+The **Shortcuts** page groups keys by task. Search for a command or type a key combination such as `cmd p`, `control p` or `⌘P`. The guide follows your Rove or Finder preset. The same key can have different meanings in a file list and an open picker.
+
 | Settings page | What you can change |
 | --- | --- |
 | General | Reopen previous tabs or choose a starting folder. Keep the last window ready for a quick return. Manage history, shelf persistence, and which app opens folders. |
@@ -87,7 +93,7 @@ With the icon theme enabled, a red note marks music files such as MP3, FLAC and 
 | Toolbar | Add, remove and reorder buttons. Turn off **Show tooltips sooner** to use system tooltips and timing. Drag a button in the tab bar, use its shortcut menu or use the arrows in Settings. Extra buttons move into an overflow menu on narrower windows. |
 | Browsing | Hidden files, filename extensions, photo opening, document previews, formatted or source Markdown, Quick Look, thumbnails, folder sizes, folder grouping and visible columns. |
 | Terminal | Integrated or external terminal button, preferred external app, installed assistants and additional CLI executables. |
-| Shortcuts | Rove or Finder key bindings. Search by an action or key. |
+| Shortcuts | Rove or Finder key bindings. Find an action or key across the app, previews and terminal. |
 | Advanced | Open folders in new tabs, browse packages, remember customized folder layouts, choose Copy or Move for internal drags, enable spring-loaded folders and control image and folder preloading. |
 
 Drag the sidebar edge, inspector edge, pane divider or terminal top edge to resize. VoiceOver can adjust both side panels and the split divider. Double-click the divider to make the panes equal.

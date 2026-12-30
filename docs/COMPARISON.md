@@ -1,6 +1,6 @@
 # Choosing a file manager for a task
 
-This is a feature comparison for Rove 0.1.0 beta build 36. It uses the other apps’ manuals and the behavior of this build. The [navigation measurements](../benchmarks/archive/build-30) come from build 30. They cover a smaller set of tasks.
+This is a feature comparison for Rove 0.1.0 beta build 37. It uses the other apps’ manuals and the behavior of this build. The [navigation measurements](../benchmarks/archive/build-30) come from build 30. They cover a smaller set of tasks.
 
 ## Finding a file
 

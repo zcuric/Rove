@@ -14,6 +14,18 @@ The setup screen separates the shortcut layout from folder handling. Either choi
 
 The [onboarding test](../script/verify_welcome.swift) ran in a separate preferences domain. It filtered the sample folder, opened a preview with Space, returned with Escape and stepped back through the tour. It also checked a folder arriving mid-tour, restoring that folder on relaunch, and opening another folder directly on a fresh install. Finder shortcuts persisted, Help could replay the tour and the Mac kept its starting default folder app.
 
+## Finding a setting in build 37
+
+The [Settings window](../site/art/settings.png) keeps a search field and eight categories on the left. The details on the right can scroll without hiding search. Each switch and row supplies its own label to the search index. Supported terminals and command-line tools come from the same lists Rove uses for discovery. A match for a tool leads to its settings even if the tool is missing.
+
+To check the [packaged app](../script/verify_welcome.swift), the test creates its own preferences and a folder of sample files. It uses the real controls and shortcuts in three sequences.
+
+1. Open Settings with the Finder shortcut preset selected. Choose Appearance, press ⌘F, type `columns` and press Return. Check that the list of columns is visible. Use ⌘[ and ⌘] to move between the two pages.
+2. Find `cmd p` from the sidebar. The Shortcuts page should show the matching action for the active preset. Check [equivalent modifier names and symbols](../Tests/RoveAppTests/ShortcutGuideTests.swift) with both presets.
+3. Leave Settings open, open another browser window and close the original one in the background. Toggle the sidebar in Settings. The remaining browser should respond immediately, without reopening Settings.
+
+The [navigation tests](../Tests/RoveAppTests/SettingsNavigationTests.swift) also look up every row label, terminal and built-in tool. The [window tests](../Tests/RoveAppTests/SettingsWindowTests.swift) check that typing leaves the detail view in place, navigating restores the shortcut filter and opening Settings again restores the last category.
+
 ## What replacing Finder means
 
 macOS can ask an app to [open folders by default](https://developer.apple.com/documentation/appkit/nsworkspace/setdefaultapplication%28at%3Atoopen%3Acompletion%3A%29). Requests sent straight to [Finder](https://developer.apple.com/documentation/appkit/nsworkspace/activatefileviewerselecting%28_%3A%29) still go there. The desktop, Finder's Dock icon and macOS Open and Save dialogs remain system features.
@@ -45,16 +57,16 @@ APFS supports exclusive rename. For filesystems that reject that operation, Rove
 
 Build 34 keeps the first useful results in the toolbar search while a recursive scan finishes. Further typing keeps the old list visible until matching rows arrive. A pending Return belongs to the newest query. Stop discards it. A change to the selected file or a new match must still appear.
 
-We ran the same [window check](../script/verify_tags.swift) against builds 33, 34 and 35 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
+We ran the same [window check](../script/verify_tags.swift) against builds 33, 34, 35 and 37 on one Mac. Each run opened a generated album, searched for `pier` with Subfolders on, selected the second track, then switched between `pie` and `pier` 18 times. Both terms match the same files. The check made unrelated writes roughly every 42 ms and sampled the two song rows and part of the inspector in the disposable window.
 
-| Observation | Build 33 | Build 34 | Build 35 |
-| --- | ---: | ---: | ---: |
-| Background writes | 98 | 103 | 105 |
-| Sampled frames during editing | 158 | 193 | 176 |
-| Large changes in the sampled list area | 34 | 0 | 0 |
-| Large changes in the sampled inspector area | 34 | 0 | 0 |
-| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 |
-| Empty lists or lost search focus | 0 | 0 | 0 |
+| Observation | Build 33 | Build 34 | Build 35 | Build 37 |
+| --- | ---: | ---: | ---: | ---: |
+| Background writes | 98 | 103 | 105 | 102 |
+| Sampled frames during editing | 158 | 193 | 176 | 179 |
+| Large changes in the sampled list area | 34 | 0 | 0 | 0 |
+| Large changes in the sampled inspector area | 34 | 0 | 0 | 0 |
+| Samples with the wrong selection | 203 of 323 | 0 of 348 | 0 of 361 | 0 of 342 |
+| Empty lists or lost search focus | 0 | 0 | 0 | 0 |
 
 A large change affected at least 8% of the sampled pixels between adjacent frames. The selection counts describe observations rather than distinct actions. The test samples part of a single window, so it can miss other changes. The separate `--subfolders` mode inserts a new matching track and checks that it appears without losing the selection. The `--shortcuts` mode checks macOS tag metadata, Undo, Quick Open, capital P and Space.
 

@@ -43,12 +43,14 @@
   const caption = $('#feature-description');
   const slides = [
     ['split', img.alt, caption.textContent],
-    ['quick-open', 'Quick Open matching pieces of a path in the current folder',
-      'Press ⌘P and type a few letters. Tab expands the search to subfolders, then to this Mac. Use the arrows to choose a file and Space to preview it.'],
+    ['quick-open', 'Quick Open matching parts of a path with Subfolders selected',
+      'Press ⌘P to search this Mac. To match paths and initials under the current folder, press ⇧Tab. Use the arrows to choose a file and Space to preview it.'],
     ['markdown', 'A formatted Markdown preview beside the file list',
       'Read Markdown with headings and lists, or switch to the source. Press Space to preview the selection in any file view.'],
     ['selection', 'Rove showing a selection of files',
-      'Carry a selection between folders on the shelf. When you clear a search, Rove returns to the file you were browsing.']
+      'Carry a selection between folders on the shelf. When you clear a search, Rove returns to the file you were browsing.'],
+    ['settings', 'Rove Settings with appearance previews, window material and row spacing',
+      'Press ⌘, to open Settings. Type a setting or a shortcut in the sidebar. Choose how Rove looks and switch between Rove and Finder shortcuts.']
   ];
   const slideButtons = document.querySelectorAll('[data-slide]');
   for (const button of slideButtons) {
@@ -57,6 +59,10 @@
       const [src, alt, text] = slides[Number(button.dataset.slide)];
       img.src = 'art/' + src + '.png' + (src === 'quick-open' ? '?v=34' : '');
       img.alt = alt;
+      const [width, height] = src === 'settings' ? [740, 520] :
+        src === 'quick-open' ? [2240, 1504] : [2700, 1720];
+      img.width = width;
+      img.height = height;
       caption.textContent = text;
     });
   }

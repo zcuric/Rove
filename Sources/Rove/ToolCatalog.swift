@@ -103,6 +103,9 @@ final class ToolCatalog {
     var preference = defaults.string(forKey: "terminal") ?? "" {
         didSet { defaults.set(preference, forKey: "terminal") }
     }
+    var automaticTerminal: ExternalTerminal {
+        ExternalTerminal.select(override: "", handlers: handlers, installed: Array(terminals.keys))
+    }
     var preferredTerminal: ExternalTerminal {
         ExternalTerminal.select(override: preference, handlers: handlers, installed: Array(terminals.keys))
     }

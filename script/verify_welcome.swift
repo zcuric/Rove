@@ -173,7 +173,7 @@ struct Idle {
         return (attr(field, kAXValueAttribute) as? String ?? "") == query
     }
 
-    // Only the sample field receives unmodified key events. No global input.
+    // Only the verified sample field receives these events. No global input.
     func key(_ code: CGKeyCode, text: String? = nil, query: String, in window: AXUIElement) async throws {
         guard editing(query) else { throw Failure.unexpectedField }
         try check(window)
@@ -304,6 +304,97 @@ struct Idle {
         try await press(label, in: window, control: command)
     }
 
+    // The test bundle has its own home, preferences and browser. Only send
+    // fixed search text after matching the focused field in its settings window.
+    func settingsKey(
+        _ code: CGKeyCode, _ window: AXUIElement, modifiers: CGEventFlags = [], text: String? = nil,
+        field: String? = nil, value: String = ""
+    ) async throws {
+        if let field {
+            guard focusedSetting(field, value) else { throw Failure.unexpectedField }
+        } else if modifiers != .maskCommand {
+            throw Failure.unexpectedField
+        }
+        try check(window)
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+                throw Failure.accessibilityRequired
+            }
+            event.flags = modifiers
+            if let text {
+                let characters = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
+            }
+            event.postToPid(app.processIdentifier)
+        }
+        try await Task.sleep(for: .milliseconds(130))
+    }
+
+    func focusedSetting(_ label: String, _ value: String) -> Bool {
+        guard let field = element(ax, kAXFocusedUIElementAttribute), role(field) == kAXTextFieldRole,
+            [kAXDescriptionAttribute, kAXTitleAttribute, kAXPlaceholderValueAttribute].contains(where: {
+                attr(field, $0) as? String == label
+            })
+        else { return false }
+        return (attr(field, kAXValueAttribute) as? String ?? "") == value
+    }
+
+    func settingsTour(_ settings: AXUIElement) async throws {
+        func expect(_ title: String) async throws {
+            try await wait("Settings → " + title, in: settings) {
+                attr(settings, kAXTitleAttribute) as? String == title
+            }
+        }
+        try await press("Appearance", in: settings)
+        try await expect("Appearance")
+        try await capture("07-appearance", settings)
+        try await settingsKey(3, settings, modifiers: .maskCommand)
+        try await wait("⌘F in Settings", in: settings) { focusedSetting("Search settings", "") }
+        try await settingsKey(8, settings, text: "columns", field: "Search settings")
+        try await wait("Settings matches", in: settings) { focusedSetting("Search settings", "columns") }
+        try await capture("08-settings-search", settings)
+        try await settingsKey(36, settings, field: "Search settings", value: "columns")
+        try await expect("Browsing")
+        try await wait("List columns", in: settings) { find(settings, "Restore Default Columns") != nil }
+        try await capture("09-columns", settings)
+        try await settingsKey(33, settings, modifiers: .maskCommand)
+        try await expect("Appearance")
+        try await settingsKey(30, settings, modifiers: .maskCommand)
+        try await expect("Browsing")
+        try await press("Shortcuts", in: settings)
+        try await expect("Shortcuts")
+        try await capture("10-shortcuts", settings)
+        try await settingsKey(3, settings, modifiers: .maskCommand)
+        try await wait("Focus sidebar search again", in: settings) { focusedSetting("Search settings", "") }
+        try await settingsKey(8, settings, text: "cmd p", field: "Search settings")
+        try await wait("Find ⌘P from any page", in: settings) { focusedSetting("Search settings", "cmd p") }
+        try await settingsKey(36, settings, field: "Search settings", value: "cmd p")
+        try await wait("Filtered guide", in: settings) {
+            find(settings, "cmd p", [kAXTextFieldRole]) != nil && !focusedSetting("Search settings", "")
+        }
+        try await wait("⌘P opens This Mac", in: settings) {
+            find(settings, "Quick Open · This Mac", [kAXStaticTextRole, kAXGroupRole, "AXUnknown"]) != nil
+        }
+        try await capture("11-shortcut-search", settings)
+        try await settingsKey(3, settings, modifiers: .maskCommand)
+        try await wait("Focus settings after shortcut", in: settings) { focusedSetting("Search settings", "") }
+        try await settingsKey(15, settings, text: "rex", field: "Search settings")
+        try await wait("Find a terminal by name", in: settings) { focusedSetting("Search settings", "rex") }
+        try await settingsKey(36, settings, field: "Search settings", value: "rex")
+        try await expect("Terminal")
+        try await settingsKey(3, settings, modifiers: .maskCommand)
+        try await wait("Focus settings after terminal", in: settings) { focusedSetting("Search settings", "") }
+        try await settingsKey(8, settings, text: "codex", field: "Search settings")
+        try await wait("Find a tool by name", in: settings) { focusedSetting("Search settings", "codex") }
+        try await settingsKey(36, settings, field: "Search settings", value: "codex")
+        try await wait("Tool controls", in: settings) {
+            attr(settings, kAXTitleAttribute) as? String == "Terminal" && find(settings, "Add CLI…") != nil
+        }
+        try await press("General", in: settings)
+        try await expect("General")
+        print("Verified the Settings sidebar, ⌘F, section lookup, history and shortcut guide.")
+    }
+
     func replay(_ folder: URL) async throws {
         let main = try await browser(folder)
         print("Verified a new process restored the generated folder without showing setup.")
@@ -316,6 +407,7 @@ struct Idle {
             else { return false }
             return checked.boolValue && find(settings, "Use Rove…") != nil
         }
+        try await settingsTour(settings)
         guard let close = element(settings, kAXCloseButtonAttribute) else { throw Failure.unexpectedWindow }
         try await press("Close Settings", in: settings, control: close)
         try await wait("Return to browser") {
@@ -330,6 +422,52 @@ struct Idle {
         }
         guard CFEqual(try await browser(folder), main) else { throw Failure.unexpectedWindow }
         print("Verified Finder shortcuts in Settings and Help → Welcome to Rove… → Done.")
+        try await checkSettingsOwner(main, folder: folder)
+    }
+
+    /// Keep Settings up while closing its original browser behind a second one.
+    /// Reopening Settings with the menu would reassign it and mask this regression.
+    func checkSettingsOwner(_ original: AXUIElement, folder: URL) async throws {
+        try await menu("Settings…", help: false, from: original)
+        let settings = try await window("General", count: 2)
+        try await press("Sidebar", in: settings)
+        let label = "Show sidebar in this window"
+        func sidebarSwitch() -> AXUIElement? { find(settings, label, [kAXCheckBoxRole, "AXSwitch"]) }
+        try await wait("Sidebar section", in: settings) { attr(settings, kAXTitleAttribute) as? String == "Sidebar" }
+        try await capture("12-sidebar", settings)
+        try await wait("Sidebar switch", in: settings) { sidebarSwitch() != nil }
+        try await settingsKey(45, settings, modifiers: .maskCommand)
+        let surviving = try await window(folder.lastPathComponent + " — Rove", count: 3)
+        guard !CFEqual(original, surviving) else { throw Failure.unexpectedWindow }
+        try await wait("New browser", in: surviving) {
+            find(surviving, "Show Sidebar") != nil || find(surviving, "Hide Sidebar") != nil
+        }
+        let visible = find(surviving, "Hide Sidebar") != nil
+        // Only close the first, generated browser in this isolated test process.
+        var pid: pid_t = 0
+        guard let current = attr(ax, kAXWindowsAttribute) as? [AXUIElement], current.count == 3,
+            current.contains(where: { CFEqual(original, $0) }),
+            find(original, "Ferry ticket.txt", [kAXCellRole, kAXStaticTextRole, kAXRowRole]) != nil,
+            let close = element(original, kAXCloseButtonAttribute),
+            AXUIElementGetPid(close, &pid) == .success, pid == app.processIdentifier
+        else { throw Failure.unexpectedWindow }
+        try check(surviving)
+        guard AXUIElementPerformAction(close, kAXPressAction as CFString) == .success else {
+            throw Failure.action("Close first browser")
+        }
+        try await wait("Remaining browser", in: surviving) {
+            guard let windows = attr(ax, kAXWindowsAttribute) as? [AXUIElement] else { return false }
+            return windows.count == 2 && windows.contains(where: { CFEqual(settings, $0) })
+        }
+        try check(surviving)
+        guard AXUIElementPerformAction(settings, kAXRaiseAction as CFString) == .success,
+            CFEqual(try await window("Sidebar", count: 2), settings), let toggle = sidebarSwitch()
+        else { throw Failure.unexpectedWindow }
+        try await press(label, in: settings, control: toggle)
+        try await wait("Sidebar toggled in remaining browser", in: settings) {
+            find(surviving, visible ? "Show Sidebar" : "Hide Sidebar") != nil
+        }
+        print("Verified Settings now controls the remaining browser after its original window closes.")
     }
 }
 

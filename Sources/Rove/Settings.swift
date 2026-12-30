@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 enum SettingsPage: String, CaseIterable {
     case general = "General"
@@ -12,7 +11,6 @@ enum SettingsPage: String, CaseIterable {
     case shortcuts = "Shortcuts"
     case advanced = "Advanced"
 
-    var id: NSToolbarItem.Identifier { .init(rawValue) }
     var help: String {
         switch self {
         case .general: "Choose startup, folder opening and shelf behavior"
@@ -45,296 +43,429 @@ extension Workspace {
     }
 }
 
-/// A single, reusable native Preferences window. The selected pane follows
-/// the browser that opened it, including its current sort and column choices.
+final class SettingsWindow: NSWindow {
+    weak var search: NSSearchField?
+    weak var panel: SettingsPanel?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown, attachedSheet == nil, let panel,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+        else { return super.performKeyEquivalent(with: event) }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "f":
+            if let search {
+                makeFirstResponder(search)
+                search.selectText(nil)
+            }
+        case "[": panel.back()
+        case "]": panel.forward()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+}
+
+/// One settings window follows the browser it belongs to. Only replace its
+/// detail host when ownership changes, never on a keystroke or page change.
 @MainActor final class SettingsController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
     private static var current: SettingsController?
     private weak var browser: Workspace?
-    private var page: SettingsPage = .general
+    let panel: SettingsPanel
+    private let split = NSSplitViewController()
+    private let history = NSToolbarItemGroup(itemIdentifier: .init("settings.history"))
+    private let sidebar: NSHostingController<SettingsSidebar>
+    private let detail: NSHostingController<SettingsView>
+
     static func show(_ w: Workspace, page: SettingsPage?) {
-        let controller = current ?? SettingsController()
+        let controller = current ?? SettingsController(w)
         current = controller
-        let changed = controller.browser !== w
-        controller.browser = w
-        if changed || page != nil { controller.select(page ?? controller.page) }
+        if controller.browser !== w { controller.use(w) }
+        if let page { controller.panel.show(page) }
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
     }
 
     static func replaceBrowser(_ previous: Workspace, with next: Workspace) {
         guard let current, current.browser === previous else { return }
-        current.browser = next
-        current.select(current.page)
+        current.use(next)
     }
 
-    private init() {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 508),
-            styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+    private func use(_ next: Workspace) {
+        browser = next
+        sidebar.rootView = SettingsSidebar(panel: panel, prefs: next.preferences)
+        detail.rootView = SettingsView(w: next, panel: panel, prefs: next.preferences)
+    }
+
+    init(_ w: Workspace) {
+        let initial = defaults.string(forKey: "settingsPage").flatMap(SettingsPage.init(rawValue:)) ?? .general
+        let model = SettingsPanel(page: initial)
+        browser = w
+        panel = model
+        sidebar = NSHostingController(rootView: SettingsSidebar(panel: model, prefs: w.preferences))
+        detail = NSHostingController(rootView: SettingsView(w: w, panel: model, prefs: w.preferences))
+        let size = NSSize(width: 740, height: 520)
+        let window = SettingsWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
         super.init(window: window)
         window.isRestorable = false
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.titleVisibility = .hidden
-        window.toolbarStyle = .preference
+        window.panel = panel
+        window.titlebarSeparatorStyle = .none
+        window.toolbarStyle = .unified
+        window.backgroundColor = NSColor(SettingsColors.canvas)
+        window.contentMinSize = NSSize(width: 692, height: 484)
+        window.contentMaxSize = NSSize(width: 1040, height: 1100)
+        sidebar.sizingOptions = []
+        detail.sizingOptions = []
+        split.splitView.isVertical = true
+        split.splitView.dividerStyle = .thin
+        let column = NSSplitViewItem(sidebarWithViewController: sidebar)
+        column.minimumThickness = 194
+        column.maximumThickness = 238
+        column.preferredThicknessFraction = 215 / size.width
+        column.canCollapse = false
+        column.titlebarSeparatorStyle = .none
+        let content = NSSplitViewItem(viewController: detail)
+        content.minimumThickness = 464
+        content.titlebarSeparatorStyle = .none
+        split.addSplitViewItem(column)
+        split.addSplitViewItem(content)
+        window.contentViewController = split
+
+        history.isNavigational = true
+        history.label = "Settings history"
+        history.selectionMode = .momentary
+        history.controlRepresentation = .expanded
+        history.subitems = [
+            historyItem("Back", symbol: "chevron.left", shortcut: "⌘[", action: #selector(back)),
+            historyItem("Forward", symbol: "chevron.right", shortcut: "⌘]", action: #selector(forward)),
+        ]
         let toolbar = NSToolbar(identifier: "RoveSettings")
-        toolbar.displayMode = .iconAndLabel
+        toolbar.displayMode = .iconOnly
         toolbar.delegate = self
         window.toolbar = toolbar
-        window.setContentSize(NSSize(width: 720, height: 508))
+        window.setContentSize(size)
         window.center()
-        if let saved = defaults.string(forKey: "settingsPage"), let savedPage = SettingsPage(rawValue: saved) {
-            page = savedPage
-        }
+        split.splitView.setPosition(215, ofDividerAt: 0)
+        if defaults === UserDefaults.standard { window.setFrameAutosaveName("Rove Settings") }
+        panel.onNavigate = { [weak self] in self?.updatePage() }
+        updatePage()
     }
+
     required init?(coder: NSCoder) { nil }
+
+    private func historyItem(_ title: String, symbol: String, shortcut: String, action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: .init(title))
+        item.label = title
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        item.toolTip = "\(title) (\(shortcut))"
+        item.isBordered = true
+        item.autovalidates = false
+        item.target = self
+        item.action = action
+        return item
+    }
+
+    @objc private func back() { panel.back() }
+    @objc private func forward() { panel.forward() }
+
+    private func updatePage() {
+        guard let window else { return }
+        if let search = (window as? SettingsWindow)?.search, let editor = search.currentEditor(),
+            window.firstResponder === editor
+        {
+            window.makeFirstResponder(nil)
+        }
+        let nav = panel.navigation
+        if window.title != nav.page.rawValue {
+            window.title = nav.page.rawValue
+            defaults.set(nav.page.rawValue, forKey: "settingsPage")
+        }
+        history.subitems[0].isEnabled = nav.canGoBack
+        history.subitems[1].isEnabled = nav.canGoForward
+    }
 
     func windowWillClose(_ notification: Notification) {
         if Self.current === self { Self.current = nil }
     }
+
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        SettingsPage.allCases.map(\.id)
+        [.sidebarTrackingSeparator, history.itemIdentifier, .flexibleSpace]
     }
+
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarAllowedItemIdentifiers(toolbar)
     }
-    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarAllowedItemIdentifiers(toolbar)
-    }
+
     func toolbar(
         _ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
         willBeInsertedIntoToolbar flag: Bool
     ) -> NSToolbarItem? {
-        guard let pane = SettingsPage(rawValue: id.rawValue) else { return nil }
-        let item = NSToolbarItem(itemIdentifier: id)
-        item.image = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: pane.rawValue)
-        item.label = pane.rawValue
-        item.toolTip = pane.help
-        item.target = self
-        item.action = #selector(choose(_:))
-        return item
-    }
-    @objc private func choose(_ item: NSToolbarItem) {
-        if let value = SettingsPage(rawValue: item.itemIdentifier.rawValue) { select(value) }
-    }
-    private func select(_ page: SettingsPage) {
-        guard let window, let browser else { return }
-        self.page = page
-        defaults.set(page.rawValue, forKey: "settingsPage")
-        window.toolbar?.selectedItemIdentifier = page.id
-        window.title = page.rawValue
-        let view = NSHostingView(rootView: SettingsView(w: browser, page: page, prefs: browser.preferences))
-        view.sizingOptions = []
-        view.autoresizingMask = [.width, .height]
-        view.frame = NSRect(origin: .zero, size: NSSize(width: 720, height: 508))
-        window.contentView = view
+        if id == .sidebarTrackingSeparator {
+            return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 0)
+        }
+        return id == history.itemIdentifier ? history : nil
     }
 }
 
 struct SettingsView: View {
     @Bindable var w: Workspace
-    let page: SettingsPage
+    let panel: SettingsPanel
     @Bindable var prefs: Preferences
 
     var body: some View {
         Group {
-            switch page {
-            case .general: general
-            case .appearance: appearance
-            case .sidebar: sidebar
-            case .browsing: BrowsingSettings(w: w, pane: w.pane, prefs: prefs)
-            case .terminal: TerminalSettings(catalog: w.catalog, prefs: prefs)
-            case .toolbar: ToolbarSettings(w: w, prefs: prefs)
-            case .shortcuts: ShortcutGuide(prefs: prefs)
-            case .advanced: advanced
-            }
-        }.formStyle(.grouped).frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var advanced: some View {
-        Form {
-            Section("Folder behavior") {
-                Toggle("Open folders in new tabs", isOn: $prefs.foldersInTabs)
-                Toggle("Browse packages as folders when opening them", isOn: $prefs.browsePackages)
-                Toggle("Remember each folder’s view, sort order and columns", isOn: $prefs.rememberFolderViews)
-                if prefs.rememberFolderViews {
-                    HStack {
-                        Text("Saved \(prefs.folderViews.count) of \(Preferences.viewLimit) custom views on this Mac.")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Clear Views") { prefs.clearFolderViews() }.disabled(prefs.folderViews.isEmpty)
+            if panel.navigation.page == .shortcuts {
+                ShortcutGuide(prefs: prefs, initialQuery: panel.navigation.shortcutFilter)
+                    .id(panel.revision)
+            } else {
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            switch panel.navigation.page {
+                            case .general: general
+                            case .appearance: appearance
+                            case .sidebar: sidebar
+                            case .browsing: BrowsingSettings(w: w, pane: w.pane, prefs: prefs)
+                            case .terminal: TerminalSettings(catalog: w.catalog, prefs: prefs)
+                            case .toolbar: ToolbarSettings(w: w, prefs: prefs)
+                            case .advanced: advanced
+                            case .shortcuts: EmptyView()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 4)
+                        .padding(.bottom, 24)
+                        .id("top")
+                    }
+                    .task(id: panel.revision) {
+                        guard !Task.isCancelled else { return }
+                        if let section = panel.navigation.section {
+                            reader.scrollTo(section, anchor: .top)
+                        } else {
+                            reader.scrollTo("top", anchor: .top)
+                        }
                     }
                 }
             }
-            Section("Dragging files") {
-                Toggle("Open folders when I hover over them while dragging", isOn: $prefs.springLoading)
-                Picker("Between Rove folders", selection: $prefs.copyOnDrag) {
-                    Text("Move").tag(false)
-                    Text("Copy").tag(true)
-                }.pickerStyle(.segmented)
-                Text(
-                    "Hold ⌥ to copy, ⌘ to move or ⌥⌘ to make an alias. Drops on tabs and sidebar folders copy by default, as do files from other apps."
-                )
-                .foregroundStyle(.secondary)
-            }
-            Section("Previews") {
-                Toggle("Prepare selected folders in the inspector", isOn: $prefs.preloadFolders)
-                Text(
-                    "Reuse the inspector’s scan to open a local folder faster. Rove keeps up to six listings in memory."
-                )
-                .foregroundStyle(.secondary)
-                Toggle("Preload nearby photos", isOn: $prefs.preloadPhotos)
-                Text(
-                    "Rove reads nearby images in the background. Turn this off to reduce disk activity on slower drives."
-                )
-                .foregroundStyle(.secondary)
-            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsColors.canvas.ignoresSafeArea())
+        .environment(\.settingsTarget, panel.navigation.section)
     }
 
-    private var general: some View {
-        Form {
-            Section("On launch") {
-                Picker("Open", selection: $prefs.startup) {
+    @ViewBuilder private var general: some View {
+        SettingsBlock(.startup) {
+            SettingsRow(.startup) {
+                Picker(SettingsField.startup.rawValue, selection: $prefs.startup) {
                     ForEach(Startup.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                if prefs.startup == .custom {
-                    HStack {
-                        Image(systemName: "folder").foregroundStyle(.secondary)
-                        Text(URL.folder(prefs.startPath).compactPath).truncationMode(.middle).lineLimit(1)
-                        Spacer()
-                        Button("Choose…") { chooseFolder() }
-                    }
-                }
-                Toggle("Keep Rove ready after closing the last window", isOn: $prefs.keepReady)
-                    .help("Reopen quickly from the Dock. Press ⌘Q to quit completely.")
+                }.fixedSize()
             }
-            FolderHandlerSettings(prefs: prefs)
-            Section("Transfer shelf") {
-                Toggle("Show shelf in this window", isOn: $w.shelfVisible)
-                Toggle(
-                    "Keep shelf items across launches",
-                    isOn: Binding(
-                        get: { prefs.rememberShelf },
-                        set: {
-                            prefs.rememberShelf = $0
-                            w.library.saveShelf()
-                        }))
+            if prefs.startup == .custom {
+                SettingsRule()
                 HStack {
-                    Text("The shelf stores paths. Clearing it leaves your files in place.").foregroundStyle(.secondary)
+                    Image(systemName: "folder.fill").foregroundStyle(Color.tint)
+                    Text(URL.folder(prefs.startPath).compactPath)
+                        .truncationMode(.middle).lineLimit(1).help(prefs.startPath)
                     Spacer()
-                    Button("Clear Shelf") { w.shelf.removeAll() }.disabled(w.shelf.isEmpty)
-                }
+                    Button("Choose…") { chooseFolder() }
+                }.frame(minHeight: 38)
             }
-            Section("History") {
-                Toggle(
-                    "Remember recent folders",
-                    isOn: Binding(
-                        get: { prefs.rememberRecent },
-                        set: {
-                            prefs.rememberRecent = $0
-                            if !$0 { w.recent = [] }
-                        }))
-                HStack {
-                    Text("Recent folders appear in the sidebar and command palette.").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Clear History") { w.recent = [] }.disabled(w.recent.isEmpty)
-                }
+            SettingsRule()
+            SettingsSwitch(
+                .keepReady,
+                "Reopen faster from the Dock. Press ⌘Q to quit.",
+                isOn: $prefs.keepReady)
+        }
+        FolderHandlerSettings(prefs: prefs)
+        SettingsBlock(.shelf) {
+            SettingsSwitch(.shelf, isOn: $w.shelfVisible)
+            SettingsRule()
+            SettingsSwitch(
+                .rememberShelf,
+                isOn: Binding(
+                    get: { prefs.rememberShelf },
+                    set: {
+                        prefs.rememberShelf = $0
+                        w.library.saveShelf()
+                    }))
+            SettingsRule()
+            SettingsRow(.shelfItems, "Clearing the shelf leaves your files in place.") {
+                Button("Clear Shelf") { w.shelf.removeAll() }.disabled(w.shelf.isEmpty)
+            }
+        }
+        SettingsBlock(.history) {
+            SettingsSwitch(
+                .rememberRecent, "Show them in the sidebar and command palette.",
+                isOn: Binding(
+                    get: { prefs.rememberRecent },
+                    set: {
+                        prefs.rememberRecent = $0
+                        if !$0 { w.recent = [] }
+                    }))
+            SettingsRule()
+            SettingsRow(.recentFolders) {
+                Button("Clear History") { w.recent = [] }.disabled(w.recent.isEmpty)
             }
         }
     }
+
     private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.prompt = "Choose"
-        panel.directoryURL = URL.folder(prefs.startPath)
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.prompt = "Choose"
+        picker.directoryURL = URL.folder(prefs.startPath)
         guard let window = NSApp.keyWindow else { return }
-        panel.beginSheetModal(for: window) { answer in
-            if answer == .OK, let url = panel.url { prefs.startPath = url.path }
+        picker.beginSheetModal(for: window) { answer in
+            if answer == .OK, let url = picker.url { prefs.startPath = url.path }
         }
     }
-    private var appearance: some View {
-        Form {
-            Section("Window") {
-                Picker("Style", selection: $prefs.style) {
+
+    @ViewBuilder private var appearance: some View {
+        SettingsBlock(.theme) {
+            AppearanceChoices(prefs: prefs).padding(.vertical, 12)
+            SettingsRule()
+            SettingsRow(.material, WindowStyle.supported ? nil : "Liquid Glass requires macOS 26.") {
+                Picker(SettingsField.material.rawValue, selection: $prefs.style) {
                     ForEach(WindowStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).disabled(!WindowStyle.supported)
-                if !WindowStyle.supported {
-                    Text("Liquid Glass requires macOS 26 or later.").foregroundStyle(.secondary)
-                }
-                Picker("Appearance", selection: $prefs.appearance) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
+                }.pickerStyle(.segmented).frame(width: 220).disabled(!WindowStyle.supported)
+            }
+        }
+        SettingsBlock(.density) {
+            SettingsRow(.listRows, "\(Int(prefs.density.height)) pt") {
                 Picker("Row spacing", selection: $prefs.density) {
                     ForEach(Density.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented)
+                }.pickerStyle(.segmented).frame(width: 266)
             }
-            Section("Navigation") {
-                Toggle("Show tab bar", isOn: $prefs.showTabBar)
-                Toggle("Show toolbar buttons", isOn: $prefs.showTools)
-                Toggle("Show path bar", isOn: $prefs.pathBar)
-                Toggle("Show status bar", isOn: $prefs.statusBar)
-                Toggle("Show inspector in this window", isOn: $w.inspector)
-                if !w.inspectorFits, let reason = w.toolDetail(.inspector) {
-                    Text(reason).foregroundStyle(.secondary)
-                }
-                Picker("Tab icons", selection: $prefs.tabIcons) {
+        }
+        SettingsBlock(.navigation) {
+            SettingsSwitch(.tabBar, isOn: $prefs.showTabBar)
+            SettingsRule()
+            SettingsSwitch(.toolbarButtons, isOn: $prefs.showTools)
+            SettingsRule()
+            SettingsSwitch(.pathBar, isOn: $prefs.pathBar)
+            SettingsRule()
+            SettingsSwitch(.statusBar, isOn: $prefs.statusBar)
+            SettingsRule()
+            SettingsSwitch(
+                .inspector,
+                w.inspectorFits ? nil : w.toolDetail(.inspector), isOn: $w.inspector)
+            SettingsRule()
+            SettingsRow(.tabIcons) {
+                Picker(SettingsField.tabIcons.rawValue, selection: $prefs.tabIcons) {
                     ForEach(TabIconStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                Toggle("Use VS Code icons for supported files and folders", isOn: $prefs.themedIcons)
+                }.fixedSize()
             }
+            SettingsRule()
+            SettingsSwitch(.themedIcons, isOn: $prefs.themedIcons)
         }
     }
 
-    private var sidebar: some View {
-        Form {
-            Section("Tabs") {
-                Toggle("Use vertical tabs in this window", isOn: $w.verticalTabs)
-                Picker("Show tabs", selection: $prefs.verticalPosition) {
+    @ViewBuilder private var sidebar: some View {
+        SettingsBlock(.tabs) {
+            SettingsSwitch(.verticalTabs, isOn: $w.verticalTabs)
+            SettingsRule()
+            SettingsRow(.tabPosition) {
+                Picker(SettingsField.tabPosition.rawValue, selection: $prefs.verticalPosition) {
                     ForEach(VerticalPosition.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.fixedSize()
+            }
+        }
+        SettingsBlock(.locations) {
+            SettingsSwitch(.sidebar, isOn: $w.sidebar)
+            SettingsRule()
+            SettingsSwitch(.storage, isOn: $prefs.showStorage)
+            SettingsRule()
+            SettingsSwitch(.finderTags, isOn: $prefs.showTags)
+            if prefs.showTags {
+                SettingsRule()
+                SettingsRow(.favoriteTags, "Use + to pin a tag. ⌃1–7 toggle the first seven.") {
+                    Button("Reset Tags in Sidebar") { prefs.sidebarTags = nil }
+                        .disabled(prefs.sidebarTags == nil)
                 }
             }
-            Section("Sidebar") {
-                Toggle("Show sidebar in this window", isOn: $w.sidebar)
-                Toggle("Show storage space", isOn: $prefs.showStorage)
-                Toggle("Show Finder tags", isOn: $prefs.showTags)
-                if prefs.showTags {
-                    HStack {
-                        Text("Use + to pin a tag. ⌃1–7 toggle the first seven favorites.").foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Reset Tags in Sidebar") { prefs.sidebarTags = nil }.disabled(prefs.sidebarTags == nil)
-                    }
-                }
-                Toggle("Show recent folders", isOn: $prefs.showRecent).disabled(!prefs.rememberRecent)
-                if !prefs.rememberRecent {
-                    Text("Turn on “Remember recent folders” in General to enable this section.").foregroundStyle(
-                        .secondary)
-                } else if prefs.showRecent {
-                    Stepper("Recent folders shown  \(prefs.recentCount)", value: $prefs.recentCount, in: 1...20)
+            SettingsRule()
+            SettingsSwitch(
+                .showRecent,
+                prefs.rememberRecent ? nil : "Enable “Remember recent folders” in General first.",
+                isOn: $prefs.showRecent
+            )
+            .disabled(!prefs.rememberRecent)
+            if prefs.rememberRecent && prefs.showRecent {
+                SettingsRule()
+                SettingsRow(.recentCount) {
+                    HStack(spacing: 8) {
+                        Text("\(prefs.recentCount)").monospacedDigit()
+                        Stepper("Recent folders shown", value: $prefs.recentCount, in: 1...20)
+                            .accessibilityValue("\(prefs.recentCount)")
+                    }.fixedSize()
                 }
             }
-            Section("Favorites") {
-                LazyVGrid(
-                    columns: [.init(.flexible()), .init(.flexible()), .init(.flexible())], alignment: .leading,
-                    spacing: 12
-                ) {
-                    ForEach(favorites) { place in
-                        Toggle(
-                            isOn: Binding(
-                                get: { !prefs.hiddenPlaces.contains(place.name) },
-                                set: { on in
-                                    if on {
-                                        prefs.hiddenPlaces.remove(place.name)
-                                    } else {
-                                        prefs.hiddenPlaces.insert(place.name)
-                                    }
-                                })
-                        ) { Label(place.name, systemImage: place.symbol) }.toggleStyle(.checkbox)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }.padding(.vertical, 4)
+        }
+        SettingsBlock(.favorites) {
+            LazyVGrid(columns: [.init(.adaptive(minimum: 124), alignment: .leading)], alignment: .leading, spacing: 12)
+            {
+                ForEach(favorites) { place in
+                    Toggle(
+                        isOn: Binding(
+                            get: { !prefs.hiddenPlaces.contains(place.name) },
+                            set: { on in
+                                if on {
+                                    prefs.hiddenPlaces.remove(place.name)
+                                } else {
+                                    prefs.hiddenPlaces.insert(place.name)
+                                }
+                            }
+                        )
+                    ) { Label(place.name, systemImage: place.symbol) }
+                    .toggleStyle(.checkbox)
+                }
+            }.padding(.vertical, 13)
+        }
+    }
+
+    @ViewBuilder private var advanced: some View {
+        SettingsBlock(.folderViews) {
+            SettingsSwitch(.foldersInTabs, isOn: $prefs.foldersInTabs)
+            SettingsRule()
+            SettingsSwitch(.browsePackages, isOn: $prefs.browsePackages)
+            SettingsRule()
+            SettingsSwitch(.rememberViews, isOn: $prefs.rememberFolderViews)
+            if prefs.rememberFolderViews {
+                SettingsRule()
+                SettingsRow(.savedViews, "\(prefs.folderViews.count) of \(Preferences.viewLimit) on this Mac") {
+                    Button("Clear Views") { prefs.clearFolderViews() }.disabled(prefs.folderViews.isEmpty)
+                }
             }
+        }
+        VStack(alignment: .leading, spacing: 7) {
+            SettingsBlock(.dragging) {
+                SettingsSwitch(.springLoading, isOn: $prefs.springLoading)
+                SettingsRule()
+                SettingsRow(.dropBehavior) {
+                    Picker(SettingsField.dropBehavior.rawValue, selection: $prefs.copyOnDrag) {
+                        Text("Move").tag(false)
+                        Text("Copy").tag(true)
+                    }.pickerStyle(.segmented).frame(width: 175)
+                }
+            }
+            SettingsFooter(
+                "Hold ⌥ to copy, ⌘ to move or ⌥⌘ to make an alias. Drops on tabs and sidebar folders copy by default, as do files from other apps."
+            )
+        }
+        SettingsBlock(.performance) {
+            SettingsSwitch(
+                .preloadFolders,
+                "Reuse up to six folder listings in memory to open them faster.", isOn: $prefs.preloadFolders)
+            SettingsRule()
+            SettingsSwitch(
+                .preloadPhotos,
+                "Turn this off to reduce disk activity on slower drives.", isOn: $prefs.preloadPhotos)
         }
     }
 }
@@ -343,43 +474,54 @@ private struct BrowsingSettings: View {
     let w: Workspace
     @Bindable var pane: Pane
     @Bindable var prefs: Preferences
+
     var body: some View {
-        Form {
-            Section("Files and folders") {
-                Toggle(
-                    "Show hidden files",
-                    isOn: Binding(get: { pane.hidden }, set: { if $0 != pane.hidden { w.toggleHidden() } }))
-                Toggle("Hide filename extensions in the browser", isOn: $prefs.hideExtensions)
-                Toggle("Open images in Rove’s photo viewer", isOn: $prefs.openPhotos)
-                Toggle("Use system Quick Look for images on Space", isOn: $prefs.systemQuickLook)
-                Toggle("Preview text, code and PDFs in Rove on Space", isOn: $prefs.previewDocuments)
-                MarkdownPicker(prefs: prefs)
-                Toggle("Show previews in icon view", isOn: $prefs.iconPreviews)
+        SettingsBlock(.files) {
+            SettingsSwitch(
+                .hidden, "Press ⇧⌘. in the browser to toggle hidden files.",
+                isOn:
+                    Binding(get: { pane.hidden }, set: { if $0 != pane.hidden { w.toggleHidden() } }))
+            SettingsRule()
+            SettingsSwitch(.hideExtensions, isOn: $prefs.hideExtensions)
+        }
+        SettingsBlock(.previews) {
+            SettingsSwitch(.openPhotos, isOn: $prefs.openPhotos)
+            SettingsRule()
+            SettingsSwitch(.systemQuickLook, isOn: $prefs.systemQuickLook)
+            SettingsRule()
+            SettingsSwitch(.previewDocuments, isOn: $prefs.previewDocuments)
+            SettingsRule()
+            SettingsRow(.markdown) {
+                MarkdownPicker(prefs: prefs).frame(width: 188)
             }
-            Section("Active pane and new tabs") {
-                Toggle("Keep folders on top", isOn: $pane.foldersFirst)
-                Toggle("Calculate folder sizes in the background", isOn: $pane.autoSize)
-                Toggle("Show image thumbnails in lists", isOn: $pane.listThumbnails)
-            }
-            Section("List columns") {
-                LazyVGrid(
-                    columns: [.init(.flexible()), .init(.flexible()), .init(.flexible())], alignment: .leading,
-                    spacing: 12
-                ) {
-                    ForEach(Order.columns, id: \.self) { field in
-                        Toggle(
-                            field.rawValue,
-                            isOn: Binding(
-                                get: { pane.columns.contains(field) },
-                                set: { on in
-                                    if on != pane.columns.contains(field) { pane.toggleColumn(field) }
-                                })
-                        ).toggleStyle(.checkbox).disabled(field == .name)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }.padding(.vertical, 4)
-                Button("Restore Default Columns") { pane.resetColumns() }
-            }
+            SettingsRule()
+            SettingsSwitch(.iconPreviews, isOn: $prefs.iconPreviews)
+        }
+        SettingsBlock(.listing) {
+            SettingsSwitch(.foldersFirst, isOn: $pane.foldersFirst)
+            SettingsRule()
+            SettingsSwitch(.autoSize, isOn: $pane.autoSize)
+            SettingsRule()
+            SettingsSwitch(.listThumbnails, isOn: $pane.listThumbnails)
+        }
+        SettingsBlock(.columns) {
+            LazyVGrid(columns: [.init(.adaptive(minimum: 126), alignment: .leading)], alignment: .leading, spacing: 12)
+            {
+                ForEach(Order.columns, id: \.self) { field in
+                    Toggle(
+                        field.rawValue,
+                        isOn: Binding(
+                            get: { pane.columns.contains(field) },
+                            set: { on in
+                                if on != pane.columns.contains(field) { pane.toggleColumn(field) }
+                            }
+                        )
+                    ).toggleStyle(.checkbox).disabled(field == .name)
+                }
+            }.padding(.vertical, 13)
+            SettingsRule()
+            Button("Restore Default Columns") { pane.resetColumns() }
+                .frame(maxWidth: .infinity, minHeight: 40, alignment: .trailing)
         }
     }
 }
@@ -387,120 +529,69 @@ private struct BrowsingSettings: View {
 private struct TerminalSettings: View {
     @Bindable var catalog: ToolCatalog
     @Bindable var prefs: Preferences
+
     var body: some View {
-        Form {
-            Section("Open in the current folder") {
-                Picker("Terminal button", selection: $prefs.externalByDefault) {
-                    Text("Integrated panel").tag(false)
-                    Text("External app").tag(true)
-                }.pickerStyle(.segmented)
-                Picker("External terminal", selection: $catalog.preference) {
-                    Text("Automatic · " + catalog.preferredTerminal.name).tag("")
-                    ForEach(catalog.available) { app in Text(app.name).tag(app.id) }
-                    if !catalog.preference.isEmpty
-                        && !catalog.available.contains(where: { $0.id == catalog.preference })
-                    {
-                        Text("Unavailable").tag(catalog.preference)
-                    }
+        VStack(alignment: .leading, spacing: 7) {
+            SettingsBlock(.terminal) {
+                SettingsRow(.terminalButton) {
+                    Picker(SettingsField.terminalButton.rawValue, selection: $prefs.externalByDefault) {
+                        Text("Integrated panel").tag(false)
+                        Text("External app").tag(true)
+                    }.pickerStyle(.segmented).frame(width: 238)
                 }
-                Text("⌘J toggles the libghostty panel. ⌃⌘J opens a fresh terminal here. ⌥⌘J opens the external app.")
-                    .foregroundStyle(.secondary)
+                SettingsRule()
+                SettingsRow(.externalTerminal) {
+                    Picker(SettingsField.externalTerminal.rawValue, selection: $catalog.preference) {
+                        Text("Automatic · " + catalog.automaticTerminal.name).tag("")
+                        ForEach(catalog.available) { app in Text(app.name).tag(app.id) }
+                        if !catalog.preference.isEmpty
+                            && !catalog.available.contains(where: { $0.id == catalog.preference })
+                        {
+                            Text("Unavailable").tag(catalog.preference)
+                        }
+                    }.fixedSize()
+                }
             }
-            Section("Local command-line tools") {
+            SettingsFooter(
+                "⌘J toggles the integrated terminal. ⌃⌘J opens a fresh terminal here. ⌥⌘J opens the external app.")
+        }
+        VStack(alignment: .leading, spacing: 7) {
+            SettingsBlock(.tools) {
+                if catalog.agents.isEmpty {
+                    SettingsCaption(
+                        title: catalog.scanning ? "Looking for tools…" : "No tools found",
+                        detail: "Add an installed command-line tool or rescan your Mac."
+                    )
+                    .padding(.vertical, 10)
+                    SettingsRule()
+                }
                 ForEach(catalog.agents) { tool in
-                    HStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "terminal").foregroundStyle(Color.muted)
+                            .accessibilityHidden(true)
                         Text(tool.name).fontWeight(.medium)
-                        Spacer()
-                        Text(URL(fileURLWithPath: tool.path).compactPath).font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary).truncationMode(.middle).lineLimit(1).help(tool.path)
+                        Spacer(minLength: 0)
+                        Text(URL(fileURLWithPath: tool.path).compactPath)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(Color.muted).truncationMode(.middle).lineLimit(1).help(tool.path)
+                            .layoutPriority(-1)
                         if catalog.custom.contains(tool.path) {
                             Button("Remove") { catalog.remove(tool.path) }
+                                .accessibilityLabel("Remove " + tool.name)
+                                .help("Remove " + tool.name + " from Rove")
                         }
-                    }
+                    }.frame(minHeight: 38)
+                    SettingsRule()
                 }
-                HStack {
-                    Button("Add CLI…") { catalog.addTool(NSApp.keyWindow) }
-                    Button("Rescan") { catalog.refresh() }.disabled(catalog.scanning)
-                    if catalog.scanning { ProgressView().controlSize(.small) }
+                HStack(spacing: 8) {
+                    if catalog.scanning { ProgressView().controlSize(.small).accessibilityLabel("Looking for tools") }
                     Spacer()
-                    Text("Choose a tool with ⇧⌘J. Each tool uses its own account and permissions.").foregroundStyle(
-                        .secondary
-                    ).font(.caption)
-                }
+                    Button("Rescan") { catalog.refresh() }.disabled(catalog.scanning)
+                    Button("Add CLI…") { catalog.addTool(NSApp.keyWindow) }
+                }.frame(minHeight: 40)
             }
+            SettingsFooter(
+                "Press ⇧⌘J to run a tool in the current folder. Each tool uses its own account and permissions.")
         }
-    }
-}
-
-private struct ShortcutGuide: View {
-    @Bindable var prefs: Preferences
-    @State private var query = ""
-    var body: some View {
-        let rows = guide.filter {
-            query.isEmpty || $0.0.localizedCaseInsensitiveContains(query)
-                || $0.1.localizedCaseInsensitiveContains(query)
-        }
-        VStack(spacing: 12) {
-            HStack {
-                Picker("Shortcuts", selection: $prefs.finderKeys) {
-                    Text("Rove").tag(false)
-                    Text("Finder").tag(true)
-                }.pickerStyle(.segmented).frame(width: 240)
-                Spacer()
-                TextField("Filter actions or keys", text: $query).textFieldStyle(.roundedBorder).frame(width: 225)
-            }
-            Text(
-                prefs.finderKeys
-                    ? "Return renames while browsing and opens search results. ⌘↓ opens the selection."
-                    : "Type in the file list to search. Press Return to open a selection or ⌘K to find any command."
-            )
-            .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.secondary)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows.indices, id: \.self) { i in
-                        HStack {
-                            Text(rows[i].0)
-                            Spacer()
-                            Text(rows[i].1).foregroundStyle(.secondary).monospaced()
-                        }.padding(.horizontal, 12).frame(height: 32)
-                            .background(i.isMultiple(of: 2) ? Color.primary.opacity(0.035) : .clear)
-                    }
-                    if rows.isEmpty { Text("No matching shortcuts").padding().foregroundStyle(.secondary) }
-                }
-            }.background(.background, in: RoundedRectangle(cornerRadius: 9))
-        }.padding(20)
-    }
-    private var guide: [(String, String)] {
-        var items = Action.allCases.map { action in
-            let label: String =
-                switch action {
-                case .quickOpen: "Quick Open · This Mac"
-                case .search: "Search this folder or its subfolders"
-                default: action.rawValue
-                }
-            return (label, action.hint)
-        }.filter { !$0.1.isEmpty }
-        if !prefs.finderKeys { items.append(("Command palette", "⇧⌘P")) }
-        items.append(("Quick Open · This Mac while browsing", "⌃P"))
-        items += [
-            ("Toggle a favorite Finder tag", "⌃1–7"), ("Remove all Finder tags", "⌃0"),
-            ("Open selection", "⌘↓"), ("Rename selection", "F2"), ("Quick Look", "F3"), ("New folder", "F7"),
-            ("Rename in a single pane", "F5"), ("Move between tabs", "⌃Tab / ⌃⇧Tab"),
-            ("Expand or collapse a folder in List view", prefs.finderKeys ? "← / →" : "⌥← / ⌥→"),
-            ("Copy a dragged item", "⌥ drag"), ("Move within Rove", "⌘ drag"), ("Create a Finder alias", "⌥⌘ drag"),
-            ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),
-            ("Search files in the palette", "⌘K   @"), ("Show only commands in the palette", "⌘K   >"),
-            ("Quick Open or ⌘K · Preview file results", "↑ or ↓ then Space, or ⌃/"),
-            ("Quick Open · Switch between This Mac, Here and Subfolders", "Tab / ⇧Tab"),
-            ("Quick Open · Split right or below", "⌃V / ⌃X"),
-            ("Pane · Split right or below", "⌃W   V / S"), ("Pane · Focus by direction", "⌃W   H J K L"),
-            ("Pane · Grow or shrink", "⌃W   + / −"),
-            ("Pane · Swap or equalize", "⌃W   X / ="), ("Pane · Keep only this pane", "⌃W   O"),
-            ("Preview · Next or previous file", "J / K"), ("Preview · Find in text", "⌘F"),
-            ("Preview · Previous or next PDF page", "← / →"),
-            ("Photos · Play or pause", "P"), ("Photos · Toggle filmstrip", "T"),
-            ("Photos · Rotate", "R"), ("Photos · Full screen", "F"), ("Photos · Shuffle", "S"),
-        ]
-        return items.sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
     }
 }
