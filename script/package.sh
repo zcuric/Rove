@@ -71,6 +71,7 @@ check_app() {
   [[ "$(prerelease "$1")" == "$CHANNEL" ]]
   [[ -f "$1/Contents/Resources/CodeIcons/Icons.plist" ]]
   [[ -s "$1/Contents/Resources/Rove.icns" ]]
+  [[ -s "$1/Contents/Resources/RoveFlight.png" ]]
   if plutil -extract CFBundleIconName raw -o - "$1/Contents/Info.plist" >/dev/null 2>&1; then
     [[ "$(plutil -extract CFBundleIconName raw -o - "$1/Contents/Info.plist")" == Rove ]]
     [[ -s "$1/Contents/Resources/Assets.car" ]]

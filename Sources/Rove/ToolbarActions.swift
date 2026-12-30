@@ -381,7 +381,9 @@ extension Workspace {
         let direction: Action = stacked ? .stack : .split
         let shortcut: Action = openFolder ? (stacked ? .openBelow : .openSide) : direction
         let name: String
-        if current {
+        if page.zoomed {
+            name = label(direction)
+        } else if current {
             name = "Close Other Pane"
         } else if split {
             name = stacked ? "Arrange Top and Bottom" : "Arrange Side by Side"
@@ -392,7 +394,8 @@ extension Workspace {
         }
         return ButtonInfo(
             action: direction, symbol: direction.symbol, title: name,
-            detail: name.prefix(1) + name.dropFirst().lowercased(), shortcut: shortcut.hint, active: current)
+            detail: name.prefix(1) + name.dropFirst().lowercased(), shortcut: shortcut.hint,
+            active: current && !page.zoomed)
     }
 
     private func toolSelected(_ action: Action) -> Bool {
@@ -403,7 +406,7 @@ extension Workspace {
         case .verticalTabs: verticalTabs
         case .list, .columnsView, .galleryView, .grid: pane.displayMode.action == action
         case .flat: pane.flat
-        case .compare: page.comparing
+        case .compare: page.comparing && !page.zoomed
         default: false
         }
     }

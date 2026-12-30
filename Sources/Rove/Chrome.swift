@@ -321,7 +321,9 @@ struct FilterPanel: View {
 struct PathBar: View {
     let w: Workspace
     let pane: Pane
-    var split: Bool { w.page.right != nil }
+    // Keep the covered pane's path bar and search controls at their split
+    // height, so their layout cannot shift its scroll position during zoom.
+    var split: Bool { w.page.right != nil && (!w.page.zoomed || w.page.active !== pane) }
     // Keep the table and its header stationary when typing. A split pane
     // or hidden path bar still gets its own search controls.
     private var inlineSearch: Bool {
@@ -605,6 +607,7 @@ struct TabChip: View {
             } isTargeted: {
                 target = $0
             }
+            .overlay { FolderDropTarget(w: w, destination: FileDropDestination(tab: tab)) }
             .contextMenu {
                 Button("Duplicate Tab") { w.duplicate(tab) }
                 if w.page.right == nil {

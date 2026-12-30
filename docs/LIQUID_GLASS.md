@@ -28,7 +28,7 @@ In this split, **Covers** in Production has focus. Search and keyboard commands 
 
 ## Selection in build 30
 
-Click a file near the end of a long list and switch to Icons. The [icon grid](../Sources/Rove/FileGrid.swift) waits for the window’s width before it scrolls to the selection. Press Space and check the filename. Close the preview, search for a different file and press Escape. As long as the original listing is still valid, the first file should be selected and visible again.
+Click a file near the end of a long list and switch to Icons. The [icon grid](../Sources/Rove/FileGrid.swift) waits for the window’s width before it scrolls to the selection. Press Space and check the filename. Close the preview, search for a different file and press Escape. As long as the original listing is still valid, the first file should be selected and visible again. Run `swift script/verify_folder_opening.swift --selection` to check the file contents after Escape in all four views.
 
 With two panes open, the active pane’s highlight shows what F5 will copy or F6 will move. The [transfer check](../benchmarks/README.md#checking-a-transfer-during-refresh) changes that selection while an incoming file is being added. Build 30 moved the newly selected file on both Apple silicon and Rosetta.
 

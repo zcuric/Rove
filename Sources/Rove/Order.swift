@@ -86,11 +86,12 @@ enum Order: String, CaseIterable, Codable {
     }
 }
 
-/// Indexing a whole home folder or mounted volume needs an explicit action.
-/// Ordinary rows are always automatic, including dot folders when visible.
+/// A broad or protected root needs an explicit request. Match the root
+/// itself so ordinary subfolders remain automatic once the user opens it.
 enum SizePolicy {
     private static let manual: Set<String> = [
-        home.path, home.path + "/Library", "/", "/Users", "/Volumes", "/System", "/Library",
+        home.path, home.path + "/Library", home.path + "/Desktop", home.path + "/Documents",
+        home.path + "/Downloads", home.path + "/.Trash", "/", "/Users", "/Volumes", "/System", "/Library",
         "/private", "/dev", "/Network", "/cores", "/System/Volumes",
     ]
     static func automatic(_ path: String) -> Bool {

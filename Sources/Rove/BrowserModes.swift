@@ -240,6 +240,20 @@ private struct AdjacentDirectory: View {
 /// During pointer tracking a selection may turn into a drag. Leave that
 /// interaction to NSTableView's normal action on click release.
 private final class AdjacentFileTable: NSTableView {
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        clearFileDropHint()
+        if NSTableView.instancesRespond(to: #selector(NSDraggingDestination.draggingExited(_:))) {
+            super.draggingExited(info)
+        }
+    }
+
+    override func draggingEnded(_ info: NSDraggingInfo) {
+        clearFileDropHint()
+        if NSTableView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
+            super.draggingEnded(info)
+        }
+    }
+
     private(set) var trackingClick = false
 
     override func mouseDown(with event: NSEvent) {
@@ -316,6 +330,7 @@ private struct AdjacentTable: NSViewRepresentable {
         }
     }
     @MainActor final class Coordinator: NSObject, NSTableViewDelegate, NSTableViewDataSource {
+        private var drop = DropValidation()
         var rows = [Entry]()
         var version = -1
         var previews = true
@@ -343,17 +358,25 @@ private struct AdjacentTable: NSViewRepresentable {
             _ table: NSTableView, validateDrop info: NSDraggingInfo,
             proposedRow row: Int, proposedDropOperation op: NSTableView.DropOperation
         ) -> NSDragOperation {
-            if op != .on || !rows.indices.contains(row) || !rows[row].isDirectory {
+            guard let folder else {
+                table.clearFileDropHint()
+                drop = DropValidation()
+                return []
+            }
+            let onFolder = op == .on && rows.indices.contains(row) && rows[row].isDirectory
+            if !onFolder {
                 table.setDropRow(-1, dropOperation: .on)
             }
-            return fileDropOperation(info)
+            return drop.validate(info, in: table, target: onFolder ? rows[row].url : folder)
         }
         func tableView(
             _ table: NSTableView, acceptDrop info: NSDraggingInfo,
             row: Int, dropOperation op: NSTableView.DropOperation
         ) -> Bool {
-            guard let folder, let owner, let urls = fileURLs(info.draggingPasteboard) else { return false }
+            defer { table.clearFileDropHint() }
+            guard let folder, let owner else { return false }
             let target = op == .on && rows.indices.contains(row) && rows[row].isDirectory ? rows[row].url : folder
+            guard drop.matches(info, target: target), let urls = fileURLs(info.draggingPasteboard) else { return false }
             owner.activate()
             return owner.owner?.acceptDrop(urls, into: target, operation: fileDropOperation(info)) == true
         }

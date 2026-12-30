@@ -46,14 +46,21 @@ final class WindowTests: XCTestCase {
         }
         table.scrollRowToVisible(71)
         XCTAssertGreaterThan(table.visibleRect.minY, 0)
-        for (query, count) in [("Example", 72), ("Example-", 72), ("Example-61", 1), ("Example", 72), ("", 72)] {
+        let detailedHeight = max(43, browseHeight + 15)
+        // Adding and removing a filter below keeps the same ordered match.
+        // The table must still update its geometry and the recycled cell.
+        let searches = [
+            ("Example", 72, browseHeight), ("Example-", 72, browseHeight), ("Example-61", 1, browseHeight),
+            ("Example-61 ext:md", 1, detailedHeight), ("Example-61", 1, browseHeight),
+            ("Example", 72, browseHeight), ("", 72, browseHeight),
+        ]
+        for (query, count, expectedHeight) in searches {
             if query == "Example-" {
                 // Refining to the same rows must still restore the first result.
                 table.scrollRowToVisible(71)
                 XCTAssertGreaterThan(table.visibleRect.minY, 0)
             }
             pane.query = query
-            let expectedHeight = query.isEmpty ? browseHeight : max(43, browseHeight + 15)
             try await eventually {
                 !pane.loading && pane.rows.count == count && table.numberOfRows == count
                     && table.selectedRowIndexes == pane.selection && table.rowHeight == expectedHeight
@@ -61,6 +68,13 @@ final class WindowTests: XCTestCase {
             }
             checkTop()
             if !query.isEmpty { XCTAssertEqual(pane.selection, [0]) }
+            let column = try XCTUnwrap(table.tableColumns.firstIndex { $0.field == .name })
+            let cell = try XCTUnwrap(table.view(atColumn: column, row: 0, makeIfNecessary: true) as? NameCell)
+            XCTAssertEqual(cell.hasPath, expectedHeight == detailedHeight)
+            let item = try XCTUnwrap(pane.rows.first)
+            XCTAssertEqual(cell.toolTip, item.url.compactPath)
+            XCTAssertEqual(
+                cell.accessibilityValue() as? String, query.isEmpty ? item.name : item.name + " " + root.compactPath)
         }
     }
 

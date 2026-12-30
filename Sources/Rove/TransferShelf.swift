@@ -49,7 +49,7 @@ import SwiftUI
         }
     }
 
-    func perform(_ action: Action, from board: NSPasteboard = .general) {
+    func perform(_ action: Action, from board: NSPasteboard = Workspace.filePasteboard) {
         guard w.activity == nil, w.enabled(action) else { return }
         switch action {
         case .paste, .moveHere: w.paste(move: action == .moveHere, from: board, into: folder)

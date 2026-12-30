@@ -264,10 +264,13 @@ final class DirectoryWatch: @unchecked Sendable {
                 count: match.rows.count, directBytes: match.inventory.directBytes,
                 sample: Array(match.rows.prefix(8)))
         }
+        // Even the uncached sample opens the directory. Reuse an existing
+        // listing above, but leave the first read to explicit navigation.
+        guard SizePolicy.automatic(entry.id) else { return nil }
         let eligible =
             Preferences.shared.preloadFolders && !Preferences.shared.rememberFolderViews
             && !entry.isLink && !entry.isPackage && !key.order.usesTotals
-            && SizePolicy.automatic(entry.id) && DirectoryMonitor.canCache(entry.id)
+            && DirectoryMonitor.canCache(entry.id)
             && itemLimit > 0 && rowLimit > 0
         let local = Task.detached(priority: .utility) {
             guard eligible else { return false }

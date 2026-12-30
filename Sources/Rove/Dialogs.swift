@@ -50,7 +50,7 @@ struct DialogView: View {
         case .newFolder, .group: initial = "Untitled Folder"
         case .newFile: initial = "Untitled.txt"
         case .copyTo, .moveTo:
-            let other = w.target.path == w.pane.root.path ? w.page.other?.root : nil
+            let other = w.target.path == w.pane.root.path ? w.page.visibleOther?.root : nil
             initial = (other ?? w.target).compactPath
         default: initial = ""
         }
@@ -184,7 +184,7 @@ struct DialogView: View {
                 Button("Choose…", action: chooseFolder)
             }
             .controlSize(.large)
-            if let other = w.page.other?.root {
+            if let other = w.page.visibleOther?.root {
                 Button {
                     draft = other.compactPath
                 } label: {

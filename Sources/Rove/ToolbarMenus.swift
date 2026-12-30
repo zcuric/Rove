@@ -21,8 +21,8 @@ extension Workspace {
         if enabled(.openSide) { group([.openSide, .openBelow]) }
         group([.split, .stack, .paneCommands])
         if page.right != nil {
-            group([.swap, .switchPane, .compare])
-            group([.copyAcross, .moveAcross])
+            group([.zoomPane, .swap, .switchPane, .compare])
+            if !page.zoomed { group([.copyAcross, .moveAcross]) }
         }
         group([.verticalTabs, .duplicateTab, .reopen, .newWindow])
     }

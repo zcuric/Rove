@@ -160,7 +160,15 @@ final class FileTable: NSTableView, NSSpringLoadingDestination, FileSelectionVie
     func springLoadingHighlightChanged(_ info: NSDraggingInfo) {
         needsDisplay = true
     }
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        clearFileDropHint()
+        if NSTableView.instancesRespond(to: #selector(NSDraggingDestination.draggingExited(_:))) {
+            super.draggingExited(info)
+        }
+    }
+
     override func draggingEnded(_ info: NSDraggingInfo) {
+        clearFileDropHint()
         // AppKit sends this optional message even when a tab just crossed
         // the list. NSTableView doesn't implement it on all macOS versions.
         if NSTableView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
@@ -208,6 +216,37 @@ struct FileList: NSViewRepresentable {
     let pane: Pane
     var namesOnly = false
     func makeCoordinator() -> Coordinator { Coordinator(pane) }
+
+    enum RowLayout: Equatable {
+        case browsing
+        case names(parent: String)
+        case details
+
+        @MainActor init(_ pane: Pane) {
+            self = pane.searching ? Self.results(for: pane.spot, hasExcerpts: !pane.excerpts.isEmpty) : .browsing
+        }
+
+        static func results(for location: Location, hasExcerpts: Bool) -> Self {
+            guard !location.recursive, !location.flat, !hasExcerpts else { return .details }
+            // Only ordinary filename terms share the compact layout. Keep
+            // scope, filters, exclusions, glob patterns and literals unchanged.
+            var wordStart = true
+            for character in location.query {
+                if character == ":" || character == "*" || character == "?" || character == "\""
+                    || (wordStart && character == "-")
+                {
+                    return .details
+                }
+                wordStart = character.isWhitespace
+            }
+            return .names(parent: location.root.compactPath)
+        }
+
+        var sharedParent: String? {
+            if case .names(let parent) = self { return parent }
+            return nil
+        }
+    }
 
     /// One live list and at most one previous list per pane. The spare
     /// keeps only its visible AppKit cells. History owns the listing itself.
@@ -357,16 +396,19 @@ struct FileList: NSViewRepresentable {
         }
         let prefs = Preferences.shared
         let appearance = FileAppearance(prefs)
+        // Adding a filter can leave every result unchanged. Match the row
+        // layout too, even when the pane reuses its previous revision.
+        let layout = RowLayout(pane)
         let reload =
             c.appearance != appearance || c.revision != revision || c.autoSize != pane.autoSize
-            || c.previews != pane.listThumbnails || needsLayout
+            || c.previews != pane.listThumbnails || needsLayout || (c.layout != layout && !pane.loading)
         if reload {
             c.appearance = appearance
             c.autoSize = pane.autoSize
             c.previews = pane.listThumbnails
             c.revision = revision
             table.spring.revision = c.revision
-            c.install(pane.rows, in: table)
+            c.install(pane.rows, in: table, layout: layout)
         }
         if table.selectedRowIndexes != pane.selection {
             table.selectRowIndexes(pane.selection, byExtendingSelection: false)
@@ -387,6 +429,7 @@ struct FileList: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         let pane: Pane
+        private var drop = DropValidation()
         private weak var parked: DirectoryHistory.Snapshot?
         private var parkedWidth: CGFloat = 0
         private var nameMinimum: Double = 0
@@ -399,7 +442,9 @@ struct FileList: NSViewRepresentable {
             }
         }
         var revision = -1, reset = -1, reveal = -1
-        var syncing = false, searching = false
+        var syncing = false
+        private(set) var layout = RowLayout.browsing
+        private var searching: Bool { layout != .browsing }
         init(_ pane: Pane) { self.pane = pane }
         weak var table: FileTable?
         var columns = [Order]()
@@ -459,7 +504,7 @@ struct FileList: NSViewRepresentable {
                 autoSize = current.autoSize
                 previews = current.previews
                 if !sameColumns { fit(reset: true) }
-                install(snapshot.rows, in: table)
+                install(snapshot.rows, in: table, layout: .browsing)
             }
             select(selection, in: table)
         }
@@ -475,13 +520,13 @@ struct FileList: NSViewRepresentable {
             if let row = selection.first, row > 0 { table.scrollRowToVisible(row) }
         }
 
-        // Switch to the two-line search layout together with the first
-        // matching rows. The next SwiftUI pass sees the same revision.
-        func install(_ entries: [Entry], in table: FileTable) {
-            searching = pane.searching
+        // Switch row geometry together with the first matching rows. The
+        // next SwiftUI pass sees the same layout and revision.
+        func install(_ entries: [Entry], in table: FileTable, layout: RowLayout) {
+            self.layout = layout
             rows = entries
             let base = Preferences.shared.density.height
-            let height = searching ? max(43, base + 15) : base
+            let height = layout == .details ? max(43, base + 15) : base
             if table.rowHeight != height { table.rowHeight = height }
             table.reloadData()
         }
@@ -497,7 +542,7 @@ struct FileList: NSViewRepresentable {
                 syncing = false
             }
             return table.present {
-                install(entries, in: table)
+                install(entries, in: table, layout: RowLayout(pane))
                 select(selection, in: table, scrollReset: scrollReset)
             }
         }
@@ -629,7 +674,8 @@ struct FileList: NSViewRepresentable {
                 let depth = depths.flatMap { $0.indices.contains(row) ? Int($0[row]) : nil } ?? 0
                 cell.display(
                     rows[row], search: searching, previews: previews, browse: tableView.headerView == nil,
-                    outline: list ? pane : nil, depth: depth, excerpt: pane.excerpts[rows[row].id])
+                    outline: list ? pane : nil, depth: depth, excerpt: pane.excerpts[rows[row].id],
+                    sharedParent: layout.sharedParent)
                 return cell
             }
             let cell =
@@ -671,29 +717,74 @@ struct FileList: NSViewRepresentable {
             _ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
             proposedDropOperation op: NSTableView.DropOperation
         ) -> NSDragOperation {
-            guard pane.listView === tableView, revision == pane.revision else { return [] }
-            if (tableView as? FileTable)?.spring.targetsBackground(at: info.draggingLocation) == true
-                || op != .on || !rows.indices.contains(row) || !rows[row].isDirectory
-            {
+            guard pane.listView === tableView, revision == pane.revision else {
+                tableView.clearFileDropHint()
+                drop = DropValidation()
+                return []
+            }
+            let background = (tableView as? FileTable)?.spring.targetsBackground(at: info.draggingLocation) == true
+            let onFolder = !background && op == .on && rows.indices.contains(row) && rows[row].isDirectory
+            if !onFolder {
                 tableView.setDropRow(-1, dropOperation: .on)
             }
-            return fileDropOperation(info)
+            return drop.validate(info, in: tableView, target: onFolder ? rows[row].url : pane.root)
         }
         func tableView(
             _ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
             dropOperation op: NSTableView.DropOperation
         ) -> Bool {
-            guard pane.listView === tableView, revision == pane.revision, let urls = fileURLs(info.draggingPasteboard)
-            else { return false }
+            defer { tableView.clearFileDropHint() }
+            guard pane.listView === tableView, revision == pane.revision else { return false }
             let background = (tableView as? FileTable)?.spring.targetsBackground(at: info.draggingLocation) == true
             let target =
                 !background && op == .on && rows.indices.contains(row) && rows[row].isDirectory
                 ? rows[row].url : pane.root
+            guard drop.matches(info, target: target, springBackground: background),
+                let urls = fileURLs(info.draggingPasteboard)
+            else { return false }
             pane.activate()
             let accepted = pane.owner?.acceptDrop(urls, into: target, operation: fileDropOperation(info)) == true
             (tableView as? FileTable)?.spring.finish(accepted: accepted)
             return accepted
         }
+    }
+}
+
+/// AppKit can retain a proposed row while a refresh replaces the entries.
+/// Remember the destination, not the row or revision: the same folder can
+/// survive a refresh, and a new validation can intentionally retarget it.
+@MainActor struct DropValidation {
+    private var proposed: (sequence: Int, path: String, operation: NSDragOperation)?
+    private var count = 0
+
+    mutating func validate(_ info: NSDraggingInfo, in view: NSView, target: URL) -> NSDragOperation {
+        let workspace = (view.window as? RoveWindow)?.workspace
+        let operation: NSDragOperation = workspace?.activity == nil ? fileDropOperation(info) : []
+        let sequence = info.draggingSequenceNumber
+        guard !operation.isEmpty else {
+            proposed = nil
+            view.clearFileDropHint()
+            return []
+        }
+        let path = target.path
+        if let workspace {
+            if proposed?.sequence != sequence {
+                count = max(1, info.draggingPasteboard.pasteboardItems?.count ?? 1)
+            }
+            let hint = FileDropHint(owner: ObjectIdentifier(view), folder: target, operation: operation, count: count)
+            if workspace.fileDropHint != hint { workspace.fileDropHint = hint }
+        }
+        proposed = (sequence, path, operation)
+        return operation
+    }
+
+    mutating func matches(_ info: NSDraggingInfo, target: URL, springBackground: Bool = false) -> Bool {
+        defer { proposed = nil }
+        // Spring loading can open a folder under a stationary pointer without
+        // AppKit proposing another row. Its target is the newly opened root.
+        guard let proposed else { return springBackground }
+        return proposed.sequence == info.draggingSequenceNumber && proposed.path == target.path
+            && proposed.operation == fileDropOperation(info)
     }
 }
 

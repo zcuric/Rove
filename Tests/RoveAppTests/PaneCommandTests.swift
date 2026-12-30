@@ -5,6 +5,133 @@ import XCTest
 @testable import Rove
 
 extension BrowserTests {
+    @MainActor func testZoomKeepsTheSplitAndItsSelectionsWhileSwitchingTabs() async throws {
+        let w = Workspace(root: root)
+        let tab = w.page
+        let left = w.pane
+        w.split(folders[0], stacked: true)
+        let right = try XCTUnwrap(tab.right)
+        for pane in tab.panes { pane.start() }
+        defer { for pane in tab.panes { pane.leave() } }
+        try await eventually { left.rows.count == 4 && right.rows.count == 1 }
+        left.selection = [1]
+        right.selection = [0]
+        tab.ratio = 0.63
+        tab.comparing = true
+        let menu = NSMenu()
+        w.fillSplitMenu(menu)
+        XCTAssertNotNil(menu.item(withTitle: "Zoom Pane"))
+        w.performPaneCommand(.zoom)
+        XCTAssertTrue(tab.zoomed)
+        XCTAssertNil(tab.visibleOther)
+        XCTAssertTrue(tab.other === left)
+        XCTAssertTrue(w.pane === right)
+        XCTAssertEqual(w.label(.zoomPane), "Restore Split")
+        XCTAssertFalse(w.enabled(.compare))
+        menu.removeAllItems()
+        w.fillSplitMenu(menu)
+        XCTAssertNotNil(menu.item(withTitle: "Restore Split"))
+        XCTAssertNil(menu.item(withTitle: Action.moveAcross.rawValue))
+        w.newTab(folders[1])
+        XCTAssertFalse(w.page.zoomed)
+        XCTAssertFalse(w.enabled(.zoomPane))
+        w.switchTab(tab)
+        XCTAssertTrue(tab.zoomed)
+        XCTAssertTrue(w.pane === right)
+        w.perform(.zoomPane)
+        XCTAssertFalse(tab.zoomed)
+        XCTAssertTrue(tab.visibleOther === left)
+        XCTAssertTrue(tab.right === right)
+        XCTAssertTrue(tab.stacked)
+        XCTAssertTrue(tab.comparing)
+        XCTAssertEqual(tab.ratio, 0.63)
+        XCTAssertEqual(left.selection, [1])
+        XCTAssertEqual(right.selection, [0])
+        XCTAssertEqual(left.root, root)
+        XCTAssertEqual(right.root, folders[0])
+    }
+
+    @MainActor func testZoomRestoresBeforeSwitchAndSwapAndOnlyMergesOnRequest() throws {
+        let w = Workspace(root: root)
+        let left = w.pane
+        w.split(folders[0], stacked: false)
+        let right = try XCTUnwrap(w.page.right)
+        w.page.ratio = 0.36
+        w.perform(.zoomPane)
+        w.perform(.switchPane)
+        XCTAssertFalse(w.page.zoomed)
+        XCTAssertTrue(w.pane === left)
+        w.perform(.zoomPane)
+        w.perform(.swap)
+        XCTAssertFalse(w.page.zoomed)
+        XCTAssertTrue(w.page.left === right)
+        XCTAssertTrue(w.page.right === left)
+        XCTAssertTrue(w.pane === left)
+        XCTAssertEqual(w.page.ratio, 0.64, accuracy: 0.001)
+        w.perform(.zoomPane)
+        w.perform(.split)
+        XCTAssertFalse(w.page.zoomed)
+        XCTAssertTrue(w.page.right === left)
+        w.perform(.zoomPane)
+        w.performPaneCommand(.only)
+        XCTAssertFalse(w.page.zoomed)
+        XCTAssertNil(w.page.right)
+        XCTAssertTrue(w.page.left === left)
+        w.perform(.zoomPane)
+        XCTAssertFalse(w.page.zoomed)
+    }
+
+    @MainActor func testZoomNeverTransfersToTheCoveredPaneOrStartsRename() throws {
+        let w = Workspace(root: root)
+        let source = w.pane
+        w.split(folders[0])
+        w.activate(source)
+        source.rows = [
+            Entry(
+                url: root.appendingPathComponent("Resume.md"), isDirectory: false, isLink: false,
+                size: 12, modified: .distantPast)
+        ]
+        source.selection = [0]
+        w.perform(.zoomPane)
+        for (code, value) in [(96, "\u{f708}"), (97, "\u{f709}")] {
+            let event = try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .function, timestamp: 0, windowNumber: 0,
+                    context: nil, characters: value, charactersIgnoringModifiers: value, isARepeat: false,
+                    keyCode: UInt16(code)))
+            XCTAssertTrue(fileKey(event, pane: source))
+        }
+        for action in [Action.copyAcross, .moveAcross] {
+            XCTAssertFalse(w.enabled(action))
+            w.perform(action)
+        }
+        XCTAssertNil(w.activity)
+        XCTAssertNil(w.dialog)
+        XCTAssertTrue(w.page.zoomed)
+        w.perform(.zoomPane)
+        XCTAssertTrue(w.enabled(.copyAcross))
+        XCTAssertTrue(w.enabled(.moveAcross))
+    }
+
+    @MainActor func testOpeningAHiddenFolderRestoresTheSplitAndClosingKeepsBothPaths() throws {
+        let w = Workspace(root: root)
+        w.split(folders[0])
+        let tab = w.page
+        let left = tab.left
+        w.perform(.zoomPane)
+        w.showFolder(root)
+        XCTAssertTrue(w.pane === left)
+        XCTAssertFalse(tab.zoomed)
+        w.perform(.zoomPane)
+        w.newTab(folders[1])
+        w.close(tab)
+        w.reopen()
+        XCTAssertFalse(w.page.zoomed)
+        XCTAssertEqual(w.page.left.root, root)
+        XCTAssertEqual(w.page.right?.root, folders[0])
+        XCTAssertTrue(w.page.active === w.page.left)
+    }
+
     func testSplitResizingHonorsBothMinimumsAndGivesEveryPointToAPane() {
         for stacked in [false, true] {
             for length in [0.0, 0.5, 1, 200, 290, 291, 292, 474, 475, 476, 521.5, 790, 1_279, 2_340] as [CGFloat] {
@@ -188,6 +315,14 @@ extension BrowserTests {
         XCTAssertFalse(w.paneGuide)
         XCTAssertTrue(try key("w", 13, .control))
         XCTAssertTrue(try key("h", 4))
+        XCTAssertTrue(w.pane === w.page.left)
+        XCTAssertTrue(try key("w", 13, .control))
+        XCTAssertTrue(try key("z", 6))
+        XCTAssertTrue(w.page.zoomed)
+        XCTAssertFalse(w.paneGuide)
+        XCTAssertTrue(try key("w", 13, .control))
+        XCTAssertTrue(try key("z", 6))
+        XCTAssertFalse(w.page.zoomed)
         XCTAssertTrue(w.pane === w.page.left)
         w.page.splitLength = 1_001
         XCTAssertTrue(try key("w", 13, .control))

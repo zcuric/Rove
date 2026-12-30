@@ -89,6 +89,9 @@ final class Workspace {
     @ObservationIgnored private var transferID: UUID?
     @ObservationIgnored private var runningTransfer: Task<Void, Never>?
     var notice: String?
+    var noticeIcon = "checkmark.circle"
+    var noticeOffersUndo = false
+    var fileDropHint: FileDropHint?
     var undoTitle: String?
     var redoTitle: String?
     @ObservationIgnored weak var searchField: SearchInput?
@@ -165,6 +168,7 @@ final class Workspace {
             tab.consoleVisible = false
             tab.consoleID = nil
             tab.comparing = false
+            tab.zoomed = false
             for pane in tab.panes { pane.suspendForReopen() }
         }
     }
@@ -297,6 +301,8 @@ final class Workspace {
         let tab = page
         if let right = tab.right {
             endPaletteForNavigation()
+            let wasZoomed = tab.zoomed
+            tab.zoomed = false
             if let url, let other = tab.other {
                 activate(other)
                 other.go(url)
@@ -305,7 +311,7 @@ final class Workspace {
             if let stacked, tab.stacked != stacked {
                 tab.stacked = stacked
                 tab.ratio = 0.5
-            } else {
+            } else if !wasZoomed {
                 if pane === right { tab.left = right }
                 tab.right = nil
                 tab.comparing = false
@@ -316,9 +322,19 @@ final class Workspace {
         }
         pane.focus()
     }
+
+    func togglePaneZoom() {
+        guard page.right != nil else { return }
+        endPaletteForNavigation()
+        paneGuide = false
+        page.zoomed.toggle()
+        pane.focus()
+    }
+
     func swapPanes() {
         let tab = page
         guard let second = tab.right else { return }
+        tab.zoomed = false
         let first = tab.left
         tab.left = second
         tab.right = first
@@ -326,7 +342,7 @@ final class Workspace {
         pane.focus()
     }
     func sendToOther(move: Bool) {
-        guard let other = page.other, !pane.selection.isEmpty else { return }
+        guard let other = page.visibleOther, !pane.selection.isEmpty else { return }
         if let view = pane.listView as? FileSelectionView, !view.showsSelection(of: pane) {
             flash("The file list changed. Check the selection and try again.")
             return
@@ -437,8 +453,10 @@ final class Workspace {
         target = url ?? pane.root
         dialog = next
     }
-    func flash(_ message: String) {
+    func flash(_ message: String, icon: String = "checkmark.circle", undo: Bool = false) {
         noticeTimer?.cancel()
+        noticeIcon = icon
+        noticeOffersUndo = undo
         notice = message
         noticeTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
@@ -453,7 +471,19 @@ final class Workspace {
         flash(value ? "Hidden files visible" : "Hidden files off")
     }
 
-    func copy(_ cut: Bool, to board: NSPasteboard = .general) {
+    /// Only a dedicated, re-signed test executable may replace the system board.
+    nonisolated static var filePasteboard: NSPasteboard {
+        #if ROVE_ISOLATED_CLIPBOARD
+            guard let id = Bundle.main.bundleIdentifier, id.hasPrefix("local.rove.copytest."),
+                Bundle.main.object(forInfoDictionaryKey: "RoveIsolatedPasteboardV1") as? Bool == true
+            else { preconditionFailure("An isolated clipboard build needs the test bundle.") }
+            return NSPasteboard(name: .init(id))
+        #else
+            return .general
+        #endif
+    }
+
+    func copy(_ cut: Bool, to board: NSPasteboard = Workspace.filePasteboard) {
         let urls = pane.selected.map(\.url)
         guard !urls.isEmpty else { return }
         board.clearContents()
@@ -461,29 +491,39 @@ final class Workspace {
             flash("Couldn’t copy the selection to the clipboard")
             return
         }
-        library.cut = cut ? ClipboardVersion(board) : nil
-        flash(cut ? "Ready to move \(urls.count) item(s)" : "Copied \(urls.count) item(s)")
+        let files = FileClipboard(board, urls: urls, cut: cut)
+        library.files = files
+        flash(files.prompt, icon: cut ? "scissors" : "doc.on.doc")
     }
     func copyPaths(_ urls: [URL], format: PathFormat = .absolute) {
-        let board = NSPasteboard.general
+        let board = Self.filePasteboard
         board.clearContents()
+        library.files = nil
         board.setString(format.text(urls), forType: .string)
         flash(urls.count == 1 ? "Path copied" : "Copied \(urls.count) paths")
     }
-    func paste(move: Bool = false, from board: NSPasteboard = .general, into folder: URL? = nil) {
+    func paste(
+        move: Bool = false, from board: NSPasteboard = Workspace.filePasteboard, into folder: URL? = nil,
+        expecting displayed: ClipboardVersion? = nil
+    ) {
         let version = ClipboardVersion(board)
-        guard let urls = fileURLs(board), !urls.isEmpty else {
-            flash("No files to paste")
+        if let saved = library.files, saved.version != version { library.files = nil }
+        if let displayed, displayed != version || library.files?.version != displayed {
+            flash("The clipboard changed. Press ⌘V to paste the new selection.", icon: "info.circle")
+            return
+        }
+        guard let urls = library.files?.urls ?? fileURLs(board), !urls.isEmpty else {
+            flash("No files on the clipboard. Select files and press ⌘C.", icon: "info.circle")
             return
         }
         guard version == ClipboardVersion(board) else {
-            flash("The clipboard changed. Paste again to use the new selection.")
+            flash("The clipboard changed. Paste again to use the new selection.", icon: "exclamationmark.triangle")
             return
         }
         let cut = library.cut == version || move
         let destination = folder ?? pane.root
         run(cut ? .move(urls, destination) : .copy(urls, destination), cut ? "Moving" : "Copying") { [library] in
-            if library.cut == version { library.cut = nil }
+            if library.files?.version == version { library.files = nil }
         }
     }
     @discardableResult
@@ -547,7 +587,11 @@ final class Workspace {
                             startingSelections: selections)
                     }
                 }
-                flash(action == nil ? (redo ? "Redo complete" : "Undo complete") : "Done")
+                if let action {
+                    flash(action.receipt(for: result), undo: result.didChange)
+                } else {
+                    flash(redo ? "Redo complete" : "Undo complete", undo: redo)
+                }
             } catch is CancellationError {
                 self.flash("Transfer cancelled")
                 self.refresh()
@@ -611,6 +655,23 @@ struct ClipboardVersion: Equatable {
     }
 }
 
+// Validate the full array before considering any alternate pasteboard format.
+// AppKit can synthesize a legacy filename for a remote URL, losing its host.
+func fileReferences(_ board: NSPasteboard) -> [URL]? {
+    guard let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+        !files.isEmpty
+    else { return nil }
+    return files
+}
+
 func fileURLs(_ board: NSPasteboard) -> [URL]? {
-    board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+    if let files = fileReferences(board) {
+        return files.allSatisfy(\.isLocalFileReference) ? files : nil
+    }
+    // Some file managers still supply only an explicit list of filenames.
+    // Text copied from an editor or terminal is never interpreted as a path.
+    guard let paths = board.propertyList(forType: .init("NSFilenamesPboardType")) as? [String],
+        !paths.isEmpty, paths.allSatisfy({ $0.hasPrefix("/") && !$0.utf8.contains(0) })
+    else { return nil }
+    return paths.map { URL(fileURLWithPath: $0, isDirectory: false) }
 }

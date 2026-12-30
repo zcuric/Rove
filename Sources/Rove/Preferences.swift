@@ -183,7 +183,7 @@ enum Density: String, CaseIterable {
     var springLoading = defaults.object(forKey: "springLoading") as? Bool ?? true {
         didSet { defaults.set(springLoading, forKey: "springLoading") }
     }
-    var copyOnDrag = defaults.bool(forKey: "copyOnDrag") {
+    var copyOnDrag = defaults.object(forKey: "copyOnDrag") as? Bool ?? true {
         didSet { defaults.set(copyOnDrag, forKey: "copyOnDrag") }
     }
     var preloadFolders = defaults.object(forKey: "preloadFolders") as? Bool ?? true {
@@ -295,7 +295,8 @@ extension Entry {
     let sizes = FolderSizeCache()
     let history = DirectoryHistory()
     @ObservationIgnored let browsers = NSHashTable<Workspace>(options: [.weakMemory, .objectPointerPersonality])
-    @ObservationIgnored var cut: ClipboardVersion?
+    var files: FileClipboard?
+    var cut: ClipboardVersion? { files?.cut == true ? files?.version : nil }
     var pins = [Bookmark]() {
         didSet { defaults.set(try? JSONEncoder().encode(pins), forKey: "bookmarks") }
     }

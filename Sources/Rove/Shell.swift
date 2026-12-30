@@ -53,7 +53,7 @@ struct Shell: View {
             let sideLimit = max(188, min(360, geo.size.width - 674))
             let side = Self.sideWidth(sidebarWidth, width: geo.size.width)
             let browserWidth = geo.size.width - (w.sidebar ? side : 0)
-            let split = w.page.right != nil && !w.page.stacked
+            let split = w.page.visibleOther != nil && !w.page.stacked
             let inspectorFits = Self.inspectorFits(browserWidth: browserWidth, sideBySide: split)
             let inspectorLimit = min(556, max(225, browserWidth - (split ? 568 : 429)))
             let info = min(inspectorLimit, inspectorWidth == 0 ? (geo.size.width < 1100 ? 236 : 265) : inspectorWidth)
@@ -71,7 +71,7 @@ struct Shell: View {
                 VStack(spacing: 0) {
                     (glass ? Color.clear : Color.rail).frame(height: Self.toolbarHeight)
                     Rule()
-                    if w.page.comparing, let right = w.page.right { ComparisonBar(w: w, right: right) }
+                    if w.page.comparing, !w.page.zoomed, let right = w.page.right { ComparisonBar(w: w, right: right) }
                     HStack(spacing: 0) {
                         panes
                         if inspectorFits && w.inspector {
@@ -88,7 +88,7 @@ struct Shell: View {
                         w: w, page: w.page,
                         maxHeight: max(
                             130,
-                            geo.size.height - (w.page.stacked && w.page.right != nil ? 390 : 235)
+                            geo.size.height - (w.page.stacked && w.page.visibleOther != nil ? 390 : 235)
                                 - (w.shelfVisible ? 62 : 0)))
                     if w.shelfVisible { TransferShelf(w: w) }
                     if w.preferences.statusBar || w.activity != nil || w.notice != nil {
@@ -114,6 +114,16 @@ struct Shell: View {
             if let reader = w.reader { ReaderView(reader: reader) }
             if let gallery = w.gallery { GalleryView(gallery: gallery) }
             if let request = w.assistant { AssistantView(w: w, request: request).id(request.id) }
+        }
+        .overlay(alignment: .bottom) {
+            if let hint = w.fileDropHint {
+                Label(hint.message, systemImage: hint.symbol)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(.white).padding(.horizontal, 15).padding(.vertical, 9)
+                    .background(Color.accentColor, in: Capsule())
+                    .shadow(color: .black.opacity(0.16), radius: 7, y: 3)
+                    .padding(.horizontal, 28).padding(.bottom, 50).allowsHitTesting(false)
+            }
         }
         .environment(\.roveGlass, glass)
         .ignoresSafeArea()
@@ -142,7 +152,10 @@ struct Shell: View {
     private var panes: some View {
         let tab = w.page
         let stacked = tab.stacked && tab.right != nil
-        let layout = stacked ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
+        let split = stacked ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
+        // Keep the same native scroll views mounted. The covered pane retains
+        // its split geometry while the active one fills the space above it.
+        let layout = tab.zoomed ? AnyLayout(ZStackLayout(alignment: .topLeading)) : split
         return GeometryReader { geo in
             let length = stacked ? geo.size.height : geo.size.width
             let divider = PaneDivider(length: length, stacked: stacked, ratio: tab.ratio)
@@ -152,13 +165,18 @@ struct Shell: View {
                 // A swap moves the same two live browsers. Separate view
                 // slots can deliver leave() after the new slot's start().
                 ForEach(tab.panes) { pane in
-                    let length = pane === tab.left ? first : second
+                    let covered = tab.zoomed && pane !== tab.active
+                    let extent = tab.zoomed && !covered ? length : (pane === tab.left ? first : second)
                     Browser(w: w, p: pane)
-                        .frame(width: stacked ? nil : length, height: stacked ? length : nil)
+                        .frame(width: stacked ? nil : extent, height: stacked ? extent : nil)
+                        .opacity(covered ? 0 : 1)
+                        .allowsHitTesting(!covered)
+                        .accessibilityHidden(covered)
+                        .zIndex(covered ? -1 : 0)
                 }
             }
             .modifier(TabDropSurface(w: w, size: geo.size))
-            if tab.right != nil {
+            if tab.visibleOther != nil {
                 Color.clear.frame(width: stacked ? nil : 7, height: stacked ? 7 : nil)
                     .overlay { Rule(vertical: !stacked) }
                     .contentShape(Rectangle()).offset(x: stacked ? 0 : first - 3, y: stacked ? first - 3 : 0)
@@ -242,7 +260,7 @@ struct Footer: View {
         HStack(spacing: 10) {
             if let activity = w.activity {
                 ProgressView().controlSize(.small)
-                Text(activity)
+                Text(w.transfer?.checkingCopy == true ? "Checking copy…" : activity)
                 if let progress = w.transfer {
                     if progress.total > 1 { Text("\(progress.position) of \(progress.total)").monospacedDigit() }
                     Text(progress.name).truncationMode(.middle).help(progress.name)
@@ -257,11 +275,11 @@ struct Footer: View {
                         .foregroundStyle(Color.tint).fixedSize().help("Stop the transfer and roll back completed items")
                 }
             } else if let notice = w.notice {
-                Image(systemName: "checkmark.circle").foregroundStyle(Color.tint)
-                Text(notice)
+                Image(systemName: w.noticeIcon).foregroundStyle(Color.tint)
+                Text(notice).truncationMode(.middle).help(notice)
                 if let title = w.redoTitle, notice == "Undo complete" {
                     Button("Redo " + title) { w.perform(.redo) }.buttonStyle(.plain).foregroundStyle(Color.tint)
-                } else if let title = w.undoTitle, notice == "Done" || notice == "Redo complete" {
+                } else if let title = w.undoTitle, w.noticeOffersUndo {
                     Button("Undo " + title) { w.perform(.undo) }.buttonStyle(.plain).foregroundStyle(Color.tint)
                 }
             } else {
@@ -288,7 +306,28 @@ struct Footer: View {
                 }
             }
             Spacer(minLength: 0)
-            if w.page.right != nil && w.activity == nil {
+            if let files = w.library.files, w.activity == nil {
+                Button {
+                    w.paste(expecting: files.version)
+                } label: {
+                    HStack(spacing: 5) {
+                        KeyCap("⌘V")
+                        Text(files.cut ? "Move Here" : "Paste Here")
+                    }
+                }
+                .buttonStyle(.plain).foregroundStyle(Color.tint).fixedSize()
+                .help("\(files.prompt) into \(p.root.compactPath)")
+            }
+            if w.page.zoomed && w.activity == nil {
+                Button {
+                    w.perform(.zoomPane)
+                } label: {
+                    HStack(spacing: 5) {
+                        KeyCap(Action.zoomPane.hint)
+                        Text(w.label(.zoomPane))
+                    }
+                }.buttonStyle(.plain)
+            } else if w.page.visibleOther != nil && w.activity == nil {
                 ForEach([Action.copyAcross, .moveAcross, .compare], id: \.self) { action in
                     Button {
                         w.perform(action)

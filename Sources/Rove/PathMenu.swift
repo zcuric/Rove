@@ -175,12 +175,12 @@ extension Pane {
                 }
             }
             group([.folder, .file, .group])
-            if w.page.right != nil {
+            if w.page.visibleOther != nil {
                 group([.up, .list, .grid, .columnsView, .galleryView])
                 let sort = menu.addItem(withTitle: "Sort and Columns", action: nil, keyEquivalent: "")
                 sort.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: nil)
                 sort.submenu = pathMenu(.sort, in: w)
-                group([.switchPane, .compare])
+                group([.zoomPane, .switchPane, .compare])
             } else if searching && !flat {
                 group([.list, .grid, .columnsView, .galleryView])
             }

@@ -1158,7 +1158,12 @@ final class Page: Identifiable {
     nonisolated let id = UUID()
     var left: Pane
     var right: Pane?
-    var active: Pane
+    // Zoom belongs to the live tab, outside the persisted split layout.
+    // External folder requests can activate a pane without using the menu.
+    var zoomed = false
+    var active: Pane {
+        didSet { if active !== oldValue { zoomed = false } }
+    }
     var ratio: CGFloat = 0.5
     var splitLength: CGFloat = 0
     var stacked = false
@@ -1180,6 +1185,7 @@ final class Page: Identifiable {
         pane.owner = owner
     }
     var other: Pane? { active === left ? right : left }
+    var visibleOther: Pane? { zoomed ? nil : other }
     var panes: [Pane] { [left, right].compactMap { $0 } }
 }
 

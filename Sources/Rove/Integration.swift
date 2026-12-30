@@ -33,6 +33,15 @@ struct FolderApplication: Identifiable, Equatable {
         return current
     }
 
+    // Launch Services can resolve a different installation of the same app.
+    // Keep the rollback target whenever the requested bundle became active.
+    static func rollbackID(
+        current: String?, requested: Self, observed: Self?, rove: String, saved: String?
+    ) -> String? {
+        guard observed?.id == requested.id else { return saved }
+        return previousID(current: current, replacingWith: requested.id, rove: rove, saved: saved)
+    }
+
     @MainActor static func installed(_ id: String?) -> Self? {
         guard let id, let found = Self(NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)),
             found.id == id
@@ -41,14 +50,27 @@ struct FolderApplication: Identifiable, Equatable {
     }
 }
 
+/// The alert and final check refer to the same pair of apps, even when
+/// reactivating Rove refreshes the settings behind the alert.
+struct FolderHandlerChange: Identifiable {
+    let expected: FolderApplication?
+    let requested: FolderApplication
+    var id: String { requested.id }
+    var originalName: String { expected?.name ?? "System default" }
+
+    func matches(_ current: FolderApplication?) -> Bool { current == expected }
+}
+
 /// All macOS changes are initiated here, after confirmation. A user can
 /// choose just the shortcuts or the Services without changing any default.
 struct FolderHandlerSettings: View {
     @Bindable var prefs: Preferences
+    var showExtras: Bool = true
+    var onBusyChange: ((Bool) -> Void)? = nil
     @State private var app: FolderApplication?
     @State private var previous: FolderApplication?
     @State private var finder: FolderApplication?
-    @State private var pending: FolderApplication?
+    @State private var pending: FolderHandlerChange?
     @State private var busy = false
     @State private var error: String?
     @State private var showServices = false
@@ -67,11 +89,11 @@ struct FolderHandlerSettings: View {
                 if busy { ProgressView().controlSize(.small) }
                 if isRove {
                     if let previous, previous.id != FolderApplication.finder {
-                        Button("Restore \(previous.name)…") { pending = previous }
+                        Button("Restore \(previous.name)…") { confirm(previous) }
                     }
-                    Button("Restore Finder…") { pending = finder }.disabled(finder == nil)
+                    Button("Restore Finder…") { confirm(finder) }.disabled(finder == nil)
                 } else {
-                    Button("Use Rove…") { pending = rove }.disabled(!movable || rove == nil)
+                    Button("Use Rove…") { confirm(rove) }.disabled(!movable || rove == nil)
                 }
             }.disabled(busy)
             if !movable {
@@ -83,15 +105,17 @@ struct FolderHandlerSettings: View {
                 HStack {
                     Text("macOS opens a different copy of Rove.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Use This Copy…") { pending = rove }.disabled(busy)
+                    Button("Use This Copy…") { confirm(rove) }.disabled(busy)
                 }
             }
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-            Toggle("Use Finder keyboard shortcuts", isOn: $prefs.finderKeys)
-            DisclosureGroup("Finder Services", isExpanded: $showServices) {
-                Text("Select files in Finder, then choose Finder → Services → Reveal in Rove or Add to Rove Shelf.")
-                Text("Assign keys in System Settings → Keyboard → Keyboard Shortcuts → Services.")
-                    .foregroundStyle(.secondary)
+            if showExtras {
+                Toggle("Use Finder keyboard shortcuts", isOn: $prefs.finderKeys)
+                DisclosureGroup("Finder Services", isExpanded: $showServices) {
+                    Text("Select files in Finder, then choose Finder → Services → Reveal in Rove or Add to Rove Shelf.")
+                    Text("Assign keys in System Settings → Keyboard → Keyboard Shortcuts → Services.")
+                        .foregroundStyle(.secondary)
+                }
             }
         } header: {
             Text("macOS integration")
@@ -104,13 +128,14 @@ struct FolderHandlerSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if !busy { refresh() }
         }
-        .alert(item: $pending) { handler in
-            Alert(
+        .alert(item: $pending) { change in
+            let handler = change.requested
+            return Alert(
                 title: Text("Use \(handler.name) to open folders?"),
                 message: Text(
-                    "This changes your Mac’s folder app from \(current) to \(handler.name). You can change it back in Rove → Settings → General."
+                    "This changes your Mac’s folder app from \(change.originalName) to \(handler.name). You can change it back in Rove → Settings → General."
                 ),
-                primaryButton: .default(Text("Use " + handler.name)) { apply(handler) }, secondaryButton: .cancel())
+                primaryButton: .default(Text("Use " + handler.name)) { apply(change) }, secondaryButton: .cancel())
         }
     }
 
@@ -121,33 +146,46 @@ struct FolderHandlerSettings: View {
         previous = saved != rove?.id ? FolderApplication.installed(saved) : nil
     }
 
-    private func apply(_ handler: FolderApplication) {
+    private func confirm(_ handler: FolderApplication?) {
+        guard let handler else { return }
+        pending = FolderHandlerChange(expected: app, requested: handler)
+    }
+
+    private func apply(_ change: FolderHandlerChange) {
         guard !busy, let rove else { return }
-        let old = app
-        refresh()
-        guard old == app else {
-            error = "Your default folder app changed. Review it and try again."
-            return
-        }
+        let handler = change.requested
         busy = true
         error = nil
+        onBusyChange?(true)
         Task {
-            defer { busy = false }
+            defer {
+                busy = false
+                onBusyChange?(false)
+            }
+            refresh()
+            guard change.matches(app) else {
+                error = "Your default folder app changed. Review it and try again."
+                return
+            }
             do {
                 try await NSWorkspace.shared.setDefaultApplication(at: handler.url, toOpen: .folder)
-                refresh()
-                guard app?.url == handler.url else {
-                    error = "macOS kept a different folder app. Check your selection and try again."
-                    return
-                }
-                let previousID = FolderApplication.previousID(
-                    current: old?.id, replacingWith: handler.id, rove: rove.id,
-                    saved: defaults.string(forKey: FolderApplication.previousKey))
-                defaults.set(previousID, forKey: FolderApplication.previousKey)
-                refresh()
             } catch {
-                refresh()
                 self.error = error.localizedDescription
+            }
+            refresh()
+            let key = FolderApplication.previousKey
+            let saved = defaults.string(forKey: key)
+            let previousID = FolderApplication.rollbackID(
+                current: change.expected?.id, requested: handler, observed: app, rove: rove.id, saved: saved)
+            if previousID != saved {
+                defaults.set(previousID, forKey: key)
+                previous = FolderApplication.installed(previousID)
+            }
+            guard error == nil else { return }
+            if app?.id != handler.id {
+                error = "macOS kept a different folder app. Check your selection and try again."
+            } else if app?.url != handler.url, handler.id != rove.id {
+                error = "macOS selected a different copy of \(handler.name)."
             }
         }
     }

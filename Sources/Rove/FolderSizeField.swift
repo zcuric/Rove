@@ -8,12 +8,12 @@ struct FolderSizeField: View {
     @State private var meter: FolderMeter?
     @State private var requested = false
 
-    // Whole volumes and home folders can span multiple privacy domains.
+    // Broad and protected folders require an explicit calculation.
     private var broad: Bool { !SizePolicy.automatic(url.path) }
     // A row may have finished counting before the inspector appears.
     // Read the shared result immediately while the live meter attaches.
     private var cached: FolderSize? {
-        guard meter == nil, !broad || requested else { return nil }
+        guard meter == nil else { return nil }
         return cache.totals[url.path]
     }
 
@@ -53,8 +53,12 @@ struct FolderSizeField: View {
             }
         }
         .task(id: requested) {
-            if !broad || requested { meter = cache.meter(for: url) }
+            // Observe an existing result so a later invalidation can return
+            // to Calculate without silently starting another protected walk.
+            if !broad || requested || cached != nil { meter = cache.meter(for: url) }
         }
-        .task(id: meter?.version) { [meter] in await meter?.update() }
+        .task(id: broad && !requested ? nil : meter?.version) { [meter] in
+            if !broad || requested { await meter?.update() }
+        }
     }
 }

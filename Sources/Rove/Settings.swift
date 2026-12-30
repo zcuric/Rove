@@ -172,8 +172,10 @@ struct SettingsView: View {
                     Text("Move").tag(false)
                     Text("Copy").tag(true)
                 }.pickerStyle(.segmented)
-                Text("Hold ⌥ to copy, ⌘ to move or ⌥⌘ to make an alias. Files from other apps copy by default.")
-                    .foregroundStyle(.secondary)
+                Text(
+                    "Hold ⌥ to copy, ⌘ to move or ⌥⌘ to make an alias. Drops on tabs and sidebar folders copy by default, as do files from other apps."
+                )
+                .foregroundStyle(.secondary)
             }
             Section("Previews") {
                 Toggle("Prepare selected folders in the inspector", isOn: $prefs.preloadFolders)

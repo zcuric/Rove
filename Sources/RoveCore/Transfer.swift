@@ -9,6 +9,7 @@ public struct TransferProgress: Sendable, Equatable {
     public let total: Int
     public let nestedFiles: UInt64
     public let bytes: Int64
+    public let checkingCopy: Bool
 }
 
 extension FileAction {
@@ -41,14 +42,22 @@ final class TransferMeter {
         try Task.checkCancellation()
     }
 
-    private func report(_ files: UInt64, _ bytes: Int64) {
+    func checkingCopy() {
+        // A large folder may take a while to validate after the last byte.
+        // Keep the 60 ms throttle for batches of small folders.
+        if total == 1 { nextUpdate = 0 }
+        report(0, 0, checking: true)
+    }
+
+    private func report(_ files: UInt64, _ bytes: Int64, checking: Bool = false) {
         guard let send else { return }
         let now = DispatchTime.now().uptimeNanoseconds
         guard now >= nextUpdate else { return }
         nextUpdate = now + 60_000_000
         send(
             TransferProgress(
-                name: name, position: current, total: total, nestedFiles: files, bytes: recursive ? 0 : bytes))
+                name: name, position: current, total: total, nestedFiles: files, bytes: recursive ? 0 : bytes,
+                checkingCopy: checking))
     }
 
     func copy(_ source: URL, to staging: URL, directory: Bool) throws {

@@ -44,6 +44,7 @@ enum Action: String, CaseIterable {
     case duplicateTab = "Duplicate Tab"
     case stack = "Split Top and Bottom"
     case swap = "Swap Panes"
+    case zoomPane = "Zoom Pane"
     case copyAcross = "Copy to Other Pane"
     case moveAcross = "Move to Other Pane"
     case compare = "Compare Folders"
@@ -136,7 +137,6 @@ enum Action: String, CaseIterable {
             case .pathbar: return ("p", [.command, .option])
             case .switchPane: return ("", [])
             case .inspector: return ("p", [.command, .shift])
-            case .slideshow: return ("y", [.command, .option])
             case .rename: return ("", [])
             default: break
             }
@@ -184,6 +184,7 @@ enum Action: String, CaseIterable {
         case .duplicateTab: return ("", [])
         case .stack: return ("\\", [.command, .option])
         case .swap: return ("s", [.command, .option])
+        case .zoomPane: return ("", [])
         case .copyAcross: return ("", [])
         case .moveAcross: return ("", [])
         case .compare: return ("", [])
@@ -194,7 +195,7 @@ enum Action: String, CaseIterable {
         case .console: return ("j", [.command])
         case .newConsole: return ("j", [.command, .control])
         case .photos: return ("p", [.command])
-        case .slideshow: return ("p", [.command, .shift])
+        case .slideshow: return ("y", [.command, .option])
         case .shelf: return ("b", [.command, .shift])
         case .collect: return ("b", [.command])
         case .copyShelf: return ("b", [.command, .option])
@@ -265,6 +266,7 @@ enum Action: String, CaseIterable {
         if self == .rename && Preferences.shared.finderKeys { return "↩" }
         if self == .moveAcross { return "F6" }
         if self == .copyAcross { return "F5" }
+        if self == .zoomPane { return "⌃W   Z" }
         if self == .preview { return "Space" }
         let (key, flags) = shortcut
         let named = ["\r": "↩", "\u{8}": "⌫", "\u{f700}": "↑"]
@@ -316,6 +318,7 @@ enum Action: String, CaseIterable {
         case .duplicateTab: "plus.rectangle.on.rectangle"
         case .stack: "rectangle.split.1x2"
         case .swap: "arrow.left.arrow.right.square"
+        case .zoomPane: "arrow.up.left.and.arrow.down.right"
         case .copyAcross: "doc.on.doc"
         case .moveAcross: "arrow.forward.square"
         case .compare: "rectangle.split.2x1"
@@ -399,6 +402,9 @@ enum Action: String, CaseIterable {
         case .hidden: return pane.hidden ? "Hide Hidden Files" : "Show Hidden Files"
         case .verticalTabs: return verticalTabs ? "Use Horizontal Tabs" : "Use Vertical Tabs"
         case .openSide where page.right == nil: return "Open to the Right"
+        case .zoomPane where page.zoomed: return "Restore Split"
+        case .stack where page.zoomed: return "Show Top and Bottom"
+        case .split where page.zoomed: return "Show Side by Side"
         case .stack: return page.right != nil && page.stacked ? "Close Stacked Split" : action.rawValue
         case .compare: return page.comparing ? "End Folder Comparison" : action.rawValue
         case .calculate: return pane.autoSize ? "Pause Background Folder Sizes" : action.rawValue
@@ -431,16 +437,14 @@ enum Action: String, CaseIterable {
         case .open, .group, .preview, .rename, .duplicate, .trash, .cut, .copy, .moveTo, .copyTo:
             return !p.selection.isEmpty
         case .openTab, .openSide, .openBelow: return p.selection.count == 1 && p.firstSelected?.isDirectory == true
-        case .switchPane: return page.right != nil
+        case .switchPane, .zoomPane, .swap: return page.right != nil
         case .inspector: return inspectorFits
         case .back: return !p.past.isEmpty
         case .forward: return !p.future.isEmpty
         case .up: return p.root.path != "/" || p.searching
         case .reopen: return !closed.isEmpty
-        case .swap: return page.right != nil
-        case .copyAcross: return page.other != nil && !p.selection.isEmpty && activity == nil
-        case .moveAcross: return page.other != nil && !p.selection.isEmpty && activity == nil
-        case .compare: return page.right != nil
+        case .copyAcross, .moveAcross: return page.visibleOther != nil && !p.selection.isEmpty && activity == nil
+        case .compare: return page.visibleOther != nil
         case .photos: return !p.rows.isEmpty
         case .slideshow: return !p.rows.isEmpty
         case .collect: return !p.selection.isEmpty
@@ -521,9 +525,10 @@ enum Action: String, CaseIterable {
         case .duplicateTab: duplicate(page)
         case .stack: split(stacked: true)
         case .swap: swapPanes()
+        case .zoomPane: togglePaneZoom()
         case .copyAcross: sendToOther(move: false)
         case .moveAcross: sendToOther(move: true)
-        case .compare: page.comparing.toggle()
+        case .compare: if page.visibleOther != nil { page.comparing.toggle() }
         case .resetColumns: p.resetColumns()
         case .calculate: p.autoSize.toggle()
         case .foldersFirst: p.foldersFirst.toggle()
@@ -659,7 +664,7 @@ enum Action: String, CaseIterable {
                 .cut, .copy, NSEvent.modifierFlags.contains(.option) ? .copyQuotedPaths : .copyPath, .collect, .moveTo,
                 .copyTo,
             ])
-            if let other = page.other {
+            if let other = page.visibleOther {
                 let urls = pane.selected.map(\.url)
                 let folder = other.root
                 menu.addItem(

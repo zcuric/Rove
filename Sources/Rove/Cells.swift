@@ -203,7 +203,7 @@ final class NameCell: NSTableCellView {
     private(set) var icon: NSImage? { didSet { needsDisplay = true } }
     let name = FileLabel(.systemFont(ofSize: 13), .ink)
     private let path = FileLabel(.systemFont(ofSize: 11), .muted)
-    private var hasPath = false
+    private(set) var hasPath = false
     private var hiddenFile = false
     private var disclosure: NSImageView?
     private var expandButton: NSButton?
@@ -235,7 +235,7 @@ final class NameCell: NSTableCellView {
 
     func display(
         _ item: Entry, search: Bool, previews: Bool, browse: Bool = false, outline: Pane? = nil, depth: Int = 0,
-        excerpt: String? = nil
+        excerpt: String? = nil, sharedParent: String? = nil
     ) {
         indent = outline == nil ? 0 : 7 + CGFloat(depth) * 17
         outlinePane = outline
@@ -299,11 +299,14 @@ final class NameCell: NSTableCellView {
         }
         hiddenFile = item.isHidden
         name.stringValue = item.label(hideExtensions: Preferences.shared.hideExtensions)
-        path.stringValue = search ? excerpt ?? url.deletingLastPathComponent().compactPath : ""
-        hasPath = search
+        // A direct search shares one parent, already visible in the path bar.
+        // Keep it in the accessible value even when there is no second line.
+        let detail = search ? excerpt ?? sharedParent ?? url.deletingLastPathComponent().compactPath : ""
+        hasPath = search && (sharedParent == nil || excerpt != nil)
+        path.stringValue = hasPath ? detail : ""
         toolTip = url.compactPath
         setAccessibilityLabel(item.name)
-        setAccessibilityValue(search ? item.name + " " + path.stringValue : item.name)
+        setAccessibilityValue(search ? item.name + " " + detail : item.name)
         if expandButton != nil || disclosure != nil { needsLayout = true }
         needsDisplay = true
     }

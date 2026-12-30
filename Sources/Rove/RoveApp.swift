@@ -135,6 +135,24 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
             return true
         }
         if w.paletteVisible { return w.palette.handleKey(event, flags: flags) }
+        // AppKit and SwiftUI can both claim standard editing shortcuts.
+        // File controls use the focused pane, including the first key after
+        // a tab switch. Text, terminal and preview editing stay with AppKit.
+        if flags == .command || flags == [.command, .option], !w.terminalFocused,
+            firstResponder == nil || firstResponder === self || firstResponder === contentView
+                || w.page.panes.contains(where: { $0.listView === firstResponder })
+        {
+            let action: Action
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "v": action = flags.contains(.option) ? .moveHere : .paste
+            case "x" where flags == .command: action = .cut
+            case "c" where flags == .command: action = .copy
+            default: return false
+            }
+            guard w.enabled(action) else { return false }
+            if !event.isARepeat { w.perform(action) }
+            return true
+        }
         // Preserve the shell and text editor's own Control shortcuts.
         if flags == .control, !(firstResponder is NSTextView), !w.terminalFocused {
             switch event.charactersIgnoringModifiers?.lowercased() {
@@ -160,6 +178,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     private var readyWindow: RoveWindow?
     private var memoryPressure: DispatchSourceMemoryPressure?
     private var launched = false
+    private var welcome: WelcomeController?
     private var requests: FolderRequests?
     private enum AfterRequests { case reopen, quit }
     private var afterRequests: AfterRequests?
@@ -176,13 +195,31 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A normal launch takes the original synchronous path. When Finder
         // supplies a folder, select it before starting any saved panes.
-        if let requests { requests.start() } else { finishLaunch(opening: []) }
+        NSWindow.allowsAutomaticWindowTabbing = false
+        NSApp.servicesProvider = self
+        if let requests { requests.start() } else { beginLaunch(opening: []) }
+    }
+
+    // Only a validated destination supersedes a clean direct launch.
+    private func beginLaunch(opening folders: [URL]) {
+        guard !launched else { return }
+        if WelcomePolicy.offer(in: defaults, incoming: !folders.isEmpty, tourOpen: welcome != nil) {
+            guard welcome == nil else { return }
+            NSApp.appearance = Preferences.shared.appearance.appearance
+            makeMenu()
+            showWelcome()
+        } else {
+            finishLaunch(opening: folders)
+        }
     }
 
     private func finishLaunch(opening folders: [URL]) {
+        guard !launched else { return }
+        if let welcome, !welcome.isBusy {
+            self.welcome = nil
+            welcome.dismissForRequest()
+        }
         if !folders.isEmpty { w = Workspace(opening: folders) }
-        NSWindow.allowsAutomaticWindowTabbing = false
-        NSApp.servicesProvider = self
         NSApp.appearance = w.preferences.appearance.appearance
         NotificationCenter.default.addObserver(
             self, selector: #selector(makeMenu), name: .roveKeymapChanged, object: nil)
@@ -287,6 +324,12 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         window.makeKeyAndOrderFront(nil)
         CATransaction.commit()
     }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if let files = w.library.files, files.version != ClipboardVersion(Workspace.filePasteboard) {
+            w.library.files = nil
+        }
+    }
+
     func windowDidBecomeMain(_ notification: Notification) {
         if let key = notification.object as? NSWindow, let active = browsers[key] { w = active }
     }
@@ -366,17 +409,23 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
             requests = FolderRequests { [weak self] in self?.receive($0) }
         }
         requests?.append(urls, reveal: reveal)
-        if launched { requests?.start() }
+        if launched || welcome != nil { requests?.start() }
     }
 
     private func receive(_ destination: FolderRequests.Destination) {
         switch destination {
         case .folders(let folders):
-            if !launched { finishLaunch(opening: folders) } else { openFolders(folders) }
+            if !launched { beginLaunch(opening: folders) } else { openFolders(folders) }
+        case .files(let urls) where urls.isEmpty:
+            if !launched { beginLaunch(opening: []) }
         case .files(let urls):
             // Services register during launch. Choose the window now, since
             // the previously active browser can close during validation.
-            if browsers.isEmpty { reopenBrowser() }
+            if !launched {
+                finishLaunch(opening: [urls[0].deletingLastPathComponent()])
+            } else if browsers.isEmpty {
+                reopenBrowser()
+            }
             if w.dialog != nil || w.gallery != nil || w.reader != nil || w.assistant != nil
                 || w.window?.attachedSheet != nil
             {
@@ -430,13 +479,21 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
             enqueue(urls, reveal: true)
             return
         }
-        if browsers.isEmpty { reopenBrowser() }
+        if !launched {
+            finishLaunch(opening: [urls[0].deletingLastPathComponent()])
+        } else if browsers.isEmpty {
+            reopenBrowser()
+        }
         w.collect(urls)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let welcome {
+            welcome.present()
+            return true
+        }
         guard launched else { return true }
         if browsers.isEmpty, requests?.checking == true {
             afterRequests = .reopen
@@ -446,13 +503,18 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        guard !w.preferences.keepReady else { return false }
+        guard launched, !w.preferences.keepReady else { return false }
         // A pending folder request can still reopen the last browser.
         guard requests?.checking == true else { return true }
         afterRequests = .quit
         return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let welcome, welcome.isBusy {
+            welcome.present()
+            return .terminateCancel
+        }
+        guard launched else { return .terminateNow }
         if let busy = browsers.values.first(where: { $0.activity != nil }) {
             busy.window?.makeKeyAndOrderFront(nil)
             busy.flash("Wait for the file operation to finish")
@@ -482,7 +544,65 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         if !browsers.isEmpty { w.save() }
     }
 
-    @objc private func folderSetup() { w.showSettings(.general) }
+    @objc private func folderSetup() { presentWelcome(.folders) }
+    @objc private func showWelcome() { presentWelcome(.start) }
+
+    private func presentWelcome(_ page: WelcomePage) {
+        if let welcome {
+            welcome.present(page)
+            return
+        }
+        let controller = WelcomeController(page: page, firstRun: !launched) { [weak self] chosen in
+            guard let self else { return }
+            self.welcome = nil
+            defaults.set(true, forKey: WelcomePolicy.completed)
+            if !self.launched {
+                self.finishLaunch(opening: chosen.map { [$0] } ?? [])
+            } else if let chosen {
+                self.openFolders([chosen])
+            }
+        }
+        welcome = controller
+        controller.present()
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu(title: "Rove")
+        menu.addItem(
+            BlockItem("New Window", symbol: "macwindow.badge.plus") { [weak self] in
+                guard let self else { return }
+                if !self.launched {
+                    self.finishLaunch(opening: [home])
+                } else if self.browsers.isEmpty {
+                    self.reopenBrowser()
+                } else {
+                    self.w.newWindow()
+                }
+                NSApp.activate()
+            })
+        func add(_ title: String, _ symbol: String, _ url: URL) {
+            menu.addItem(BlockItem(title, symbol: symbol) { [weak self] in self?.enqueue([url]) })
+        }
+        menu.addItem(.separator())
+        add("Home", "house", home)
+        add("Desktop", "desktopcomputer", home.appendingPathComponent("Desktop", isDirectory: true))
+        add("Documents", "doc", home.appendingPathComponent("Documents", isDirectory: true))
+        add("Downloads", "arrow.down.circle", home.appendingPathComponent("Downloads", isDirectory: true))
+        // Preserve the saved order and avoid any disk access when the Dock opens.
+        if launched {
+            let folders = w.pins.filter { $0.query.isEmpty && !$0.flat }.prefix(10)
+            if !folders.isEmpty {
+                menu.addItem(.separator())
+                for pin in folders { add(pin.title, "pin", pin.url) }
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(
+            BlockItem("Set Up Folder Opening…", symbol: "folder.badge.gearshape") { [weak self] in
+                self?.folderSetup()
+            })
+        return menu
+    }
 
     static func aboutOptions(_ info: [String: Any]) -> [NSApplication.AboutPanelOptionKey: Any] {
         guard let version = info["CFBundleShortVersionString"] as? String,
@@ -565,7 +685,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
                 [.grid, .list, .columnsView, .galleryView], [.flat, .hidden, .collapseFolders], [.photos, .slideshow],
                 [.foldersFirst, .calculate, .resetColumns, .viewOptions],
                 [.sidebar, .inspector, .verticalTabs, .shelf], [.tabBar, .toolBar, .pathbar, .status, .customize],
-                [.split, .stack, .paneCommands, .switchPane, .swap, .compare], [.reload],
+                [.split, .stack, .paneCommands, .zoomPane, .switchPane, .swap, .compare], [.reload],
             ])
         let go = submenu(
             "Go",
@@ -582,13 +702,15 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         wm.addItem(.separator())
         wm.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         wm.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        NSApp.helpMenu = submenu("Help", [[.shortcuts]])
+        let help = submenu("Help", [[.shortcuts]])
+        help.addItem(withTitle: "Welcome to Rove…", action: #selector(showWelcome), keyEquivalent: "").target = self
+        NSApp.helpMenu = help
         NSApp.windowsMenu = wm
         NSApp.mainMenu = main
     }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        if w.recent.isEmpty {
+        if !launched || w.recent.isEmpty {
             menu.addItem(withTitle: "No Recent Folders", action: nil, keyEquivalent: "")
         } else {
             for path in w.recent {
@@ -629,6 +751,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard let raw = item.representedObject as? String, let action = Action(rawValue: raw) else { return true }
+        if !launched { return action == .close || (editor != nil && editing(action) != nil) }
         if browsers.isEmpty, NSApp.keyWindow == nil {
             return [.newWindow, .tab, .settings, .shortcuts, .customize].contains(action)
         }

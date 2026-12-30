@@ -316,5 +316,6 @@ struct Sidebar: View {
                 Spacer(minLength: 0)
             }.padding(.horizontal, 10).frame(height: 31)
         }.buttonStyle(Press(active: active, radius: 7)).help(url.compactPath)
+            .overlay { FolderDropTarget(w: w, destination: FileDropDestination(folder: url)) }
     }
 }

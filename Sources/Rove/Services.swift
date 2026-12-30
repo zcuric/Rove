@@ -1,4 +1,5 @@
 import AppKit
+import RoveCore
 
 /// Launch Services can send requests before the application finishes
 /// launching. Keep folder checks ordered and off the main thread. A stat on
@@ -45,8 +46,9 @@ import AppKit
         worker.async { [validate, weak self] in
             // A single directory opens in place. Multiple items are always
             // selected in their parent folders without statting every item.
-            let folders = batch.reveal && batch.urls.count > 1 ? [] : validate(batch.urls)
-            let result: Destination = batch.reveal && folders.isEmpty ? .files(batch.urls) : .folders(folders)
+            let urls = batch.reveal ? ServiceRequest.localURLs(batch.urls) : batch.urls
+            let folders = batch.reveal && urls.count > 1 ? [] : validate(urls)
+            let result: Destination = batch.reveal && folders.isEmpty ? .files(urls) : .folders(folders)
             DispatchQueue.main.async { [weak self] in self?.finish(result) }
         }
     }
@@ -61,14 +63,37 @@ import AppKit
 }
 
 enum ServiceRequest {
+    private static func validPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.utf8.contains(0)
+    }
+
+    // A file URL can name a different host. Never turn its path into a
+    // local selection, or let a percent-encoded NUL truncate a path.
+    static func localURLs(_ urls: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return urls.filter { url in
+            url.isLocalFileReference && seen.insert(url.path).inserted
+        }
+    }
+
+    static func legacyURLs(_ paths: [String]) -> [URL] {
+        localURLs(paths.filter(validPath).map { URL(fileURLWithPath: $0, isDirectory: $0.hasSuffix("/")) })
+    }
+
     /// Keep incoming folder requests local and ordered. Opening a document
     /// here must never recursively relaunch its default application.
     static func folders(_ urls: [URL]) -> [URL] {
-        var seen = Set<String>()
-        return urls.compactMap { url in
-            guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
-                !url.path.isEmpty, seen.insert(url.path).inserted, url.directory
-            else { return nil }
+        localURLs(urls).compactMap { url in
+            var info = stat()
+            if stat(url.path, &info) == 0 {
+                guard info.st_mode & S_IFMT == S_IFDIR else { return nil }
+            } else {
+                // A failed lookup isn't proof of a document. Keep explicit
+                // directory requests and access failures so the pane can
+                // show the requested path and offer its normal retry action.
+                let failure = errno
+                guard url.hasDirectoryPath || (failure != ENOENT && failure != ENOTDIR) else { return nil }
+            }
             return URL(fileURLWithPath: url.path, isDirectory: true)
         }
     }
@@ -77,16 +102,8 @@ enum ServiceRequest {
     /// or infer a command or a URL from arbitrary pasteboard text.
     @MainActor static func urls(from board: NSPasteboard) -> [URL] {
         let legacy = NSPasteboard.PasteboardType("NSFilenamesPboardType")
-        let modern = fileURLs(board) ?? []
-        let files =
-            modern.isEmpty
-            ? ((board.propertyList(forType: legacy) as? [String]) ?? []).filter {
-                $0.hasPrefix("/") && !$0.contains("\0")
-            }
-            .map { URL(fileURLWithPath: $0, isDirectory: false) }
-            : modern
-        var seen = Set<String>()
-        return files.filter { $0.isFileURL && seen.insert($0.path).inserted }
+        if let modern = fileReferences(board) { return localURLs(modern) }
+        return legacyURLs(board.propertyList(forType: legacy) as? [String] ?? [])
     }
 }
 

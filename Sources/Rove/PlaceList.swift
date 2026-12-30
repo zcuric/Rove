@@ -73,6 +73,7 @@ final class PlaceButton: NSButton {
     private var active = false
     private var hovered = false
     private let symbol = NSImageView()
+    private let drop = FolderDropView(frame: .zero)
     private let nameCell = labelCell(13.5, .ink)
     private lazy var detailCell: NSTextFieldCell = {
         let field = labelCell(11, .muted)
@@ -91,6 +92,9 @@ final class PlaceButton: NSButton {
         nameCell.lineBreakMode = .byTruncatingTail
         symbol.setAccessibilityElement(false)
         addSubview(symbol)
+        drop.autoresizingMask = [.width, .height]
+        drop.frame = bounds
+        addSubview(drop)
         addTrackingArea(
             NSTrackingArea(
                 rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited], owner: self))
@@ -112,6 +116,7 @@ final class PlaceButton: NSButton {
     func update(_ next: Place, in list: PlaceList) {
         let initial = workspace == nil
         workspace = list.workspace
+        drop.configure(list.workspace, FileDropDestination(folder: next.url))
         section = list.section
         let active = list.active == next.id
         guard

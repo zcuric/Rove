@@ -119,7 +119,15 @@ private final class FileCollection: NSCollectionView, NSSpringLoadingDestination
     func springLoadingHighlightChanged(_ info: NSDraggingInfo) {
         needsDisplay = true
     }
+    override func draggingExited(_ info: NSDraggingInfo?) {
+        clearFileDropHint()
+        if NSCollectionView.instancesRespond(to: #selector(NSDraggingDestination.draggingExited(_:))) {
+            super.draggingExited(info)
+        }
+    }
+
     override func draggingEnded(_ info: NSDraggingInfo) {
+        clearFileDropHint()
         if NSCollectionView.instancesRespond(to: #selector(NSDraggingDestination.draggingEnded(_:))) {
             super.draggingEnded(info)
         }
@@ -351,6 +359,7 @@ struct FileGrid: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
         var pane: Pane
+        private var drop = DropValidation()
         var rows = [Entry]()
         var appearance: FileAppearance?
         var size: CGFloat = 96
@@ -396,29 +405,37 @@ struct FileGrid: NSViewRepresentable {
             proposedIndexPath path: AutoreleasingUnsafeMutablePointer<NSIndexPath>,
             dropOperation op: UnsafeMutablePointer<NSCollectionView.DropOperation>
         ) -> NSDragOperation {
-            guard pane.listView === grid, revision == pane.revision else { return [] }
+            guard pane.listView === grid, revision == pane.revision else {
+                grid.clearFileDropHint()
+                drop = DropValidation()
+                return []
+            }
             if (grid as? FileCollection)?.spring.targetsBackground(at: info.draggingLocation) != true,
                 let hit = grid.indexPathForItem(at: grid.convert(info.draggingLocation, from: nil)),
                 rows.indices.contains(hit.item), rows[hit.item].isDirectory
             {
                 path.pointee = hit as NSIndexPath
                 op.pointee = .on
+                return drop.validate(info, in: grid, target: rows[hit.item].url)
             } else {
                 op.pointee = .before
             }
-            return fileDropOperation(info)
+            return drop.validate(info, in: grid, target: pane.root)
         }
 
         func collectionView(
             _ grid: NSCollectionView, acceptDrop info: NSDraggingInfo,
             indexPath path: IndexPath, dropOperation op: NSCollectionView.DropOperation
         ) -> Bool {
-            guard pane.listView === grid, revision == pane.revision, let urls = fileURLs(info.draggingPasteboard)
-            else { return false }
+            defer { grid.clearFileDropHint() }
+            guard pane.listView === grid, revision == pane.revision else { return false }
             let background = (grid as? FileCollection)?.spring.targetsBackground(at: info.draggingLocation) == true
             let target =
                 !background && op == .on && rows.indices.contains(path.item) && rows[path.item].isDirectory
                 ? rows[path.item].url : pane.root
+            guard drop.matches(info, target: target, springBackground: background),
+                let urls = fileURLs(info.draggingPasteboard)
+            else { return false }
             pane.activate()
             let accepted = pane.owner?.acceptDrop(urls, into: target, operation: fileDropOperation(info)) == true
             (grid as? FileCollection)?.spring.finish(accepted: accepted)

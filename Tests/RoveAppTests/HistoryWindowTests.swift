@@ -226,6 +226,53 @@ final class HistoryWindowTests: XCTestCase {
         }
     }
 
+    @MainActor func testZoomKeepsTheNativeTablesAndTheirScrollPositions() async throws {
+        try await withLists { w, child, window in
+            let first = w.pane
+            first.go(child)
+            try await eventually { !first.loading && first.rows.count == 72 }
+            w.split(child, stacked: false)
+            let second = w.pane
+            defer { second.leave() }
+            try await eventually(5) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return (second.listView as? FileTable)?.numberOfRows == 72
+            }
+            let left = try XCTUnwrap(first.listView as? FileTable)
+            let right = try XCTUnwrap(second.listView as? FileTable)
+            let leftClip = try XCTUnwrap(left.enclosingScrollView?.contentView)
+            let rightClip = try XCTUnwrap(right.enclosingScrollView?.contentView)
+            left.selectRowIndexes([34], byExtendingSelection: false)
+            right.selectRowIndexes([47], byExtendingSelection: false)
+            left.scrollRowToVisible(34)
+            right.scrollRowToVisible(47)
+            let before = rightClip.bounds.width
+            let leftY = leftClip.bounds.minY
+            let rightY = rightClip.bounds.minY
+            XCTAssertGreaterThan(leftY, 0)
+            XCTAssertGreaterThan(rightY, 0)
+            w.perform(.zoomPane)
+            try await eventually(5) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return rightClip.bounds.width > before + 100 && window.firstResponder === right
+            }
+            XCTAssertTrue(first.listView === left)
+            XCTAssertTrue(second.listView === right)
+            XCTAssertTrue(first.displayed && second.displayed)
+            w.perform(.zoomPane)
+            try await eventually(5) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return abs(rightClip.bounds.width - before) <= 1 && window.firstResponder === right
+            }
+            XCTAssertTrue(first.listView === left)
+            XCTAssertTrue(second.listView === right)
+            XCTAssertEqual(leftClip.bounds.minY, leftY, accuracy: 1)
+            XCTAssertEqual(rightClip.bounds.minY, rightY, accuracy: 1)
+            XCTAssertEqual(first.selection, [34])
+            XCTAssertEqual(second.selection, [47])
+        }
+    }
+
     @MainActor func testEscapeReturnsToTheBrowsedSelectionInAllViews() async throws {
         try await withLists { w, child, window in
             let p = w.pane

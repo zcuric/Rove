@@ -71,6 +71,7 @@ extension Action {
         case .jump: "navigate path location"
         case .quickOpen: "find files fuzzy picker fzf nvim search path"
         case .paneCommands: "split focus swap resize right below leader vim neovim lazyvim"
+        case .zoomPane: "zoom restore split focus maximize pane"
         case .openSide: "split right other pane"
         case .openBelow: "split horizontal stacked bottom pane"
         case .preview: "space photo preview"

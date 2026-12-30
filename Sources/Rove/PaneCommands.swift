@@ -45,6 +45,7 @@ enum PaneCommand: String {
     case right = "l"
     case next = "w"
     case swap = "x"
+    case zoom = "z"
     case equalize = "="
     case only = "o"
     case grow = "+"
@@ -65,7 +66,7 @@ extension Page {
     /// A narrow window may clamp the saved split. Resize from the visible
     /// position and leave the saved ratio alone when already at a limit.
     func resizedRatio(growing: Bool) -> CGFloat? {
-        guard right != nil, splitLength > 1 else { return nil }
+        guard visibleOther != nil, splitLength > 1 else { return nil }
         let shown = PaneDivider(length: splitLength, stacked: stacked, ratio: ratio)
         let splitLimits = shown.range
         let step: CGFloat = (active === left) == growing ? 0.05 : -0.05
@@ -137,15 +138,20 @@ extension Workspace {
             let stacked = command == .horizontal
             if tab.right == nil, pane.selection.count == 1, let item = pane.firstSelected, item.isDirectory {
                 openBeside(item, stacked: stacked)
-            } else if tab.right == nil || tab.stacked != stacked {
+            } else if tab.right == nil || tab.zoomed || tab.stacked != stacked {
                 split(stacked: stacked)
             }
         case .next: perform(.switchPane)
         case .swap: swapPanes()
-        case .equalize: tab.ratio = 0.5
+        case .zoom: perform(.zoomPane)
+        case .equalize: if !tab.zoomed { tab.ratio = 0.5 }
         case .grow, .shrink:
             if let next = tab.resizedRatio(growing: command == .grow) { tab.ratio = next }
-        case .only: if tab.right != nil { split() }
+        case .only:
+            if tab.right != nil {
+                tab.zoomed = false
+                split()
+            }
         default: break
         }
     }
@@ -158,7 +164,7 @@ extension Workspace {
         if event.keyCode == 53 { return true }
         // A plus or angle bracket often requires Shift. Match the typed
         // character on the current keyboard layout.
-        if page.right != nil, flags.subtracting([.shift, .control]).isEmpty {
+        if page.visibleOther != nil, flags.subtracting([.shift, .control]).isEmpty {
             switch event.charactersIgnoringModifiers {
             case "=":
                 performPaneCommand(.equalize)
@@ -183,7 +189,8 @@ extension Workspace {
         default: command = PaneCommand(rawValue: event.charactersIgnoringModifiers?.lowercased() ?? "")
         }
         guard let command else { return false }
-        if page.right == nil, command == .grow || command == .shrink || command == .equalize { return false }
+        if page.visibleOther == nil, command == .grow || command == .shrink || command == .equalize { return false }
+        if page.right == nil, command == .zoom { return false }
         performPaneCommand(command)
         return true
     }

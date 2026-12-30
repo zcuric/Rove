@@ -168,14 +168,17 @@ struct PaneGuide: View {
                     }
                     let first = w.page.active === w.page.left
                     let side = stacked ? (first ? "Top" : "Bottom") : (first ? "Left" : "Right")
-                    HStack {
-                        action(.grow, "Grow " + side + " Pane", "plus")
-                            .disabled(w.page.resizedRatio(growing: true) == nil)
-                        action(.shrink, "Shrink " + side + " Pane", "minus")
-                            .disabled(w.page.resizedRatio(growing: false) == nil)
+                    if !w.page.zoomed {
+                        HStack {
+                            action(.grow, "Grow " + side + " Pane", "plus")
+                                .disabled(w.page.resizedRatio(growing: true) == nil)
+                            action(.shrink, "Shrink " + side + " Pane", "minus")
+                                .disabled(w.page.resizedRatio(growing: false) == nil)
+                        }
+                        action(.equalize, "Equal Sizes", "equal")
                     }
                     HStack {
-                        action(.equalize, "Equal Sizes", "equal")
+                        action(.zoom, w.label(.zoomPane), Action.zoomPane.symbol)
                         action(.only, "Keep This Pane", "rectangle")
                     }
                 } else {

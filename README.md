@@ -2,11 +2,13 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.30/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**0.1.0 beta · Build 30** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
+**0.1.0 beta · Build 32** is newer than [4.0.1](https://github.com/zcuric/Rove/releases/tag/v4.0.1) (build 14). The first releases used internal prototype numbers. Rove now uses 0.x during active development. Updating in place keeps your settings.
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
+
+[**Try a sample folder in the browser**](https://zcuric.github.io/Rove/#demo) · [Watch the 44-second film](https://zcuric.github.io/Rove/#film) · [See the measured results](https://zcuric.github.io/Rove/#speed)
 
 ## Install
 
@@ -21,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.30 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.32 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -37,7 +39,13 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 
 ## Get started
 
-**New in build 30** · Select a different file while a transfer finishes and Rove keeps your choice. Press **Escape** in folder search to return to the files you had selected. Switch to **Icons** and the selection scrolls into view.
+**New in build 32** · Copy music or any other files by dragging them straight onto another tab or a drive in the sidebar. Check the highlighted destination and the path at the bottom of the window before releasing. If the tab has a split, it uses the pane that was active last.
+
+**Prefer the keyboard?** Select files, press **⌘C**, switch tabs with **Control-Tab** and press **⌘V**. Rove shows the item count, **Paste Here**, a progress indicator and an Undo action after a successful copy. **⇧P** types a capital P. Use **Space** to preview a selection and **⌥⌘Y** to start a slideshow.
+
+**First time here?** Try the interactive welcome tour on sample files. Choose Rove or Finder shortcuts independently of the default folder app. Skip setup at any time and replay it from **Help → Welcome to Rove…**. Opening a folder directly bypasses the tour.
+
+**Keep your place** · Select a different file while a transfer finishes and Rove keeps your choice. Press **Escape** in folder search to return to the files you had selected. Switch to **Icons** and the selection scrolls into view.
 
 **Keyboard shortcuts** · Press **⌃W**, release it and press **+** or **−** to resize a split. Use **=** to return to equal sizes. Browse large tab sets with **⌃Tab** and **⇧⌃Tab**. Use ↑ or ↓ and Space to preview files in a mixed command search.
 
@@ -59,7 +67,7 @@ Hover over a toolbar icon to see its action and current keyboard shortcut. Closi
 
 Choose **Settings → Appearance** for Liquid Glass or Classic. The native AppKit toolbar groups actions and manages overflow. On macOS 26 and later, the sidebar, search field and selected horizontal tab use [Apple’s Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/liquid-glass). These controls have custom layouts so you can move tabs and resize panes. File rows, photos and terminal content stay opaque. Classic and Reduce Transparency switch off the glass effect on the custom controls. [See what macOS draws and how to check the details.](docs/LIQUID_GLASS.md) [View a split in light mode.](docs/images/selection.png)
 
-The Rove icon uses [Icon Composer](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer) for light, dark, clear and tinted appearances. Older systems use the original icon.
+The Rove icon uses [Icon Composer](https://developer.apple.com/documentation/xcode/creating-your-app-icon-using-icon-composer) for light, dark, clear and tinted appearances. Older systems use pre-rendered sizes of the same bird and folded folder. The welcome tour and disk image share its island scene.
 
 Rove shows each app’s own macOS icon. This applies in Applications, other folders, search results and the command palette. Visible rows load app icons in the background. Rove reuses the result until the app changes.
 
@@ -103,14 +111,15 @@ Press **⌃W**, release it and press a second key. The guide shows the commands 
 | V or S | Split side by side or top and bottom. In a single pane, a selected folder opens in the new pane. Otherwise the new pane starts in the same folder. |
 | H / J / K / L or arrow keys | Focus left, down, up or right |
 | W or Tab | Switch panes |
+| Z | Zoom the active pane or restore the split without losing either scroll position |
 | + or > | Grow the active pane |
 | - or < | Shrink the active pane |
 | X / = | Swap panes or make them equal in size |
 | O | Keep the active pane and close the split |
 
-Each tab holds up to two panes. **F5** copies the selection into the other pane and **F6** moves it. With one pane, **F5** opens Rename. While a transfer is running, both split shortcuts are disabled.
+Each tab holds up to two panes. **F5** copies the selection into the other pane and **F6** moves it. With one pane, **F5** opens Rename. While a transfer is running or a pane is zoomed, both cross-pane shortcuts are disabled.
 
-**If you use split transfers, update to build 30.** In build 29, a refresh could replace your selection with an incoming file. Pressing F6 again could then move that file. Build 30 keeps a newer selection, including a deliberate click to deselect. If the highlight and the file list disagree, Rove stops the transfer. Check the highlighted names and try again.
+**If you use split transfers, update to build 30 or later.** In build 29, a refresh could replace your selection with an incoming file. Pressing F6 again could then move that file. Build 30 keeps a newer selection, including a deliberate click to deselect. If the highlight and the file list disagree, Rove stops the transfer. Check the highlighted names and try again.
 
 With macOS keyboard navigation enabled, **Tab** follows the window’s focus order. Press **⌃W**, release it and press **W** to switch panes. In a narrow side-by-side split, widen the window or stack the panes to bring the inspector back. Rove keeps your inspector preference.
 
@@ -215,7 +224,7 @@ The following keys use the default Rove preset. **⌘K**, **⌃P** and the termi
 | ⌥⌘R | Read this folder again |
 | ⌥⌘K / ⌘E | Connect to a server or eject a supported volume |
 | Space / F3 / ⌘Y | Preview the selection. ⌘Y always requests system Quick Look. |
-| ⌘P / ⇧⌘P | Photo viewer or slideshow |
+| ⌘P / ⌥⌘Y | Photo viewer or slideshow |
 | ⌘J / ⌃⌘J / ⌥⌘J | Toggle the terminal panel, start a new terminal tab here, open the external terminal |
 | ⇧⌘J | Inspect this folder with an installed assistant |
 
@@ -250,7 +259,7 @@ Right-click a List column header to choose columns. Drag headers to reorder or r
 - **Shelf** holds references to files from different folders. Drag a chip out to another app, right-click one to locate or preview it, or use the Shelf menu for Quick Look, paths and aliases. Copy keeps items on the shelf. Move removes the transferred paths. Clear removes only the references. Paths are temporary unless you enable persistence. The shelf follows moves and renames you make in Rove. Files moved outside Rove may need to be collected again.
 - **Transfer to a folder** without leaving your current view. Right-click a folder, a tab, a folder in the sidebar or a path component, then open **Transfer to**. Paste or move copied items there. When the shelf has items, you can copy them, move them or make aliases at that destination.
 - **Moving and renaming** in Rove updates affected tabs, navigation history, pins, saved searches, recent folders and per-folder layouts across windows. Undo and Redo follow the same paths. An open terminal keeps its own shell session.
-- **Drag and drop** between Rove folders moves by default. Change the default in Advanced. Hold ⌥ to copy, ⌘ to move inside Rove, or ⌥⌘ to make an alias when the source supports it. Drops from other apps default to copying.
+- **Drag and drop** copies by default on new installations. Settings → Advanced retains an explicit Copy or Move preference for drops into a file view. Dropping directly onto a tab or a sidebar folder defaults to Copy. Hold ⌥ to copy, ⌘ to move inside Rove, or ⌥⌘ to make an alias when the source supports it. Drops from other apps default to copying. When a file arrives under a name already in use, a copy takes the next available name. A move stops on a conflict.
 - **Spring-loaded folders** open while you hold a dragged file over them. Rove uses the system’s hover timing. Stay still after a folder opens and release to drop there, or move to another folder to go deeper. Escape returns to the original location, search and selection. Change this in **Advanced → Dragging files**.
 - **Cut and Paste** works across Rove windows. Replacing the clipboard cancels the pending move. For other file managers, use their normal Paste or Move command.
 - **Tags** appear when you turn on **Settings → Sidebar → Show Finder tags**. Click a tag to filter this folder. Right-click for subfolders and selection actions, or drop files onto a tag to apply it. Use **+** beside Tags or right-click an inspector tag to add a favorite. Hiding a tag leaves your files unchanged.
@@ -310,6 +319,10 @@ Each browser tab owns its bottom panel and horizontal terminal tabs. When the te
 
 ## Finder integration
 
+Try Rove alongside Finder first. Control-click its Dock icon and choose **Options → Keep in Dock**, then drag it beside Finder. Use the same menu to open a pinned location or a new window. Rove leaves Finder’s icon in place. [How the Dock works](https://support.apple.com/guide/mac-help/use-the-dock-mh35859/mac).
+
+Select only the folders you want to open. Rove asks macOS for access when needed. Review choices in **System Settings → Privacy & Security → Files & Folders**. Setup does not grant Full Disk Access. [Manage access on macOS](https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac).
+
 Rove leaves the default folder app unchanged until you explicitly switch it. It checks incoming folders in the background. Requests keep their original order, so an unavailable volume can delay a requested folder while other windows remain usable. To try the workflow first, select a file in Finder and choose **Finder → Services → Reveal in Rove** or **Add to Rove Shelf**. macOS controls the visibility of Services. Assign shortcuts in **System Settings → Keyboard → Keyboard Shortcuts → Services**.
 
 1. Open **Rove → Set Up Folder Opening…** or **Settings → General**. Check the current default and optionally enable **Use Finder keyboard shortcuts**. With Finder shortcuts, Return renames a selection while browsing and opens a match in search. ⌘↓ always opens the selection.
@@ -319,6 +332,10 @@ Rove leaves the default folder app unchanged until you explicitly switch it. It 
 macOS still owns the desktop and system Open and Save dialogs. Apps that explicitly request Finder, including many **Reveal in Finder** commands, can still open it. Rove uses the system Trash. Permanent deletion and Empty Trash stay in Finder.
 
 ## Build and verification
+
+[Beta design and safety review](docs/BETA_REVIEW.md) · [Launch clips and demo notes](docs/LAUNCH.md)
+
+Run `python3 -B script/test_transfers.py` on macOS to create fresh APFS and exFAT disk images, exercise [the transfer tests](Tests/RoveCoreTests/VolumeTransferTests.swift) with generated audio and detach both images. The script accepts no drive path. It checks duplicate names, concurrent writers, metadata, cancellation, an unavailable destination, changed copies, late edits inside an album, restore conflicts and Undo. The [welcome check](script/verify_welcome.swift) uses an independent app identity and avoids changing the folder default.
 
 Use a current Xcode installation with the macOS 26 SDK or newer and Swift Package Manager. Run commands from the Rove directory. The first build fetches pinned packages, including the Ghostty binary. The standard build uses the host architecture. For both architectures, set `ROVE_UNIVERSAL=1`.
 

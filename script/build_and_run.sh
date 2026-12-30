@@ -74,6 +74,7 @@ if [[ "${sdk%%.*}" -ge 26 ]] && xcrun --find actool >/dev/null 2>&1; then
 fi
 # Keep the hand-rendered ICNS for older macOS releases and the DMG volume.
 install -m 644 Resources/Rove.icns "$CONTENTS/Resources/Rove.icns"
+install -m 644 Resources/RoveFlight.png "$CONTENTS/Resources/RoveFlight.png"
 ditto "$BIN_DIR/GhosttyKit_GhosttyTerminal.bundle" "$CONTENTS/Resources/GhosttyKit_GhosttyTerminal.bundle"
 ditto .build/artifacts/libghostty-spm/libghostty/GhosttyKit.xcframework/macos-arm64_x86_64/Headers/Licenses "$CONTENTS/Resources/Licenses"
 install -m 644 .build/checkouts/DisplayLink/LICENSE "$CONTENTS/Resources/Licenses/DisplayLink.txt"

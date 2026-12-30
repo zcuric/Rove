@@ -36,6 +36,7 @@ public enum FileAction: Sendable {
 public struct FileRelocations: Sendable {
     private var destinations = [String: String]()
     public var isEmpty: Bool { destinations.isEmpty }
+    public var count: Int { destinations.count }
 
     fileprivate init() {}
     fileprivate init(_ pairs: [(URL, URL)]) {
@@ -71,11 +72,16 @@ public struct FileRelocations: Sendable {
 
 private struct OperationError: LocalizedError {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    let conflict: Bool
+    init(_ message: String, conflict: Bool = false) {
+        errorDescription = message
+        self.conflict = conflict
+    }
 
     static func conflict(_ url: URL) -> Self {
         Self(
-            "“\(url.lastPathComponent)” already exists in “\(url.deletingLastPathComponent().lastPathComponent)”. Choose a different name."
+            "“\(url.lastPathComponent)” already exists in “\(url.deletingLastPathComponent().lastPathComponent)”. Choose a different name.",
+            conflict: true
         )
     }
 
@@ -89,8 +95,18 @@ private struct OperationError: LocalizedError {
     }
 }
 
+extension URL {
+    /// Validate before extracting the path. A file URL can name another machine.
+    public var isLocalFileReference: Bool {
+        guard isFileURL, path.hasPrefix("/"), !path.utf8.contains(0), !path(percentEncoded: true).contains("%00")
+        else { return false }
+        let authority = host?.lowercased() ?? ""
+        return authority.isEmpty || authority == "localhost"
+    }
+}
+
 private func checkedURL(_ url: URL) throws -> URL {
-    guard url.isFileURL, !url.path.contains("\0") else {
+    guard url.isLocalFileReference else {
         throw OperationError("Choose a local file or folder.")
     }
     // Never let a trailing slash cause lstat to follow a symbolic link.
@@ -211,14 +227,16 @@ private struct GuardedItem {
     let tree: Int?
     let emptyOnly: Bool
 
-    func verify(_ url: URL) throws {
+    func verify(_ url: URL, cancellable: Bool = false) throws {
         let current = try Version.required(url)
         // New folders can acquire a different timestamp when their last child is undone.
         // Confirm emptiness at the moment of removal, after any grouped files move out.
         guard current.id == version.id,
             emptyOnly || current == version
         else { throw OperationError.changed(url) }
-        if let tree, try Version.treeStamp(url) != tree { throw OperationError.changed(url) }
+        if let tree, try Version.treeStamp(url, cancellable: cancellable) != tree {
+            throw OperationError.changed(url)
+        }
     }
 }
 
@@ -236,7 +254,7 @@ private struct Change {
     // this batch once, and replay records the paths it actually modifies.
     mutating func finish(selecting items: [URL]) -> FileOperations.Outcome {
         defer { sizeChanges = FolderSizeChanges() }
-        return .init(selection: items, relocations: relocations, sizeChanges: sizeChanges)
+        return .init(selection: items, relocations: relocations, didChange: !inverse.isEmpty, sizeChanges: sizeChanges)
     }
 
     mutating func create(_ url: URL, directory: Bool) throws {
@@ -253,58 +271,151 @@ private struct Change {
         sizeChanges.record(url, directory: directory)
     }
 
-    mutating func sendToTrash(_ url: URL, emptyOnly: Bool = false, tree: Int? = nil) throws {
+    @discardableResult
+    mutating func sendToTrash(_ url: URL, emptyOnly: Bool = false, tree: Int? = nil) throws -> URL {
         let before = try Version.required(url)
         let destination = try checkedURL(trash(url))
         let after = (try? Version.required(destination)) ?? before
         inverse.append(.restore(destination, url, after.id, emptyOnly: emptyOnly, tree: tree))
-        expected[destination] = GuardedItem(version: after, tree: tree, emptyOnly: false)
+        if tree != nil && after != before {
+            let movedTree = try Version.treeStamp(destination)
+            inverse[inverse.count - 1] = .restore(destination, url, after.id, emptyOnly: emptyOnly, tree: movedTree)
+            expected[destination] = GuardedItem(version: after, tree: movedTree, emptyOnly: false)
+        } else {
+            expected[destination] = GuardedItem(version: after, tree: tree, emptyOnly: false)
+        }
         sizeChanges.record(url, directory: before.folder)
         sizeChanges.record(destination, directory: after.folder)
+        return destination
+    }
+
+    /// Keep a completed copy hidden until its final name is available. APFS
+    /// provides a single exclusive rename. Some volumes (notably exFAT) reject
+    /// that flag even when source and destination are siblings. Coordinate
+    /// those moves and use Foundation's no-replacement contract. Never fall
+    /// back to POSIX rename(), which silently replaces a competing file.
+    /// A nil result requests the separate, guarded cross-volume copy path.
+    private static func commitMove(_ source: URL, to destination: URL, before: Version) throws -> Version? {
+        if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return before }
+        let code = errno
+        if code == EXDEV { return nil }
+        guard code == ENOTSUP || code == EOPNOTSUPP else { throw OperationError.system(code, destination) }
+
+        let parent = destination.deletingLastPathComponent()
+        var info = stat()
+        guard stat(parent.path, &info) == 0 else { throw OperationError.system(errno, parent) }
+        guard info.st_dev == before.id.device else { return nil }
+
+        var coordinationError: NSError?
+        var outcome: Result<Version, Error>?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: source, options: .forMoving,
+            writingItemAt: destination, options: [], error: &coordinationError
+        ) { from, to in
+            outcome = Result {
+                guard from.path == source.path, to.path == destination.path,
+                    try Version.required(from) == before
+                else { throw OperationError.changed(source) }
+                guard try Version.read(to, missingOK: true) == nil else { throw OperationError.conflict(to) }
+                do {
+                    try FileManager.default.moveItem(at: from, to: to)
+                } catch CocoaError.fileWriteFileExists {
+                    throw OperationError.conflict(to)
+                }
+                coordinator.item(at: from, didMoveTo: to)
+                return try Version.required(to)
+            }
+        }
+        if let outcome { return try outcome.get() }
+        if let coordinationError { throw coordinationError }
+        throw OperationError.system(code, destination)
     }
 
     mutating func relocate(_ source: URL, _ destination: URL, transfer: TransferMeter? = nil) throws {
         let before = try Version.required(source)
-        // RENAME_EXCL closes the race between checking a name and publishing the file.
-        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-            let code = errno
-            guard code == EXDEV, let transfer else { throw OperationError.system(code, destination) }
+        guard let after = try Self.commitMove(source, to: destination, before: before) else {
+            guard let transfer else { throw OperationError.system(EXDEV, destination) }
             let stamp = try Version.treeStamp(source, cancellable: true)
             try copy(source, destination, transfer)
+            if before.folder { transfer.checkingCopy() }
             guard try Version.treeStamp(source, cancellable: true) == stamp else {
                 throw OperationError.changed(source)
             }
+            // The drive may have disappeared while we rechecked the source.
+            // Keep the original in place unless our entire copy is still there.
+            guard let copy = expected[destination] else { throw OperationError.changed(destination) }
+            try copy.verify(destination, cancellable: true)
+            guard try Version.required(source) == before else { throw OperationError.changed(source) }
             try Task.checkCancellation()
-            try sendToTrash(source)
+            // An uncoordinated writer can finish recording a nested track
+            // during the destination scan. A root stat cannot see that edit.
+            // Check the original under its new name after recording the
+            // inverse, so an error restores the latest version in place.
+            let original = try sendToTrash(source, tree: before.folder ? stamp : nil)
+            guard try Version.required(original) == before else { throw OperationError.changed(source) }
+            if before.folder, try Version.treeStamp(original, cancellable: true) != stamp {
+                throw OperationError.changed(source)
+            }
+            guard try Version.required(destination) == copy.version else {
+                throw OperationError.changed(destination)
+            }
+            try Task.checkCancellation()
             return
         }
-        inverse.append(.move(destination, source, before.id))
+        inverse.append(.move(destination, source, after.id))
         expected[source] = nil
-        expected[destination] = GuardedItem(version: before, tree: nil, emptyOnly: false)
+        expected[destination] = GuardedItem(version: after, tree: nil, emptyOnly: false)
         sizeChanges.record(source, directory: before.folder)
         sizeChanges.record(destination, directory: before.folder)
     }
 
-    mutating func copy(_ source: URL, _ destination: URL, _ transfer: TransferMeter) throws {
+    @discardableResult
+    mutating func copy(_ source: URL, _ destination: URL, _ transfer: TransferMeter, unique: Bool = false) throws -> URL
+    {
         let version = try Version.required(source)
-        try publish(destination) { stage in
+        return try publish(destination, copyOf: unique ? source : nil) { stage in
             try transfer.copy(source, to: stage, directory: version.folder)
         }
     }
 
-    /// Keep incomplete files out of the visible destination. The final exclusive
-    /// rename prevents a concurrent operation from clobbering an existing file.
-    private mutating func publish(_ destination: URL, write: (URL) throws -> Void) throws {
+    /// Write once. If another window wins the name while a copy is in
+    /// progress, publish those same bytes under the next available name.
+    /// Moves, archives and aliases must keep their exact requested names.
+    @discardableResult
+    private mutating func publish(
+        _ requested: URL, copyOf source: URL? = nil, write: (URL) throws -> Void
+    ) throws -> URL {
+        var destination = requested
         let staging = Self.temporarySibling(of: destination)
         let version: Version
         let tree: Int?
         do {
             try write(staging)
-            version = try Version.required(staging)
-            tree = version.folder ? try Version.treeStamp(staging, cancellable: true) : nil
-            try Task.checkCancellation()
-            guard renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
-                throw OperationError.system(errno, destination)
+            let staged = try Version.required(staging)
+            let stamp = staged.folder ? try Version.treeStamp(staging, cancellable: true) : nil
+            while true {
+                try Task.checkCancellation()
+                do {
+                    guard let committed = try Self.commitMove(staging, to: destination, before: staged) else {
+                        throw OperationError.system(EXDEV, destination)
+                    }
+                    version = committed
+                    break
+                } catch let error as OperationError where error.conflict {
+                    guard let source else { throw error }
+                    let next = try Self.copyTarget(source, in: requested.deletingLastPathComponent(), duplicate: true)
+                    guard next.path != destination.path else { throw error }
+                    destination = next
+                }
+            }
+            if version.folder, version != staged {
+                // Journal the new identity even if re-reading the tree fails.
+                inverse.append(.discard(destination, version.id, emptyOnly: false))
+                tree = try Version.treeStamp(destination)
+                inverse.removeLast()
+            } else {
+                tree = stamp
             }
         } catch {
             if let partial = try? Version.required(staging) {
@@ -315,6 +426,7 @@ private struct Change {
         inverse.append(.discard(destination, version.id, emptyOnly: false, tree: tree))
         expected[destination] = GuardedItem(version: version, tree: tree, emptyOnly: false)
         sizeChanges.record(destination, directory: version.folder)
+        return destination
     }
 
     private static func temporarySibling(of url: URL) -> URL {
@@ -487,8 +599,7 @@ private struct Change {
                 let target = try Self.copyTarget(
                     source, in: destination ?? source.deletingLastPathComponent(),
                     duplicate: destination == nil)
-                try copy(source, target, transfer)
-                results.append(target)
+                results.append(try copy(source, target, transfer, unique: true))
             }
             return results
 
@@ -555,8 +666,10 @@ private struct Change {
             try relocate(source, destination)
             // Redo must use the user's Trash API again, and must keep the
             // original protection for groups, empty folders and copied trees.
-            inverse[inverse.count - 1] = .discard(destination, id, emptyOnly: emptyOnly, tree: tree)
-            expected[destination] = GuardedItem(version: version, tree: tree, emptyOnly: emptyOnly)
+            let restored = expected[destination]?.version ?? version
+            let stamp = tree != nil && restored != version ? try Version.treeStamp(destination) : tree
+            inverse[inverse.count - 1] = .discard(destination, restored.id, emptyOnly: emptyOnly, tree: stamp)
+            expected[destination] = GuardedItem(version: restored, tree: stamp, emptyOnly: emptyOnly)
         case .discard(let source, let id, let emptyOnly, let tree):
             guard try Version.required(source).id == id else { throw OperationError.changed(source) }
             if emptyOnly, try !FileManager.default.contentsOfDirectory(atPath: source.path).isEmpty {
@@ -570,11 +683,20 @@ private struct Change {
     func rollback(after cause: Error) -> Error {
         var recovery = Change(trash: trash)
         var failures: [String] = []
+        var failedRestore = false
         for step in inverse.reversed() {
             do {
-                if case .discard(let source, _, _, _) = step { try expected[source]?.verify(source) }
+                if case .discard(let source, _, _, _) = step {
+                    // After a failed restore a destination can be the only
+                    // accessible copy. Preserve it for manual recovery.
+                    if failedRestore { continue }
+                    try expected[source]?.verify(source)
+                }
                 try recovery.replay(step)
-            } catch { failures.append(error.localizedDescription) }
+            } catch {
+                if case .restore = step { failedRestore = true }
+                failures.append(error.localizedDescription)
+            }
         }
         if failures.isEmpty { return cause }
         return OperationError(
@@ -592,6 +714,7 @@ public actor FileOperations {
     public struct Outcome: Sendable {
         public let selection: [URL]
         public let relocations: FileRelocations
+        public let didChange: Bool
         let sizeChanges: FolderSizeChanges
     }
 

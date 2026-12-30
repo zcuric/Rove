@@ -1,0 +1,200 @@
+// Isolated Chrome QA, staging server bound to localhost. Diagnostic artifacts stay out of site/.
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+// Run at the repository root with Node, Chrome, puppeteer-core and axe-core.
+// node script/verify_site.cjs [--public]
+const local = process.env.ROVE_CHROME_LIB;
+const pupe = require(local ? path.join(local, 'puppeteer-core') : 'puppeteer-core');
+assert(process.argv.length===2 || (process.argv.length===3 && process.argv[2]==='--public'));
+const types = {'.mp4':'video/mp4','.vtt':'text/vtt','.txt':'text/plain','.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
+const root = path.resolve('site');
+const results = path.resolve('.build/SiteChecks');
+fs.mkdirSync(results,{recursive:true});
+const out = fs.mkdtempSync(path.join(results,'run-'));
+console.log('QA screenshots',out);
+const svr = http.createServer((req,res) => {
+ let key;
+ try { key=decodeURI(new URL(req.url,'http://127.0.0.1').pathname); }
+ catch { res.writeHead(400);res.end();return; }
+ let file=path.resolve(root,key === '/Rove/' ? 'index.html':key.slice('/Rove/'.length));
+ if (key.includes('\0') || !key.startsWith('/Rove/') || !file.startsWith(root+'/') || key.includes('..')) {
+    res.writeHead(key==='/favicon.ico'?204:404);res.end();return;
+ }
+ if (!fs.existsSync(file) || !fs.statSync(file).isFile() || !fs.realpathSync(file).startsWith(root+'/')) {res.writeHead(404);res.end();return;}
+ let data=fs.readFileSync(file);
+ const headers = {'Content-Type':types[path.extname(file)] || 'application/octet-stream','Cache-Control':'no-store','Accept-Ranges':'bytes'};
+ const range=(req.headers.range||'').match(/^bytes=(\d+)-(\d*)$/);
+ if (range) {
+   const a=Number(range[1]), b=range[2]?Number(range[2]):data.length-1;
+   headers['Content-Range']='bytes '+a+'-'+b+'/'+data.length;
+   data=data.subarray(a,b+1);
+ }
+ res.writeHead(range?206:200,{...headers,'Content-Length':data.length});
+ res.end(data);
+});
+async function pageTests(page) {
+ const errors=[];
+ page.on('pageerror', e=>errors.push(String(e)));
+ page.on('response', r=>{if(r.status()>=400)errors.push([r.status(),r.url()])});
+ const url=process.argv[2]==='--public' ? 'https://zcuric.github.io/Rove/' : 'http://127.0.0.1:'+svr.address().port+'/Rove/';
+ const sizes=(process.env.ROVE_WIDTHS||'1440,1280,1024,870,768,690,680,600,430,393,375,320').split(',').map(Number);
+ await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
+ const axe = fs.readFileSync(local ? path.join(local,'axe-core','axe.min.js') : require.resolve('axe-core/axe.min.js'),'utf8');
+ for(const width of sizes) {
+    await page.setViewport({width, height:width<700?844:920, deviceScaleFactor:1});
+    await page.goto(url,{waitUntil:'load',timeout:33000});
+    await page.evaluate(async () => {await document.fonts.ready; await Promise.all([...document.images].map(x=>{x.loading='eager';return x.decode()}))});
+    const dim = await page.evaluate(()=>{
+      const body=document.body, w=innerWidth;
+      const truncate=[...document.querySelectorAll('h1,h2,.actions a,.demo-foot button,.demo-search,.bar,.key-table dd,.button,.feature-nav button')].filter(e=>e.clientWidth+3<e.scrollWidth).map(e=>e.textContent.slice(0,20));
+      return [body.scrollWidth-w,document.documentElement.scrollWidth-w,truncate.join(','),Math.round(document.querySelector('.showcase').getBoundingClientRect().bottom)];
+    });
+    console.log(width,...dim);
+    if(dim[0]>0||dim[1]>0||dim[2]) errors.push([width,dim]);
+    if([1440,1024,768,690,393,320].includes(width)) {
+       await page.screenshot({path:path.join(out,'hero'+width+'.jpg'),quality:90});
+       if(width===1440||width===393) await page.screenshot({path:path.join(out,'full'+width+'.jpg'),fullPage:true,quality:88});
+    }
+    const sel = s=>page.$eval(s,e=>e.textContent);
+    const click=async s=>{await page.waitForSelector(s,{visible:true,timeout:2200}); await page.click(s)};
+    const active='.active [aria-selected=true]';
+    const snap=async (name,tag='.sandbox')=>{if([1440,393,320].includes(width))await (await page.$(tag)).screenshot({path:path.join(out,name+width+'.png')})};
+    if(width===1440||width===393) {
+      await page.evaluate(axe);
+      const issues=await page.evaluate(async ()=>(await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}})).violations.map(v=>[v.id,v.nodes.length,v.nodes.slice(0,5).map(n=>n.target[0]),v.nodes[0].failureSummary]));
+      fs.writeFileSync(path.join(out,'a11y'+width+'.json'),JSON.stringify(issues,null,2));
+      if(issues.length) console.log('axe',issues.map(t=>t.slice(0,2)));
+      if(issues.length)errors.push(issues.map(t=>t.slice(0,2)));
+    }
+    if(width<=680) {
+      await page.focus('.nav-toggle');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.$eval('#nav',n=>n.hasAttribute('data-open')),true);
+      assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),'#demo');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),'#speed');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.$eval('#nav',n=>n.hasAttribute('data-open')),false);
+      assert.equal(await page.evaluate(()=>document.activeElement.matches('.nav-toggle')),true);
+    }
+    await snap('demo');
+    if(await page.$eval('[data-folder="1"]',b=>!!b.offsetWidth)){
+      await click('[data-do=collect]');
+      assert.match(await sel('#demo-info'),/Choose a folder/);
+      await click('[data-folder="1"]');
+      await click('[data-do=paste]');
+      assert.match(await sel('#demo-info'),/Copied Afterglow\.jpg to Shortlist/);
+      assert.match(await sel(active),/Afterglow\.jpg/);
+      await click('[data-do=undo]');
+      await click('#restart');
+      await click('.sample-pane [data-file="field"]');
+      await page.keyboard.down('Control');
+      await page.keyboard.press('c');
+      await page.keyboard.up('Control');
+      await click('[data-folder="3"]');
+      await page.keyboard.down('Control');
+      await page.keyboard.press('v');
+      await page.keyboard.up('Control');
+      assert.match(await sel(active),/Field notes/);
+      await click('#restart');
+      for (const id of [1,3]) {
+        await click('[data-folder="'+id+'"]');
+        await click('[data-query]');
+        assert.match(await sel(active),/Field notes/);
+        assert.equal(await page.evaluate(()=>document.activeElement.id),'query');
+        await click('#restart');
+      }
+    }
+
+    await click('[data-query]');
+    assert.match(await sel(active),/Field notes/);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Space');
+    assert.match(await sel('.sample-presentation'),/last ferry/);
+    await snap('note');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Escape');
+    assert.match(await sel(active),/Afterglow\.jpg/);
+    await click('#split-demo');
+    assert.equal(await page.$$eval('.sample-pane',a=>a.length),2);
+    await click('[data-do=copy]');
+    assert.match(await sel('[data-pane="1"] [aria-selected=true]'),/Afterglow/);
+    await snap('split');
+    await click('[data-do=copy]');
+    assert.match(await sel('#demo-info'),/Already in/);
+    await click('[data-do=undo]');
+    assert.match(await sel('[data-pane="1"] [aria-selected=true]'),/Cover ideas/);
+    await click('[data-do=hidden]');
+    assert.match(await sel('.sample-pane.active'),/\.location\.json/);
+    await click('#shelf-demo');
+    await click('[data-pane="1"] [data-do=focus]');
+    await click('[data-do=place]');
+    assert.match(await sel(active),/Afterglow/);
+    await snap('shelf');
+    await click('#restart');
+    assert.equal(await page.$$eval('.sample-pane',a=>a.length),1);
+    await click('#preview');
+    await click('[data-do=next]');
+    assert.match(await sel('.preview-head'),/Bay/);
+    await page.keyboard.press('Escape');
+    await click('#query');
+    await page.keyboard.type('xxyzz');
+    assert.match(await sel('.no-files'),/No matches/);
+    await page.keyboard.press('Escape');
+    assert.match(await sel(active),/Bay/);
+    await snap('chart','.bench');
+    const verdict = await page.evaluate(() => {
+      const expected=Object.values(window.roveTimings.series).flatMap(table=>Object.values(table)).flatMap(group=>group.Rove.map((v,i)=>v/group.Finder[i]));
+      return [window.roveTimings.score.wins,Math.max(...expected),document.querySelector('#score').textContent];
+    });
+    assert(verdict[2].includes(verdict[0]+' of 27'));
+    await click('#compare-finder');
+    assert.match(await sel('#compare-finder'),/repeat opens/);
+    const chosen=await page.evaluate(() => {
+      const row=window.roveTimings.series[document.querySelector('#task').value][document.querySelector('#quantity [aria-pressed=true]').dataset.val];
+      const i=['first','median','p95'].indexOf(document.querySelector('#stat').value);
+      return row.Rove[i]/row.Finder[i];
+    });
+    assert(Math.abs(chosen-verdict[1])<.000001);
+    await click('#compare-finder');
+    assert.match(await sel('#takeaway'),/repeat opens/);
+    for (const q of [1000,10000,50000]) {
+      await click('[data-val="'+q+'"]');
+      for (const op of ['open','lookup','up']) {
+        await page.select('#task',op);
+        for (const [i,metric] of ['first','median','p95'].entries()) {
+          await page.select('#stat',metric);
+          const numbers=await page.evaluate((q,op,i)=>{
+            const data=window.roveTimings.series[op][q];
+            const actual=[...document.querySelectorAll('#bars output')].map(e=>parseFloat(e.textContent.replaceAll(',','')));
+            return [actual,Object.values(data).map(row=>row[i]),document.querySelector('#takeaway').textContent];
+          },q,op,i);
+          assert.equal(numbers[0].length,op==='lookup'?2:4);
+          for(let n=0;n<numbers[0].length;n++) assert(Math.abs(numbers[0][n]-numbers[1][n])<0.0051);
+        }
+      }
+    }
+    for (const i of [1,2,3,0]) {
+       await click('[data-slide="'+i+'"]');
+       await page.$eval('#feature-img',e=>e.decode());
+    }
+    if(width===1440||width===393) {
+      await click('.play-film');
+      await page.waitForFunction(()=>document.querySelector('#story').currentTime>.08,{timeout:10000});
+      const [duration,subtitles]=await page.$eval('#story',v=>{v.pause();return [v.duration,v.textTracks[0].cues.length]});
+      assert(Math.abs(duration-44)<.1 && subtitles>10);
+    }
+ }
+ console.log('Failures',errors);
+ assert.equal(errors.length,0);
+}
+svr.listen(0,'127.0.0.1',async ()=>{
+ let browser;
+ try {
+   browser=await pupe.launch({executablePath:process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-background-networking','--disable-sync','--no-default-browser-check','--no-first-run','--mute-audio']});
+   await pageTests(await browser.newPage());
+ } catch (e) {console.error(e);process.exitCode=1}
+ finally {await browser?.close();svr.close();}
+})
