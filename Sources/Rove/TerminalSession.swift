@@ -48,6 +48,17 @@ final class TerminalSession: Identifiable, TerminalSurfaceLifecycleDelegate, Ter
     private(set) var started = false
     var running: Bool { started && !finished }
     @ObservationIgnored var onClose: (() -> Void)?
+    @ObservationIgnored private(set) var paneID: UUID?
+
+    /// The PTY and its view outlive a tab merge or a move between windows.
+    /// Always route a terminal close to the tab that owns it now.
+    func bind(to tab: Page, pane: Pane) {
+        paneID = pane.id
+        onClose = { [weak self, weak tab] in
+            guard let self, let tab, tab.sessions.contains(where: { $0 === self }) else { return }
+            tab.left.owner?.closeSession(self, in: tab)
+        }
+    }
     @ObservationIgnored private var launch: TerminalLaunch?
     @ObservationIgnored let view: AppTerminalView
     @ObservationIgnored private weak var surface: TerminalSurface?
@@ -193,9 +204,7 @@ extension Workspace {
     func launch(_ spec: TerminalLaunch) {
         let tab = page
         let session = TerminalSession(spec)
-        session.onClose = { [weak self, weak session, weak tab] in
-            if let session, let tab { self?.closeSession(session, in: tab) }
-        }
+        session.bind(to: tab, pane: tab.active)
         tab.sessions.append(session)
         showSession(session)
         // The view starts after layout, so the first reported PTY size is real.

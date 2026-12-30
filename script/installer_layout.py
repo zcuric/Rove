@@ -11,6 +11,13 @@ if not (volume.is_mount() and background.is_file() and (volume / "Rove.app").is_
         and (volume / "Applications").is_symlink()):
     raise SystemExit("Expected the mounted Rove staging disk")
 
+# The private packaging mount goes away before the user opens the DMG.
+alias = Alias.for_file(str(background))
+label = alias.volume.name
+if isinstance(label, bytes):
+    label = label.decode("utf-8")
+alias.volume.posix_path = "/Volumes/" + label
+
 with DSStore.open(str(volume / ".DS_Store"), "w+") as layout:
     root = layout["."]
     root["vSrn"] = (b"long", 1)
@@ -32,7 +39,7 @@ with DSStore.open(str(volume / ".DS_Store"), "w+") as layout:
         "backgroundColorRed": 1.0,
         "backgroundColorGreen": 1.0,
         "backgroundColorBlue": 1.0,
-        "backgroundImageAlias": Alias.for_file(str(background)).to_bytes(),
+        "backgroundImageAlias": alias.to_bytes(),
         "arrangeBy": "none",
         "gridOffsetX": 0.0,
         "gridOffsetY": 0.0,

@@ -43,6 +43,9 @@ enum Action: String, CaseIterable {
     case verticalTabs = "Vertical Tabs"
     case reopen = "Reopen Closed Tab"
     case duplicateTab = "Duplicate Tab"
+    case newTabGroup = "Add Tab to New Group…"
+    case pinTab = "Pin Tab"
+    case separateTabs = "Separate Tabs"
     case stack = "Split Top and Bottom"
     case swap = "Swap Panes"
     case zoomPane = "Zoom Pane"
@@ -181,7 +184,7 @@ enum Action: String, CaseIterable {
         case .switchPane: return ("", [])
         case .verticalTabs: return ("\\", [.command, .shift])
         case .reopen: return ("t", [.command, .shift])
-        case .duplicateTab: return ("", [])
+        case .duplicateTab, .newTabGroup, .pinTab, .separateTabs: return ("", [])
         case .stack: return ("\\", [.command, .option])
         case .swap: return ("s", [.command, .option])
         case .zoomPane: return ("", [])
@@ -317,6 +320,9 @@ enum Action: String, CaseIterable {
         case .verticalTabs: "sidebar.left"
         case .reopen: "arrow.uturn.backward.square"
         case .duplicateTab: "plus.rectangle.on.rectangle"
+        case .newTabGroup: "rectangle.stack.badge.plus"
+        case .pinTab: "pin"
+        case .separateTabs: "rectangle.on.rectangle"
         case .stack: "rectangle.split.1x2"
         case .swap: "arrow.left.arrow.right.square"
         case .zoomPane: "arrow.up.left.and.arrow.down.right"
@@ -406,6 +412,9 @@ enum Action: String, CaseIterable {
         case .zoomPane where page.zoomed: return "Restore Split"
         case .stack where page.zoomed: return "Show Top and Bottom"
         case .split where page.zoomed: return "Show Side by Side"
+        case .pinTab: return page.isPinned ? "Unpin Tab" : "Pin Tab"
+        case .stack where page.splitOrigin != nil && page.stacked: return "Separate Tabs"
+        case .split where page.splitOrigin != nil && !page.stacked: return "Separate Tabs"
         case .stack: return page.right != nil && page.stacked ? "Close Stacked Split" : action.rawValue
         case .compare: return page.comparing ? "End Folder Comparison" : action.rawValue
         case .calculate: return pane.autoSize ? "Pause Background Folder Sizes" : action.rawValue
@@ -438,7 +447,7 @@ enum Action: String, CaseIterable {
         case .open, .group, .preview, .rename, .duplicate, .trash, .cut, .copy, .moveTo, .copyTo:
             return !p.selection.isEmpty
         case .openTab, .openSide, .openBelow: return p.selection.count == 1 && p.firstSelected?.isDirectory == true
-        case .switchPane, .zoomPane, .swap: return page.right != nil
+        case .switchPane, .zoomPane, .swap, .separateTabs: return page.right != nil
         case .inspector: return inspectorFits
         case .back: return !p.past.isEmpty
         case .forward: return !p.future.isEmpty
@@ -458,7 +467,7 @@ enum Action: String, CaseIterable {
         case .alias: return !p.selection.isEmpty && activity == nil
         case .original: return p.selection.count == 1
         case .package: return p.selection.count == 1 && p.firstSelected?.isPackage == true
-        case .closeOtherTabs: return tabs.count > 1
+        case .closeOtherTabs: return tabs.contains { $0.id != currentID && !$0.isPinned }
         case .openWindow: return p.selection.count == 1 && p.firstSelected?.isDirectory == true
         case .selectInverse: return !p.rows.isEmpty
         case .parentWindow: return p.root.path != "/"
@@ -530,6 +539,9 @@ enum Action: String, CaseIterable {
         case .verticalTabs: verticalTabs.toggle()
         case .reopen: reopen()
         case .duplicateTab: duplicate(page)
+        case .pinTab: toggleTabPin(page)
+        case .newTabGroup: beginTabGroup(.tab(page.id))
+        case .separateTabs: separateTabs(page)
         case .stack: split(stacked: true)
         case .swap: swapPanes()
         case .zoomPane: togglePaneZoom()
@@ -624,6 +636,15 @@ enum Action: String, CaseIterable {
             add([.hidden, .flat, .viewOptions, .reload])
         } else {
             add([.open, .openTab, .openWindow, .openSide, .openBelow, .package, .preview])
+            if pane.selection.count <= 48 {
+                let folders = pane.selected.filter(\.isDirectory).map(\.url)
+                if !folders.isEmpty && folders.count == pane.selection.count {
+                    menu.addItem(
+                        BlockItem("Open in New Tab Group…", symbol: Action.newTabGroup.symbol) { [weak self] in
+                            self?.beginTabGroup(.folders(folders))
+                        })
+                }
+            }
             if let first = pane.firstSelected, Icons.isImage(first) { add([.photos, .slideshow]) }
             if pane.selection.count == 1, let item = pane.firstSelected {
                 if item.isDirectory {

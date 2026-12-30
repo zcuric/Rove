@@ -384,7 +384,7 @@ extension Workspace {
         if page.zoomed {
             name = label(direction)
         } else if current {
-            name = "Close Other Pane"
+            name = page.splitOrigin == nil ? "Close Other Pane" : "Separate Tabs"
         } else if split {
             name = stacked ? "Arrange Top and Bottom" : "Arrange Side by Side"
         } else if openFolder {

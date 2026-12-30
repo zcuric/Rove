@@ -50,7 +50,7 @@ Attach the workflow clip. The visual description is “Rove filters a folder of 
 Use GitHub's aggregate release asset counts and the repository's traffic summary. Compare a 24-hour snapshot with day seven, separately for DMG and ZIP. A download can be a retry or a verification request. It does not establish an install or active user. The demo has no analytics beacon.
 
 ```sh
-gh api repos/zcuric/Rove/releases/tags/v0.1.0-beta.39 \
+gh api repos/zcuric/Rove/releases/tags/v0.1.0-beta.40 \
   --jq '.assets[] | [.name, .download_count] | @tsv'
 gh api repos/zcuric/Rove/traffic/views --jq '[.count, .uniques] | @tsv'
 ```

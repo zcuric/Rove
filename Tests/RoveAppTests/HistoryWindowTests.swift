@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyTerminal
 import RoveCore
 import XCTest
 
@@ -223,6 +224,149 @@ final class HistoryWindowTests: XCTestCase {
             }
             w.toggleHidden()
             try await eventually(5) { upper.rows.count == 1 && lower.rows.count == 72 }
+        }
+    }
+
+    @MainActor func testJoiningLiveTabsAndSeparatingAfterSwapKeepsTheActiveNativeSelection() async throws {
+        try await withLists { w, child, window in
+            let parent = w.page
+            let left = parent.left
+            w.newTab(child)
+            let files = w.page
+            let right = files.left
+            defer { right.leave() }
+            try await eventually(5) {
+                (right.listView as? FileTable)?.numberOfRows == 72 && !right.loading
+            }
+            let initial = try XCTUnwrap(right.listView as? FileTable)
+            initial.selectRowIndexes([34, 47], byExtendingSelection: false)
+            w.switchTab(parent)
+            try await eventually(5) { !right.displayed && left.displayed && left.listView?.window === window }
+            XCTAssertTrue(w.joinTabs(parent, files))
+            try await eventually(5) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return right.displayed && left.displayed && (right.listView as? FileTable)?.numberOfRows == 72
+                    && window.firstResponder === right.listView
+            }
+            let table = try XCTUnwrap(right.listView as? FileTable)
+            XCTAssertEqual(table.selectedRowIndexes, [34, 47])
+            XCTAssertEqual((left.listView as? FileTable)?.selectedRowIndexes, [0])
+            w.setSplit(parent, stacked: true)
+            w.swapPanes()
+            try await eventually(5) { parent.stacked && parent.left === right && window.firstResponder === table }
+            w.separateTabs(parent)
+            try await eventually(5) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return !left.displayed && right.displayed && window.firstResponder === right.listView
+            }
+            XCTAssertTrue(right.listView === table)
+            XCTAssertEqual(table.selectedRowIndexes, [34, 47])
+            XCTAssertTrue(w.pane === right)
+            XCTAssertEqual(left.firstSelected?.id, child.path)
+        }
+    }
+
+    @MainActor func testLiveTerminalsFollowTheirPanesAcrossTabAndWindowMoves() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["ROVE_GHOSTTY_PROBE"] == "1")
+        try await withLists { w, child, source in
+            @MainActor func start(_ label: String) async throws -> TerminalSession {
+                w.launch(
+                    TerminalLaunch(
+                        title: label, folder: w.pane.root, executable: "/bin/sh",
+                        arguments: ["-c", #"printf 'ready\n'; read x; printf 'received: %s\n' "$x""#],
+                        path: "/bin:/usr/bin"))
+                let session = try XCTUnwrap(w.page.session)
+                try await eventually(5) { session.screenText?.contains("ready") == true }
+                return session
+            }
+            let parent = w.page
+            let first = try await start("Parent")
+            defer { first.terminate() }
+            w.newTab(child)
+            let files = w.page
+            let second = try await start("Files")
+            defer { second.terminate() }
+            w.switchTab(parent)
+            XCTAssertTrue(w.joinTabs(parent, files))
+            try await eventually(5) { w.page.session === second && !second.view.isHidden && first.view.isHidden }
+            XCTAssertTrue(first.running && second.running)
+            w.swapPanes()
+            w.separateTabs(parent)
+            try await eventually(5) { w.page.session === second && parent.session === first }
+            let other = Workspace(root: child, sharing: w.library)
+            XCTAssertTrue(w.moveTab(w.page, toWindow: other, replacingPlaceholder: true))
+            let size = source.frame.size
+            let target = RoveWindow(
+                contentRect: .init(origin: .init(x: -6000, y: -6000), size: size),
+                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            target.isReleasedWhenClosed = false
+            target.attach(other)
+            target.contentView = other.makeContent(size)
+            target.orderBack(nil)
+            defer {
+                target.orderOut(nil)
+                target.contentView = nil
+                other.pane.leave()
+            }
+            try await eventually(5) {
+                first.view.window === source && second.view.window === target
+                    && !first.view.isHidden && !second.view.isHidden
+            }
+            XCTAssertTrue(first.running && second.running)
+            XCTAssertTrue(first.view.paste(text: "first tab"))
+            _ = first.view.sendKey(TerminalKeyPress(.enter))
+            XCTAssertTrue(second.view.paste(text: "second tab"))
+            _ = second.view.sendKey(TerminalKeyPress(.enter))
+            try await eventually(5) {
+                first.screenText?.contains("received: first tab") == true
+                    && second.screenText?.contains("received: second tab") == true
+            }
+            XCTAssertFalse(first.screenText?.contains("second tab") == true)
+            XCTAssertFalse(second.screenText?.contains("first tab") == true)
+        }
+    }
+
+    @MainActor func testMovingAnActiveSplitToAnotherWindowReattachesBothBrowsers() async throws {
+        try await withLists { w, child, source in
+            w.newTab()
+            let tab = w.page
+            w.split(child, stacked: true)
+            let first = tab.left
+            let second = try XCTUnwrap(tab.right)
+            try await eventually(5) {
+                first.listView?.window === source && second.listView?.window === source && second.rows.count == 72
+            }
+            let table = try XCTUnwrap(second.listView as? FileTable)
+            table.selectRowIndexes([31], byExtendingSelection: false)
+            let next = Workspace(root: child, sharing: w.library)
+            XCTAssertTrue(w.moveTab(tab, toWindow: next, replacingPlaceholder: true))
+            let size = source.frame.size
+            let window = RoveWindow(
+                contentRect: .init(origin: .init(x: -6000, y: -6000), size: size),
+                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.attach(next)
+            _ = next.startVisiblePanes()
+            window.contentView = next.makeContent(size)
+            window.orderBack(nil)
+            defer {
+                window.orderOut(nil)
+                window.contentView = nil
+                first.leave()
+                second.leave()
+            }
+            try await eventually(5) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                source.contentView?.layoutSubtreeIfNeeded()
+                return w.pane.listView?.window === source && first.listView?.window === window
+                    && second.listView?.window === window && !second.loading
+            }
+            XCTAssertTrue(first.displayed && second.displayed && w.pane.displayed)
+            XCTAssertTrue(next.page === tab && next.page.stacked && next.pane === second)
+            XCTAssertEqual((second.listView as? FileTable)?.selectedRowIndexes, [31])
+            second.refresh()
+            try await eventually(5) { !second.loading && second.rows.count == 72 }
+            XCTAssertEqual(second.selection, [31])
         }
     }
 

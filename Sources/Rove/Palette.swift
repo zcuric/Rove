@@ -461,8 +461,8 @@ extension Action {
             for page in w.tabs where page !== w.page {
                 options.append(
                     PaletteOption(
-                        page.active.root.compactPath, "rectangle.on.rectangle", "Tab",
-                        .switchTab(page.id), aliases: "switch tab " + page.active.root.displayName))
+                        page.active.root.compactPath, "rectangle.on.rectangle", page.group?.name ?? "Tab",
+                        .switchTab(page.id), aliases: "switch tab " + page.tabTitle + " " + (page.group?.name ?? "")))
             }
             for page in w.tabs {
                 for session in page.sessions {

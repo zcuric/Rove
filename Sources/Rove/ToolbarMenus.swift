@@ -22,6 +22,7 @@ extension Workspace {
         group([.split, .stack, .paneCommands])
         if page.right != nil {
             group([.zoomPane, .swap, .switchPane, .compare])
+            if page.splitOrigin == nil || page.zoomed { group([.separateTabs]) }
             if !page.zoomed { group([.copyAcross, .moveAcross]) }
         }
         group([.verticalTabs, .duplicateTab, .reopen, .newWindow])

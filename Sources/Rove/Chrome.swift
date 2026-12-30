@@ -65,68 +65,118 @@ struct TabStrip: View {
         let x, width, viewport: CGFloat
     }
 
-    private func tabChips(normal: CGFloat, wide: CGFloat) -> some View {
-        ForEach(w.tabs) { tab in
-            TabChip(w: w, tab: tab)
-                .frame(width: tab.showsBothFolders ? wide : normal).id(tab.id)
+    private static let pinWidth: CGFloat = 88
+    private func tabChips(_ items: [TabBarItem], normal: CGFloat, wide: CGFloat, scrolling: Bool = false) -> some View {
+        ForEach(items) { item in
+            switch item {
+            case .tab(let tab, let index):
+                TabChip(w: w, tab: tab, index: index, scrolling: scrolling)
+                    .frame(width: tab.showsBothFolders ? wide : tab.isPinned ? Self.pinWidth : normal).id(tab.id)
+            case .group(let group, let count):
+                TabGroupHeader(w: w, group: group, count: count)
+                    .frame(width: TabGroupHeader.width(for: group)).id(group.id)
+            }
         }
     }
 
     /// A split needs room for two names. Shrink the tabs proportionally
     /// down to a readable width, then scroll instead of clipping the label.
-    static func widths(_ available: CGFloat, count: Int, split: Int) -> (normal: CGFloat, wide: CGFloat) {
+    static func widths(_ available: CGFloat, count: Int, split: Int, grouped: Bool = false) -> (
+        normal: CGFloat, wide: CGFloat
+    ) {
         let space = max(0, available)
         let usable = space - 4 * CGFloat(max(0, count - 1))
         let units = CGFloat(max(1, count * 2 + split))
-        let unit = min(84, max(64, (usable / units).rounded(.down)))
+        let unit = min(84, max(grouped ? 58 : 64, (usable / units).rounded(.down)))
         return (min(space, unit * 2), min(space, unit * 3))
     }
 
-    private func layout(_ available: CGFloat) -> (
+    private func layout(_ items: [TabBarItem], available: CGFloat) -> (
         normal: CGFloat, wide: CGFloat, total: CGFloat, selected: SelectedTab?
     ) {
-        let current = w.currentID
+        var count = 0
         var splits = 0
-        var position: (id: UUID, index: Int, preceding: Int, wide: Bool)?
-        for (index, tab) in w.tabs.enumerated() {
-            let wide = tab.showsBothFolders
-            if tab.id == current { position = (tab.id, index, splits, wide) }
-            if wide { splits += 1 }
+        var headers: CGFloat = 0
+        var position: (id: UUID, index: Int, x: CGFloat, count: Int, splits: Int, wide: Bool, pinned: Bool)?
+        for (index, item) in items.enumerated() {
+            switch item {
+            case .group(let group, _):
+                headers += TabGroupHeader.width(for: group) + 4
+            case .tab(let tab, _):
+                let wide = tab.showsBothFolders
+                let pin = tab.isPinned && !wide
+                if tab.id == w.currentID { position = (tab.id, index, headers, count, splits, wide, pin) }
+                if pin {
+                    headers += Self.pinWidth + 4
+                } else {
+                    if wide { splits += 1 }
+                    count += 1
+                }
+            }
         }
-        let count = w.tabs.count
-        let (normal, wide) = Self.widths(available, count: count, split: splits)
+        // Group headers scroll with their tabs. Even if they fill the
+        // viewport, keep each folder title readable in the scroll view.
+        let room = max(min(192, available), available - headers)
+        let (normal, wide) = Self.widths(room, count: count, split: splits, grouped: headers > 0)
         func extent(_ tabs: Int, _ pairs: Int) -> CGFloat {
             CGFloat(tabs - pairs) * normal + CGFloat(pairs) * wide + CGFloat(tabs) * 4
         }
         let selected = position.map {
             SelectedTab(
-                id: $0.id, index: $0.index, x: extent($0.index, $0.preceding), width: $0.wide ? wide : normal,
+                id: $0.id, index: $0.index, x: $0.x + extent($0.count, $0.splits),
+                width: $0.wide ? wide : $0.pinned ? Self.pinWidth : normal,
                 viewport: available)
         }
-        return (normal, wide, max(0, extent(count, splits) - 4), selected)
+        return (normal, wide, max(0, headers + extent(count, splits) - 4), selected)
     }
 
     private var tabs: some View {
         GeometryReader { area in
             let available = max(0, area.size.width - 34)
-            let (normal, wide, total, selected) = layout(available)
+            let items = w.tabBarItems
+            let (normal, wide, total, selected) = layout(items, available: available)
             HStack(spacing: 4) {
                 if total <= available {
-                    HStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
+                    HStack(spacing: 4) { tabChips(items, normal: normal, wide: wide) }
                         .frame(width: total, height: 42)
                 } else {
+                    let viewport = max(0, available - 28)
                     ScrollViewReader { reader in
                         ScrollView(.horizontal) {
-                            LazyHStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
-                                .frame(height: 42)
+                            LazyHStack(spacing: 4) {
+                                tabChips(
+                                    items, normal: min(viewport, normal), wide: min(viewport, wide), scrolling: true)
+                            }
+                            .frame(height: 42)
                         }
-                        .frame(width: available, height: 42)
+                        .frame(width: viewport, height: 42)
+                        .coordinateSpace(name: "tabViewport")
                         .clipped()
                         .scrollIndicators(.never)
                         .onChange(of: selected, initial: true) { _, selected in
                             if let selected { reader.scrollTo(selected.id) }
                         }
                     }
+                    Menu {
+                        ForEach(w.tabs) { tab in
+                            Button {
+                                w.switchTab(tab)
+                            } label: {
+                                Label {
+                                    Text(verbatim: (tab.group.map { $0.name + "  ·  " } ?? "") + tab.tabTitle)
+                                } icon: {
+                                    Image(
+                                        systemName: tab.id == w.currentID
+                                            ? "checkmark" : tab.isPinned ? "pin.fill" : "folder")
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+                            .frame(width: 24, height: 28)
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .frame(width: 24)
+                        .toolHelp("All Tabs", detail: "Switch tabs, including tabs in collapsed groups")
                 }
                 Tool("plus", "New Tab", detail: "Open a new tab", shortcut: Action.tab.hint, size: 14) {
                     w.newTab()
@@ -567,42 +617,105 @@ struct TabChip: View {
     @Environment(\.roveGlass) private var glass
     @State private var target = false
     @State private var hovered = false
-    private var position: Int? { w.tabs.firstIndex { $0 === tab } }
+    var index: Int? = nil
+    var scrolling = false
+    @State private var clippedClose = false
+    private var position: Int? {
+        if let index, w.tabs.indices.contains(index), w.tabs[index] === tab { return index }
+        return w.tabs.firstIndex { $0 === tab }
+    }
     var closeShortcut: String {
-        tab === w.page && !w.terminalOwnsCloseShortcut ? Action.close.hint : ""
+        tab.id == w.currentID && !w.terminalOwnsCloseShortcut ? Action.close.hint : ""
     }
     var closeLabel: String {
         guard let position else { return "Close Tab" }
         return "Close Tab \(position + 1), \(tab.tabTitle)"
     }
+    @ViewBuilder private var icon: some View {
+        if tab.isPinned {
+            Image(systemName: "pin.fill").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.tint).accessibilityHidden(true)
+        } else if w.preferences.tabIcons != .none {
+            if w.preferences.tabIcons == .folders && tab.right == nil {
+                FileArtwork(tab.active.root, folder: true).scaledToFit().frame(width: 19, height: 19)
+            } else {
+                Image(systemName: tab.right == nil ? "folder.fill" : tab.splitIcon + ".fill")
+                    .font(.system(size: 14)).foregroundStyle(Color.tint)
+            }
+        }
+    }
+
+    /// Both titles remain independently clickable, even if one folder has
+    /// a very long name. The tooltip exposes the path for duplicate names.
+    private func splitTitle(_ pane: Pane, first: Bool, active: Bool) -> some View {
+        let focused = active && tab.active === pane
+        let side = tab.stacked ? (first ? "Top" : "Bottom") : (first ? "Left" : "Right")
+        return Button {
+            w.focusTabPane(pane, in: tab)
+        } label: {
+            Text(verbatim: pane.root.displayName)
+                .font(.system(size: 12, weight: focused ? .semibold : .medium))
+                .lineLimit(1).truncationMode(.middle).allowsTightening(true).minimumScaleFactor(0.9)
+                .foregroundStyle(active && !focused ? Color.muted : Color.ink)
+                .padding(.horizontal, 2)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 24)
+                .background(focused ? Color.tint.opacity(0.13) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }.buttonStyle(Press(radius: 6))
+            .help("Focus \(side.lowercased()) pane\n\(pane.root.path)")
+            .accessibilityLabel(Text(verbatim: "\(side) pane, \(pane.root.displayName)"))
+            .accessibilityAddTraits(focused ? .isSelected : [])
+    }
+
     var body: some View {
-        let active = tab === w.page
+        let active = tab.id == w.currentID
         return HStack(spacing: 6) {
-            Button {
-                w.switchTab(tab)
-            } label: {
-                HStack(spacing: 8) {
-                    if w.preferences.tabIcons != .none {
-                        if w.preferences.tabIcons == .folders && tab.right == nil {
-                            FileArtwork(tab.active.root, folder: true).scaledToFit().frame(width: 19, height: 19)
-                        } else {
-                            Image(systemName: tab.right == nil ? "folder.fill" : tab.splitIcon + ".fill")
-                                .font(.system(size: 14)).foregroundStyle(Color.tint)
+            if let right = tab.right, tab.showsBothFolders {
+                HStack(spacing: 3) {
+                    if tab.isPinned || w.preferences.tabIcons != .none {
+                        Button {
+                            w.switchTab(tab)
+                        } label: {
+                            icon.frame(width: 19, height: 28)
                         }
+                        .buttonStyle(.plain)
+                        .help(tab.panes.map { $0.root.path }.joined(separator: "\n"))
+                        .accessibilityLabel(Text(verbatim: tab.tabTitle))
                     }
-                    Text(tab.tabTitle).font(.system(size: 13, weight: .medium))
-                        .truncationMode(.middle).lineLimit(1)
-                    Spacer(minLength: 0)
-                }.padding(.leading, 11).frame(height: 32).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .help(tab.panes.map { $0.root.path }.joined(separator: "\n"))
-                .accessibilityLabel(Text(verbatim: tab.tabTitle))
-                .accessibilityAddTraits(active ? .isSelected : [])
-            Tool(
-                "xmark", closeLabel, detail: "Close this tab", shortcut: closeShortcut, size: 10,
-                width: 22
-            ) {
-                w.close(tab)
+                    splitTitle(tab.left, first: true, active: active)
+                    Rule(vertical: true).frame(height: 13)
+                    splitTitle(right, first: false, active: active)
+                }.padding(.leading, 7).frame(height: 32)
+            } else {
+                Button {
+                    w.switchTab(tab)
+                } label: {
+                    HStack(spacing: tab.isPinned ? 5 : 8) {
+                        icon
+                        Text(verbatim: tab.tabTitle).font(.system(size: 13, weight: .medium))
+                            .truncationMode(.middle).lineLimit(1)
+                            .allowsTightening(true).minimumScaleFactor(0.92)
+                        Spacer(minLength: 0)
+                    }.padding(.leading, tab.isPinned ? 8 : 11).frame(height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .help(tab.panes.map { $0.root.path }.joined(separator: "\n"))
+                    .accessibilityLabel(Text(verbatim: tab.tabTitle))
+                    .accessibilityValue(Text(verbatim: tab.group?.name ?? (tab.isPinned ? "Pinned" : "")))
+                    .accessibilityAddTraits(active ? .isSelected : [])
+            }
+            if !tab.isPinned {
+                let hide = scrolling && clippedClose
+                Tool("xmark", closeLabel, detail: "Close this tab", shortcut: closeShortcut, size: 10, width: 22) {
+                    w.close(tab)
+                }
+                .opacity(hide ? 0 : 1)
+                .allowsHitTesting(!hide)
+                .accessibilityHidden(hide)
+                .onGeometryChange(for: Bool.self) { proxy in
+                    scrolling && proxy.frame(in: .named("tabViewport")).minX < 36
+                } action: {
+                    clippedClose = $0
+                }
             }
         }.padding(.trailing, 4)
             .background(hovered && !active ? Color.hover : .clear, in: RoundedRectangle(cornerRadius: 9))
@@ -615,6 +728,16 @@ struct TabChip: View {
                     )
                     .allowsHitTesting(false)
             )
+            .overlay {
+                if let group = tab.group {
+                    let sidebar = w.verticalTabs && w.sidebar
+                    Capsule().fill(group.tint.color)
+                        .frame(width: sidebar ? 3 : nil, height: sidebar ? nil : 2)
+                        .padding(.horizontal, sidebar ? 1 : 9).padding(.vertical, sidebar ? 5 : 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: sidebar ? .leading : .bottom)
+                        .allowsHitTesting(false)
+                }
+            }
             .draggable(DraggedTab(id: tab.id)) {
                 Label(tab.tabTitle, systemImage: "folder").padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
@@ -626,28 +749,7 @@ struct TabChip: View {
                 target = $0
             }
             .overlay { FolderDropTarget(w: w, destination: FileDropDestination(tab: tab)) }
-            .contextMenu {
-                Button("Duplicate Tab") { w.duplicate(tab) }
-                if w.page.right == nil {
-                    Button("Split Right") { w.dockTab(tab.id, on: w.page.id, at: .right) }
-                    Button("Split Below") { w.dockTab(tab.id, on: w.page.id, at: .bottom) }
-                }
-                Button("Move Tab Earlier") {
-                    if let position { w.moveTab(tab, to: position - 1) }
-                }.disabled(w.tabs.first === tab)
-                Button("Move Tab Later") {
-                    if let position { w.moveTab(tab, to: position + 1) }
-                }.disabled(w.tabs.last === tab)
-                Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }
-                FolderTransfers(w: w, folder: tab.active.root)
-                Button("Copy Path") { w.copyPaths([tab.active.root]) }
-                Divider()
-                Button("Reopen Closed Tab") { w.reopen() }.disabled(w.closed.isEmpty)
-                Button("Close Tab") { w.close(tab) }
-                Button("Close Other Tabs") {
-                    w.closeOthers(tab)
-                }.disabled(w.tabs.count == 1)
-            }
+            .contextMenu { TabMenu(w: w, tab: tab) }
     }
 
 }

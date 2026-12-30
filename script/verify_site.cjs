@@ -337,12 +337,16 @@ async function pageTests(page) {
         }
       }
     }
-    for (const i of [1,2,3,4,0]) {
+    for (const i of [5,1,2,3,4,0]) {
        await click('[data-slide="'+i+'"]');
        await page.$eval('#feature-img',e=>e.decode());
        assert.equal(await page.$eval('#feature-img',e=>
          e.naturalWidth===Number(e.getAttribute('width')) && e.naturalHeight===Number(e.getAttribute('height'))),true);
        if(i===1)assert.match(await sel('#feature-description'),/⌘P to search this Mac/);
+       if(i===5) {
+         assert.match(await sel('#feature-description'),/New Split View with Current Tab/);
+         assert.equal(await page.$eval('#feature-img',e=>e.alt.includes('Studio tab group')),true);
+       }
        if(i===4) {
          assert.match(await sel('#feature-description'),/open Settings/);
          assert.equal(await page.$eval('#feature-img',e=>e.alt.includes('appearance previews') && e.naturalWidth>700),true);

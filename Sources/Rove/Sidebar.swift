@@ -206,7 +206,7 @@ struct Sidebar: View {
 
     private var selectedTab: SelectedTab? {
         guard expanded("Tabs"), let id = w.currentID,
-            let index = w.tabs.firstIndex(where: { $0.id == id })
+            let index = w.tabBarItems.firstIndex(where: { $0.id == id })
         else { return nil }
         return SelectedTab(id: id, index: index)
     }
@@ -214,34 +214,54 @@ struct Sidebar: View {
     private var tabDock: some View {
         VStack(spacing: 0) {
             if prefs.verticalPosition == .bottom { Rule() }
-            ScrollViewReader { reader in
-                ScrollView {
-                    tabs.padding(.horizontal, 8)
-                }.scrollIndicators(.automatic)
-                    .frame(height: 29 + (expanded("Tabs") ? min(CGFloat(w.tabs.count) * 33, 146) : 0))
+            tabHeading.padding(.horizontal, 8)
+            if expanded("Tabs") {
+                let items = w.tabBarItems
+                ScrollViewReader { reader in
+                    ScrollView {
+                        tabRows(items).padding(.horizontal, 8)
+                    }
+                    .scrollIndicators(.automatic)
+                    .frame(height: CGFloat(min(items.count, 6)) * 33)
                     .onChange(of: selectedTab, initial: true) { _, selection in
                         if let selection { reader.scrollTo(selection.id) }
                     }
+                }
             }
             if prefs.verticalPosition == .top { Rule().padding(.horizontal, 12).padding(.vertical, 6) }
         }
     }
 
-    private var tabs: some View {
-        LazyVStack(spacing: 1) {
-            HStack(spacing: 4) {
-                heading("Tabs")
-                Tool("rectangle.topthird.inset.filled", "Use horizontal tabs", size: 12, width: 23) {
-                    w.verticalTabs = false
-                }
-                Tool("plus", "New Tab", shortcut: Action.tab.hint, size: 12, width: 23) {
-                    prefs.collapsed.remove("Tabs")
-                    w.newTab()
-                }
-            }.padding(.trailing, 4)
-            if expanded("Tabs") {
-                ForEach(w.tabs) { tab in TabChip(w: w, tab: tab).id(tab.id) }
+    private var tabHeading: some View {
+        HStack(spacing: 4) {
+            heading("Tabs")
+            Tool("rectangle.topthird.inset.filled", "Use horizontal tabs", size: 12, width: 23) {
+                w.verticalTabs = false
             }
+            Tool("plus", "New Tab", shortcut: Action.tab.hint, size: 12, width: 23) {
+                prefs.collapsed.remove("Tabs")
+                w.newTab()
+            }
+        }.padding(.trailing, 4)
+    }
+
+    private func tabRows(_ items: [TabBarItem]) -> some View {
+        LazyVStack(spacing: 1) {
+            ForEach(items) { item in
+                switch item {
+                case .tab(let tab, let index):
+                    TabChip(w: w, tab: tab, index: index).id(tab.id)
+                case .group(let group, let count):
+                    TabGroupHeader(w: w, group: group, count: count).id(group.id)
+                }
+            }
+        }
+    }
+
+    private var tabs: some View {
+        VStack(spacing: 1) {
+            tabHeading
+            if expanded("Tabs") { tabRows(w.tabBarItems) }
         }
     }
 

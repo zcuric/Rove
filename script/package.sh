@@ -6,12 +6,9 @@ trap 'echo "Release packaging failed on line $LINENO" >&2' ERR
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)"
 APP="$ROOT/dist/Rove.app"
-VOLUME=Rove
-MOUNT="/Volumes/$VOLUME"
-if [[ -e "$MOUNT" || -L "$MOUNT" ]]; then
-  echo "Eject the existing $MOUNT disk before packaging." >&2
-  exit 1
-fi
+# Only attach and detach our own mount, even with an older installer open.
+MOUNT="/Volumes/RovePackaging-$(uuidgen)"
+[[ ! -e "$MOUNT" && ! -L "$MOUNT" ]]
 if [[ -n "${ROVE_NOTARY_PROFILE:-}" && -z "${ROVE_SIGN_IDENTITY:-}" ]]; then
   echo "Set ROVE_SIGN_IDENTITY to a Developer ID Application identity for notarization." >&2
   exit 2
@@ -41,6 +38,9 @@ prerelease() {
   fi
 }
 CHANNEL="$(prerelease "$APP")"
+# Finder resolves the background alias by volume name. Reusing the same
+# label can display a different build's artwork when both images are open.
+VOLUME="Rove $VERSION${CHANNEL:+ $CHANNEL} ($BUILD)"
 BASE="Rove-$VERSION${CHANNEL:+-$CHANNEL}-macOS"
 LABEL="$VERSION${CHANNEL:+ $CHANNEL}  ·  Build $BUILD"
 mkdir -p "$ROOT/.build"

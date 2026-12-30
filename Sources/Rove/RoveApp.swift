@@ -719,7 +719,8 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         let menu = NSMenu(title: history.title)
         menu.delegate = self
         history.submenu = menu
-        let wm = submenu("Window", [[.previous, .next], [.duplicateTab, .reopen]])
+        let wm = submenu(
+            "Window", [[.previous, .next], [.duplicateTab, .reopen], [.newTabGroup, .pinTab, .separateTabs]])
         wm.addItem(.separator())
         wm.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         wm.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")

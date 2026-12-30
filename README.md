@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.39/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.39/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.39/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.40/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.40/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.40/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**Build 39** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.39)
+**Build 40** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.40)
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -23,7 +23,7 @@ The universal app targets Apple silicon and Intel Macs running macOS 14 or later
 **Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
 
 ```sh
-git clone --branch v0.1.0-beta.39 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.40 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
@@ -38,6 +38,8 @@ Download the two archives and SHA256SUMS into one folder, then run `shasum -a 25
 </details>
 
 ## Get started
+
+**New in build 40** · Right-click another open tab and choose **New Split View with Current Tab**. Choose **Separate Tabs** to put both folders back. [Group tabs by project](#tab-groups), pin the ones you use every day or move a tab to another Rove window.
 
 **Copy between tabs** · Copy music or any other files by dragging them straight onto another tab or a drive in the sidebar. Check the highlighted destination and the path at the bottom of the window before releasing. If the tab has a split, it uses the pane that was active last.
 
@@ -104,13 +106,30 @@ Reorder tabs by dragging or using their context menus. Right-click a sidebar hea
 
 **Remember each folder’s view** stores the last 128 customized folder paths with their view modes, sort order, icon sizes and column choices. Turning it off clears that store. Column widths are shared. **Remember recent folders** retains up to 30 paths. History, saved searches, per-folder views, tab restoration and the shelf are separate settings.
 
+## Tab groups
+
+Right-click a tab and choose **Add Tab to New Group…**. If you already have groups, choose **Add Tab to Group → New Group…** or **Move Tab to Group → New Group…**. Name the group and pick a color.
+
+To start from the file list, select up to 48 folders, right-click them and choose **Open in New Tab Group…**. Each folder opens in its own tab. The files stay where they are.
+
+- Drop another tab on the group name or choose **Add Tab to Group**. Click the name to fold or expand the group. The active folder stays visible. Type the group name in **⌘K** to jump to a member.
+- Right-click the group to add a tab, edit the name or color, ungroup its tabs or close them together. **Ungroup** leaves the tabs open.
+- **Pin Tab** puts a tab at the start of the strip, outside groups. **Close Other Tabs** and **Close Tabs to the Right** (or **Below**) skip pinned tabs. **Pin Folder** in the sidebar is a separate bookmark.
+- **Move Tab to Another Window** brings both panes and terminal sessions along. **Show Tabs Vertically** moves the strip into the sidebar. Use **Settings → Sidebar** to choose its position.
+
+Choose **Previous tabs** as the startup option to restore the first 48 tabs from the last active window, including their groups, pins and split layouts.
+
+![Studio group with a Photos and Shortlist split, a pinned Archive and a collapsed Production group](site/art/tab-groups.png)
+
 ## Split a tab
 
-Use **Split Right** or **Split Down** in the toolbar. Select a folder first to open it in the new pane. With two panes open, choose the other orientation to rearrange them, or click the active split button to keep only the active pane. The adjacent menu includes pane commands, swapping and comparison.
+**Join two open folders.** Leave one tab active, right-click a second and choose **New Split View with Current Tab**. The first folder stays on the left. To stack them, choose **Split View → Stack with Current Tab**. Click either name on a split tab to focus that folder. Each pane keeps its search, selection and navigation history. Right-click the split to swap sides, resize the panes equally or choose **Separate Tabs**. A tab with two panes must be separated before joining it with another tab.
+
+**Start from one folder.** Choose **New Split View** on the active tab to select an open tab or create a second view beside or below the first. The toolbar also offers **Split Right** and **Split Down**. Select a folder first to open it in the new pane. Click the active split button to keep the current pane, or to separate the two tabs if you joined them.
 
 The accent line identifies the active pane. The other pane keeps its selection in gray. Use **Sort and Columns** and **View Mode** above each list, or open **More Actions** in a narrow pane. When searching from Columns, Rove switches to a list for the results and restores Columns when you clear the search.
 
-Drag a tab to the **left, right, top or bottom edge** of the file list. The highlighted half shows where that view will open. The original tab stays in place. Drop on another tab to reorder instead. You can also right-click a tab and choose **Split Right** or **Split Below**.
+Drag a tab to the **left, right, top or bottom edge** of the file list. The highlighted half shows where that view will open. The original tab stays in place. Drop on another tab to reorder it. Dropping on a group member joins that group.
 
 ![Pane commands in a stacked split with Photos above Production](docs/images/pane-commands.png)
 
@@ -125,7 +144,7 @@ Press **⌃W**, release it and press a second key. The guide shows the commands 
 | + or > | Grow the active pane |
 | - or < | Shrink the active pane |
 | X / = | Swap panes or make them equal in size |
-| O | Keep the active pane and close the split |
+| O | Separate joined tabs, or keep the active pane of a single-tab split |
 
 Each tab holds up to two panes. **F5** copies the selection into the other pane and **F6** moves it. With one pane, **F5** opens Rename. While a transfer is running or a pane is zoomed, both cross-pane shortcuts are disabled.
 

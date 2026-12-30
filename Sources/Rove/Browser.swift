@@ -1434,6 +1434,9 @@ final class Page: Identifiable {
     nonisolated let id = UUID()
     var left: Pane
     var right: Pane?
+    var placement: TabPlacement?
+    var splitOrigin: SplitOrigin?
+    @ObservationIgnored var splitConsoles: [UUID: UUID] = [:]
     // Zoom belongs to the live tab, outside the persisted split layout.
     // External folder requests can activate a pane without using the menu.
     var zoomed = false
@@ -1454,8 +1457,10 @@ final class Page: Identifiable {
         if let right, right.root != left.root { return left.root.displayName + "  ·  " + right.root.displayName }
         return active.root.displayName
     }
-    init(_ root: URL, owner: Workspace, grid: Bool? = nil, mode: BrowserMode? = nil) {
-        let pane = Pane(root, grid: grid, mode: mode)
+    convenience init(_ root: URL, owner: Workspace, grid: Bool? = nil, mode: BrowserMode? = nil) {
+        self.init(pane: Pane(root, grid: grid, mode: mode), owner: owner)
+    }
+    init(pane: Pane, owner: Workspace) {
         left = pane
         active = pane
         pane.owner = owner

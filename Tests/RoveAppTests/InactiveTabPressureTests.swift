@@ -14,7 +14,12 @@ extension BrowserTests {
             defaults.set(recent, forKey: "recent")
         }
         old.start()
-        try await eventually { !old.loading && old.rows.count == 4 }
+        // Events from creating the fixture may arrive just after the initial
+        // listing. Leaving during a refresh intentionally drops the index.
+        // Establish a settled, cached listing before testing memory pressure.
+        try await eventually {
+            !old.loading && !old.treeChanged && !old.checkingChanges && old.rows.count == 4
+        }
         old.selection = [0]
         old.leave()
         XCTAssertNotNil(old.index.cachedNameSearch(root, query: "resume", hidden: old.hidden))

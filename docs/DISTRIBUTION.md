@@ -38,6 +38,8 @@ The script builds both CPU architectures, strips debug symbols, signs the bundle
 
 Use **--skip-build** to package an existing universal build. If you set a signing identity while the existing app is ad hoc signed, the packager stops before creating a signed disk image. Run the full build to sign the application too.
 
+Each installer volume includes its version and build number. Packaging uses a separate temporary mount so an older installer can stay open. Finder uses the versioned volume name to resolve the background on the correct disk.
+
 The custom installer artwork is drawn by [a Swift program](../script/installer_background.swift). Two hash-pinned tools, [ds-store](https://ds-store.readthedocs.io/en/latest/) and [mac-alias](https://pypi.org/project/mac-alias/), write Finder window metadata into the staging volume. The tools are installed into a temporary build directory and are never bundled in Rove. The layout requires Python 3 and pip. A plain image also works.
 
 ~~~sh

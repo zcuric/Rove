@@ -130,6 +130,9 @@ struct Shell: View {
         .sheet(item: $w.dialog, onDismiss: { w.pane.focus() }) { mode in
             DialogView(w: w, mode: mode)
         }
+        .sheet(item: $w.groupEditor, onDismiss: { w.pane.focus() }) { edit in
+            TabGroupEditor(w: w, edit: edit)
+        }
         .alert(
             "Rove couldn’t complete the action",
             isPresented: Binding(get: { w.error != nil }, set: { if !$0 { w.error = nil } })
@@ -249,7 +252,9 @@ struct Browser: View {
                     ProgressView().controlSize(.small)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-        }.background(Color.canvas, ignoresSafeAreaEdges: []).onAppear { p.start() }.onDisappear { p.leave() }
+        }.background(Color.canvas, ignoresSafeAreaEdges: [])
+            .onAppear { if p.owner === w { p.start() } }
+            .onDisappear { if p.owner === w { p.leave() } }
     }
 }
 

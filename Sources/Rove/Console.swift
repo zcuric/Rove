@@ -27,7 +27,7 @@ private struct SessionSurface: NSViewRepresentable {
                 }
             }
             guard selected !== active || active?.started == false else { return }
-            if let selected, selected !== active {
+            if let selected, selected !== active, selected.view.superview === self {
                 selected.view.setSurfaceVisible(false)
                 selected.view.isHidden = true
             }

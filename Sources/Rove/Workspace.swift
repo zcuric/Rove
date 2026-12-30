@@ -80,6 +80,7 @@ final class Workspace {
     }
 
     var dialog: Dialog?
+    var groupEditor: TabGroupEdit?
     var dialogSelection: [Entry] = []
     var target: URL = home
     var error: String?
@@ -137,6 +138,7 @@ final class Workspace {
         }
         if tabs.isEmpty { tabs.append(Page(opening.first ?? home, owner: self)) }
         currentID = tabs[min(max(0, defaults.integer(forKey: "tab")), tabs.count - 1)].id
+        if tabs.contains(where: { $0.placement != nil }) { normalizeTabOrder() }
         for folder in opening { showFolder(folder) }
         record(pane.root)
         shelfVisible = !shelf.isEmpty
@@ -158,6 +160,7 @@ final class Workspace {
         gallery = nil
         reader = nil
         assistant = nil
+        groupEditor = nil
         dialog = nil
         dialogSelection = []
         noticeTimer?.cancel()
@@ -226,6 +229,7 @@ final class Workspace {
         guard tabs.contains(where: { $0 === tab }) else { return }
         endPaletteForNavigation()
         paneGuide = false
+        if let group = tab.group, group.collapsed { toggleGroup(group.id) }
         currentID = tab.id
         record(pane.root)
         pane.focus()
@@ -234,49 +238,71 @@ final class Workspace {
         let i = tabs.firstIndex { $0.id == page.id } ?? 0
         switchTab(tabs[(i + offset + tabs.count) % tabs.count])
     }
+    /// A browser must always have a current tab, even while AppKit is
+    /// handling nested events for a menu, a sheet or window teardown.
+    func replaceTabs(_ order: [Page]) {
+        guard !order.isEmpty else { return }
+        tabs = order
+    }
     func newTab(_ url: URL? = nil) {
         let tab = Page(url ?? pane.root, owner: self, mode: pane.mode)
-        tabs.append(tab)
+        if let group = page.group, let index = tabs.firstIndex(where: { $0.id == currentID }) {
+            tab.placement = .group(group)
+            insertTab(tab, near: index + 1)
+        } else {
+            tabs.append(tab)
+        }
         switchTab(tab)
     }
     func close(_ tab: Page) {
-        guard tabs.contains(where: { $0 === tab }) else { return }
-        guard tabs.count > 1 else {
+        closeTabs(.one(tab))
+    }
+    func closeOthers(_ tab: Page) {
+        closeTabs(.others(tab))
+    }
+
+    func closeTabs(_ scope: TabCloseScope) {
+        let open = tabs
+        let closing = scope.resolve(in: open)
+        guard !closing.isEmpty else { return }
+        guard closing.count < open.count else {
             window?.performClose(nil)
             return
         }
-        // A terminal confirmation can run a nested event loop.
-        guard confirmEnd(tab.sessions), tabs.count > 1, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
-        for session in tab.sessions { session.terminate() }
-        let active = tab.id == page.id
-        closed.append(TabState(tab))
-        if closed.count > 16 { closed.removeFirst() }
-        tabs.remove(at: i)
-        if active { switchTab(tabs[min(i, tabs.count - 1)]) }
-    }
-    func closeOthers(_ tab: Page) {
-        guard tabs.count > 1, tabs.contains(where: { $0 === tab }) else { return }
-        let open = tabs
-        let others = open.filter { $0 !== tab }
-        let sessions = others.flatMap(\.sessions)
-        guard confirmEnd(sessions), tabs.elementsEqual(open, by: { $0 === $1 }) else { return }
+        // A terminal confirmation can run a nested event loop. Re-resolve
+        // membership and sessions before ending any of the user's processes.
+        let sessions = closing.flatMap(\.sessions)
+        guard confirmEnd(sessions), tabs.elementsEqual(open, by: { $0 === $1 }),
+            scope.resolve(in: tabs).elementsEqual(closing, by: { $0 === $1 }),
+            closing.flatMap(\.sessions).elementsEqual(sessions, by: { $0 === $1 })
+        else { return }
+        let removing = Set(closing.map(\.id))
+        let previous = page
+        let position = open.firstIndex(where: { $0 === previous }) ?? 0
         for session in sessions { session.terminate() }
-        closed.append(contentsOf: others.map(TabState.init))
+        closed.append(contentsOf: closing.map(TabState.init))
         closed = Array(closed.suffix(16))
-        tabs = [tab]
-        switchTab(tab)
+        tabs = open.filter { !removing.contains($0.id) }
+        if case .others(let keep) = scope {
+            switchTab(keep)
+        } else if removing.contains(previous.id) {
+            switchTab(open[position...].first { !removing.contains($0.id) } ?? tabs[tabs.count - 1])
+        }
     }
     func duplicate(_ tab: Page) {
         guard let index = tabs.firstIndex(where: { $0 === tab }),
             let copy = TabState(tab).restore(in: self)
         else { return }
-        tabs.insert(copy, at: index + 1)
+        // A duplicate is a new, closable tab even if its source was pinned.
+        if copy.isPinned { copy.placement = nil }
+        copy.splitOrigin = nil
+        insertTab(copy, near: index + 1)
         switchTab(copy)
     }
     func reopen() {
         while let last = closed.popLast() {
             if let tab = last.restore(in: self) {
-                tabs.append(tab)
+                insertTab(tab, near: tabs.count)
                 switchTab(tab)
                 return
             }
@@ -294,8 +320,18 @@ final class Workspace {
 
     func moveTab(_ tab: Page, to index: Int) {
         guard let old = tabs.firstIndex(where: { $0 === tab }), index != old else { return }
-        tabs.remove(at: old)
-        tabs.insert(tab, at: max(0, min(index, tabs.count)))
+        let pinned = tabs.prefix(while: \.isPinned).count
+        let destination = tab.isPinned ? min(pinned - 1, max(0, index)) : min(tabs.count - 1, max(pinned, index))
+        guard destination != old else { return }
+        // Dropping on a group member joins the group. Dropping outside
+        // leaves it. A reorder must not create two runs with the same id.
+        let placement = tabs[destination].placement
+        var updated = tabs
+        updated.remove(at: old)
+        tab.placement = placement
+        updated.insert(tab, at: destination)
+        replaceTabs(updated)
+        if let group = tab.group, group.collapsed { toggleGroup(group.id) }
     }
     func split(_ url: URL? = nil, stacked: Bool? = nil) {
         let tab = page
@@ -311,6 +347,9 @@ final class Workspace {
             if let stacked, tab.stacked != stacked {
                 tab.stacked = stacked
                 tab.ratio = 0.5
+            } else if !wasZoomed && tab.splitOrigin != nil {
+                separateTabs(tab)
+                return
             } else if !wasZoomed {
                 if pane === right { tab.left = right }
                 tab.right = nil
@@ -338,6 +377,7 @@ final class Workspace {
         let first = tab.left
         tab.left = second
         tab.right = first
+        tab.splitOrigin?.onLeft.toggle()
         tab.ratio = 1 - tab.ratio
         pane.focus()
     }

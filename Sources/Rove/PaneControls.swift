@@ -179,7 +179,7 @@ struct PaneGuide: View {
                     }
                     HStack {
                         action(.zoom, w.label(.zoomPane), Action.zoomPane.symbol)
-                        action(.only, "Keep This Pane", "rectangle")
+                        action(.only, w.page.splitOrigin == nil ? "Keep This Pane" : "Separate Tabs", "rectangle")
                     }
                 } else {
                     let p = w.pane
