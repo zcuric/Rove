@@ -112,17 +112,13 @@ struct TabStrip: View {
             let (normal, wide, total, selected) = layout(available)
             HStack(spacing: 4) {
                 if total <= available {
-                    GlassGroup {
-                        HStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
-                            .frame(width: total, height: 42)
-                    }
+                    HStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
+                        .frame(width: total, height: 42)
                 } else {
                     ScrollViewReader { reader in
                         ScrollView(.horizontal) {
-                            GlassGroup {
-                                LazyHStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
-                                    .frame(height: 42)
-                            }
+                            LazyHStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
+                                .frame(height: 42)
                         }
                         .frame(width: available, height: 42)
                         .clipped()

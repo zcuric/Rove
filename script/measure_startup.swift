@@ -1,4 +1,5 @@
 // Run with swift script/measure_startup.swift [--repeat N] [--reopen N] [--tabs N] [--vertical] [app paths...]
+// Add --check-tab-targets with --tabs 48 to check the last two tabs and their close buttons after timing.
 // Measures a new process through a populated, accessible list, including launch
 // and layout. Each copy has a private defaults domain and the same small folder.
 // Reopening is timed separately and must reuse the process. No keystrokes or
@@ -8,6 +9,7 @@ import AppKit
 enum Failure: Error {
     case usage, access, invalidBundle, processExited, noPopulatedList, noClose, newProcess, quitTimeout
     case wrongRows, selectedTabNotVisible
+    case tabTargetNotReachable(String)
 }
 
 func read(_ node: AXUIElement, _ attribute: String) -> CFTypeRef? {
@@ -56,7 +58,10 @@ func pause(_ ms: Int) async throws { try await Task.sleep(nanoseconds: UInt64(ms
 
 // Run after the timed portion. A restored folder can be correct even if the
 // strip has scrolled to the first tab and left its selection offscreen.
-func selectedTabIsVisible(in window: AXUIElement, app: AXUIElement, vertical: Bool) -> Bool {
+func tabTargetIsVisible(
+    in window: AXUIElement, app: AXUIElement, vertical: Bool, folder: String = "Sample", selected: Bool = true,
+    closeTitle: String? = nil, checkEdges: Bool = false
+) -> Bool {
     func rect(_ view: AXUIElement) -> CGRect? {
         var r = CGRect.zero
         guard let p = read(view, kAXPositionAttribute), let s = read(view, kAXSizeAttribute),
@@ -72,25 +77,34 @@ func selectedTabIsVisible(in window: AXUIElement, app: AXUIElement, vertical: Bo
         let role = read(view, kAXRoleAttribute) as? String
         if role == kAXTableRole || role == kAXOutlineRole { return false }
         if role == kAXButtonRole {
-            guard read(view, kAXSelectedAttribute) as? Bool == true,
-                (read(view, kAXHelpAttribute) as? String)?.hasSuffix("/Sample") == true,
-                let tab = rect(view), bounds.contains(tab)
-            else { return false }
-            guard vertical ? tab.minX < bounds.minX + 200 : tab.minY < bounds.minY + 52 else { return false }
-            // The window can contain a tab that is clipped by a nested scroll
-            // view. Verify a hit in the middle actually reaches that button.
-            var result: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(tab.midX), Float(tab.midY), &result) == .success
-            else { return false }
-            for _ in 0..<6 {
-                guard let hit = result else { return false }
-                if CFEqual(hit, view) { return true }
-                guard let parent = read(hit, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else {
-                    return false
-                }
-                result = (parent as! AXUIElement)
+            if let closeTitle {
+                guard
+                    read(view, kAXTitleAttribute) as? String == closeTitle
+                        || read(view, kAXDescriptionAttribute) as? String == closeTitle
+                else { return false }
+            } else {
+                guard (read(view, kAXSelectedAttribute) as? Bool == true) == selected,
+                    (read(view, kAXHelpAttribute) as? String)?.hasSuffix("/" + folder) == true
+                else { return false }
             }
-            return false
+            guard let tab = rect(view), bounds.contains(tab) else { return false }
+            guard vertical ? tab.minX < bounds.minX + 200 : tab.minY < bounds.minY + 52 else { return false }
+            // A nested scroll view or a glass container can cover a visible button.
+            let points = checkEdges ? [tab.minY + 3, tab.midY, tab.maxY - 3] : [tab.midY]
+            return points.allSatisfy { y in
+                var result: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(app, Float(tab.midX), Float(y), &result) == .success
+                else { return false }
+                for _ in 0..<6 {
+                    guard let hit = result else { return false }
+                    if CFEqual(hit, view) { return true }
+                    guard let parent = read(hit, kAXParentAttribute),
+                        CFGetTypeID(parent) == AXUIElementGetTypeID()
+                    else { return false }
+                    result = (parent as! AXUIElement)
+                }
+                return false
+            }
         }
         return children(view).contains { find($0, depth: depth + 1) }
     }
@@ -143,7 +157,7 @@ final class Sample {
         guard sign.terminationStatus == 0 else { throw Failure.invalidBundle }
     }
 
-    func measure(index: Int, sample: Int, reopen: Int) async throws {
+    func measure(index: Int, sample: Int, reopen: Int, checkTargets: Bool) async throws {
         UserDefaults.standard.setPersistentDomain(
             [
                 "tabs": tabs, "tab": tabs.count - 1, "startup": "Previous tabs", "browserMode": "list",
@@ -201,8 +215,23 @@ final class Sample {
                         else { throw Failure.wrongRows }
                         if tabs.count > 1 {
                             try await pause(120)
-                            guard selectedTabIsVisible(in: win, app: app, vertical: vertical) else {
+                            guard tabTargetIsVisible(in: win, app: app, vertical: vertical) else {
                                 throw Failure.selectedTabNotVisible
+                            }
+                            if checkTargets {
+                                for index in tabs.indices.suffix(2) {
+                                    let folder = URL(fileURLWithPath: tabs[index]).lastPathComponent
+                                    let close = "Close Tab \(index + 1), \(folder)"
+                                    guard
+                                        tabTargetIsVisible(
+                                            in: win, app: app, vertical: vertical, folder: folder,
+                                            selected: index == tabs.count - 1, checkEdges: true)
+                                    else { throw Failure.tabTargetNotReachable(folder) }
+                                    guard
+                                        tabTargetIsVisible(
+                                            in: win, app: app, vertical: vertical, closeTitle: close, checkEdges: true)
+                                    else { throw Failure.tabTargetNotReachable(close) }
+                                }
                             }
                         }
                         let times = String(format: "%.2f,%.2f", windowTime - begin, end - begin)
@@ -266,7 +295,9 @@ final class Sample {
     let count = try option("--tabs", 1)
     guard trials > 0, (1...48).contains(count) else { throw Failure.usage }
     let vertical = args.contains("--vertical")
-    args.removeAll { $0 == "--vertical" }
+    let checkTargets = args.contains("--check-tab-targets")
+    guard !checkTargets || count >= 2 else { throw Failure.usage }
+    args.removeAll { $0 == "--vertical" || $0 == "--check-tab-targets" }
     let reopen = try option("--reopen", 0)
     guard !args.contains(where: { $0.hasPrefix("--") }) else { throw Failure.usage }
     if args.isEmpty { args = ["dist/Rove.app"] }
@@ -284,7 +315,7 @@ final class Sample {
     for trial in 0..<trials {
         for position in copies.indices {
             let i = (position + trial) % copies.count
-            try await copies[i].measure(index: i, sample: trial + 1, reopen: reopen)
+            try await copies[i].measure(index: i, sample: trial + 1, reopen: reopen, checkTargets: checkTargets)
         }
     }
 }

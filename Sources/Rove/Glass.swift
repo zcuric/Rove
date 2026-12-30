@@ -21,18 +21,6 @@ struct WindowBackdrop: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-struct GlassGroup<Content: View>: View {
-    @Environment(\.roveGlass) private var enabled
-    @ViewBuilder let content: () -> Content
-    var body: some View {
-        if #available(macOS 26, *), enabled {
-            GlassEffectContainer(spacing: 3) { content() }
-        } else {
-            content()
-        }
-    }
-}
-
 /// Glass stays on the navigation and control surfaces. Reused file cells,
 /// large previews and terminal frames are opaque, even while scrolling.
 private struct NavigationSurface: ViewModifier {
@@ -53,9 +41,9 @@ private struct NavigationSurface: ViewModifier {
     }
 }
 
-/// Put the material on the finished tab so the container always draws
-/// the icon, label and close button above the blur. The sidebar itself is
-/// already glass, so vertical tabs use a plain selection there.
+/// Only the selected tab uses glass. A GlassEffectContainer around the
+/// scroll view can hide neighboring tabs and close buttons from macOS
+/// hit testing. The sidebar already has glass, so keep its selection plain.
 struct TabSurface: ViewModifier {
     @Environment(\.roveGlass) private var glass
     let selected: Bool
