@@ -462,6 +462,7 @@ func matches(_ title: String, _ expected: String) -> Bool {
     c.height = Int(window.frame.height) * 2
     c.showsCursor = false
     c.ignoreShadowsSingleWindow = true
+    c.scalesToFit = true
     let img = try await SCScreenshotManager.captureImage(
         contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: c)
     guard let region = img.cropping(to: CGRect(x: 0, y: 0, width: img.width * 11 / 20, height: img.height / 3)) else {
