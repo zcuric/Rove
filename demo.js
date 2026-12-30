@@ -1,0 +1,384 @@
+// An in-memory model shared by the sample panes. No file pickers, storage or network APIs.
+(() => {
+  'use strict';
+  const $ = sel => document.querySelector(sel);
+  const sandbox = $('[data-sandbox]');
+  const search = $('#query');
+  const dialog = $('.demo-preview');
+  const buttons = $('.folders');
+  const panes = $('.demo-panes');
+  const shelf = $('.demo-shelf');
+  const inspector = $('.sample-inspector');
+  const actions = $('#file-actions');
+  const info = $('#demo-info');
+  const folderNames = ['Trip to Vis', 'Shortlist', 'Notes', 'Exports'];
+  const files = {
+    glow: ['Afterglow.jpg', 'JPEG image', '1.8 MB', '17 Jun', 'postcard.jpg', 'A white sailboat crossing a bay as the sun sets.'],
+    bay: ['Bay panorama.jpg', 'JPEG image', '3.2 MB', '17 Jun', 'vis.jpg', 'Sunset over Vis, with the town on the left and a sailboat in the bay.'],
+    field: ['Field notes.md', 'Markdown', '129 B', '17 Jun', '<h3>Field notes</h3><h4>Island of Vis</h4><p>The last ferry left a ribbon of light across the bay. By dusk the water was still again.</p>'],
+    route: ['Itinerary.csv', 'CSV document', '48 B', '16 Jun', '<table><thead><tr><th>Time</th><th>Place</th></tr></thead><tbody><tr><td>08:00</td><td>Split</td></tr><tr><td>10:30</td><td>Vis</td></tr><tr><td>18:15</td><td>Komiža</td></tr></tbody></table>'],
+    packing: ['Packing list.txt', 'Plain text', '55 B', '15 Jun', '<h4>For the ferry</h4><pre>Tickets\nCamera\nNotebook\nWindbreaker</pre>'],
+    tide: ['Tide log.csv', 'CSV document', '57 B', '16 Jun', '<table><thead><tr><th>Time</th><th>Depth</th></tr></thead><tbody><tr><td>07:35</td><td>1.3 m</td></tr><tr><td>14:42</td><td>1.1 m</td></tr><tr><td>19:15</td><td>1.3 m</td></tr></tbody></table>'],
+    edit: ['Cover ideas.md', 'Markdown', '78 B', '18 Jun', '<h3>Cover ideas</h3><p>Choose the wide view for the book jacket. Save the sailboat for the postcard.</p>'],
+    print: ['Print run.txt', 'Plain text', '48 B', '19 Jun', '<h4>Postcards</h4><pre>50 copies\n10 × 15 cm\nUncoated stock</pre>'],
+    hidden: ['.location.json', 'JSON document', '45 B', '17 Jun', '<pre>{\n  "island": "Vis",\n  "country": "Croatia"\n}</pre>'],
+    coast: ['Vis cover.jpg', 'JPEG image', '2.4 MB', '19 Jun', 'rove-coast.jpg', 'A little white bird with a folder for a wing, flying over the bay at sunset.']
+  };
+  const makePane = id => ({ id, selected: null, query: '', previous: null, ascending: true });
+  const icon = id => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';
+  const picture = key => !!files[key][5];
+  const photo = (key, alt) => '<img draggable="false" alt="' + alt + '" src="art/' + files[key][4] + '">';
+  function glyph(key) {
+    if (picture(key)) return photo(key, '');
+    const ext = files[key][0].split('.').pop();
+    return '<span class="sample-icon ' + ext + '" aria-hidden="true">' +
+           ({md:'M↓',csv:'▦',txt:'≡',json:'{}'})[ext] + '</span>';
+  }
+  function contents(key) {
+    return picture(key) ? photo(key, files[key][5]) : '<article>' + files[key][4] + '</article>';
+  }
+  let directories, browser, active, stack, history, showHidden, dragging, copied, hovering, previousInfo;
+  const current = () => browser[active];
+  function matches(key, value) {
+    const name = files[key][0].toLowerCase();
+    return value.toLowerCase().trim().split(/\s+/).every(word => {
+      let i = 0;
+      for (const letter of word) {
+        i = name.indexOf(letter, i);
+        if (i < 0) return false;
+        i++;
+      }
+      return true;
+    });
+  }
+  function list(pane) {
+    return directories[pane.id].filter(k => (showHidden || !files[k][0].startsWith('.')) && matches(k, pane.query))
+      .sort((a,b) => files[a][0].localeCompare(files[b][0], 'en') * (pane.ascending ? 1 : -1));
+  }
+  function button(action, label, title, opts = '') {
+    return '<button type="button" data-do="' + action + '" title="' + title + '" ' + opts + '>' + label + '</button>';
+  }
+  function paneView(pane, index) {
+    const keys = list(pane);
+    if (!keys.includes(pane.selected)) pane.selected = keys[0] || null;
+    const name = folderNames[pane.id];
+    const row = k => {
+      const [filename, , size, date] = files[k];
+      return '<div class="sample-file" id="row-' + index + '-' + k + '" data-file="' + k +
+        '" role="option" aria-selected="' + (pane.selected === k) + '" draggable="true">' +
+        '<span class="fname">' + glyph(k) + '<span>' + filename + '</span></span>' +
+        '<span class="date">' + date + '</span><span class="size">' + size + '</span></div>';
+    };
+    return '<section class="sample-pane ' + (active === index ? 'active' : '') + '" data-pane="' + index + '" aria-label="' + name + '">' +
+      '<div class="sample-path">' + button('focus', icon('folder') + name, 'Focus ' + name) +
+      (pane.query ? button('clear', 'Clear search', 'Clear search in ' + name) : '') + '</div>' +
+      '<div class="sample-cols">' + button('sort', 'Name ' + (pane.ascending ? '↑' : '↓'), 'Reverse the name order in ' + name) +
+      '<span class="date">Modified</span><span class="size">Size</span></div>' +
+      '<div role="listbox" aria-label="Files in ' + name + '" tabindex="0"' +
+      (pane.selected ? ' aria-activedescendant="row-' + index + '-' + pane.selected + '"' : '') + '>' +
+      (keys.length ? keys.map(row).join('') : '<p class="no-files">' +
+        (pane.query ? 'No matches' : 'Copy a file here') + '</p>') + '</div></section>';
+  }
+  function focusList() {
+    const box = $('.sample-pane.active [role=listbox]');
+    box.focus({preventScroll:true});
+    const selected = box.querySelector('[aria-selected=true]');
+    if (!selected) return;
+    if (selected.offsetTop < box.scrollTop) box.scrollTop = selected.offsetTop;
+    if (selected.offsetTop + selected.offsetHeight > box.scrollTop + box.clientHeight) {
+      box.scrollTop = selected.offsetTop + selected.offsetHeight - box.clientHeight;
+    }
+  }
+  function redraw(message = '', focus = true) {
+    const offsets = Array.from(panes.querySelectorAll('[role=listbox]'), node => node.scrollTop);
+    const split = browser.length === 2;
+    const pane = current();
+    sandbox.classList.toggle('is-split', split);
+    panes.innerHTML = browser.map(paneView).join('');
+    panes.querySelectorAll('[role=listbox]').forEach((box, i) => { box.scrollTop = offsets[i] || 0; });
+    const k = pane.selected;
+    const name = folderNames[pane.id];
+    const title = split ? folderNames[browser[0].id] + ' · ' + folderNames[browser[1].id] : name;
+    $('#demo-title').innerHTML = icon('folder') + title;
+    if (search.value !== pane.query) search.value = pane.query;
+    search.placeholder = 'Search ' + name;
+    search.setAttribute('aria-label', 'Search ' + name);
+    buttons.innerHTML = '<strong>Favorites</strong>' + folderNames.map((f,i) =>
+      button('folder', icon('folder') + f, 'Open ' + f, 'data-folder="' + i + '" aria-pressed="' + (pane.id === i) + '"')).join('');
+    $('#preview').disabled = !k;
+    $('#shelf-demo').disabled = !k;
+    const add = k && stack.includes(k) ? 'Remove selection from shelf' : 'Add selection to shelf';
+    $('#shelf-demo').setAttribute('aria-pressed', String(!!k && stack.includes(k)));
+    $('#shelf-demo').setAttribute('aria-label', add);
+    $('#shelf-demo').title = add;
+    $('#split-demo').setAttribute('aria-pressed', String(split));
+    const splitLabel = split ? 'Keep the active pane' : 'Split into two panes';
+    $('#split-demo').setAttribute('aria-label', splitLabel);
+    $('#split-demo').title = splitLabel;
+    inspector.innerHTML = k && !split ? '<button data-do="preview" title="Enlarge preview" aria-label="Preview ' +
+      files[k][0] + '">' + contents(k) + '</button><strong>' + files[k][0] + '</strong><span>' +
+      files[k][1] + ' · ' + files[k][2] + '</span>' : '';
+    inspector.hidden = split || !k;
+    shelf.hidden = stack.length === 0;
+    shelf.innerHTML = icon('shelf') + '<div>' + stack.map(key => button('remove', glyph(key) + files[key][0] +
+      icon('close'), 'Remove ' + files[key][0] + ' from shelf', 'data-remove="' + key + '"')).join('') +
+      '</div>' + button('place', 'Copy here', 'Copy shelf items to ' + name);
+    const count = list(pane).length;
+    const status = copied ? files[copied][0] + ' ready to copy' :
+      count + (count === 1 ? ' file' : ' files') + (k ? ' · ' + files[k][0] : '');
+    info.textContent = message || status;
+    const destination = split ? folderNames[browser[1-active].id] : 'Shortlist';
+    const paste = copied ? button('paste', 'Paste here', 'Paste ' + files[copied][0] + ' in ' + name) :
+      split ? '' : button('collect', 'Copy', 'Copy the selected sample within this demo', k ? '' : 'disabled');
+    actions.innerHTML = (history.length ? button('undo', icon('restore') + 'Undo', 'Undo last copy') : '') + paste +
+      button('hidden', (showHidden ? 'Hide' : 'Show') + ' hidden', 'Toggle hidden files', 'aria-pressed="' + showHidden + '"') +
+      (split ? button('copy', 'Copy to ' + destination, 'Copy selected file to ' + destination, k ? '' : 'disabled') :
+        button('split', icon('split') + 'Split', 'Open a second pane'));
+    if (focus && dialog.hidden) focusList();
+    if (!dialog.hidden) setPreview();
+  }
+  function filter(value, focus = false) {
+    const pane = current();
+    if (value && !pane.query) pane.previous = pane.selected;
+    if (!value && pane.query) pane.selected = pane.previous;
+    pane.query = value;
+    redraw('', focus);
+  }
+  function move(delta) {
+    const pane = current();
+    const keys = list(pane);
+    const pos = keys.indexOf(pane.selected);
+    pane.selected = keys[Math.max(0, Math.min(pos + delta, keys.length - 1))];
+    redraw();
+  }
+  function toggleSplit() {
+    browser = browser.length === 2 ? [current()] : [current(), makePane(current().id === 1 ? 0 : 1)];
+    active = 0;
+    redraw();
+  }
+  // Only a sample key is held here. Browser and system clipboards are untouched.
+  function collect() {
+    if (!current().selected) return;
+    copied = current().selected;
+    redraw('Choose a folder, then Paste here');
+  }
+  function paste() {
+    if (!copied) return;
+    const key = copied;
+    copied = null;
+    copy([key], current());
+  }
+  function copy(keys, destination) {
+    const dir = directories[destination.id];
+    const added = keys.filter(k => k && !dir.includes(k));
+    if (!added.length) { redraw('Already in ' + folderNames[destination.id]); return; }
+    history.push({id:destination.id, added});
+    dir.push(...added);
+    destination.query = '';
+    destination.selected = added[0];
+    redraw('Copied ' + (added.length === 1 ? files[added[0]][0] : added.length + ' files') + ' to ' + folderNames[destination.id]);
+  }
+  function undo() {
+    if (!history.length) return;
+    const {id, added} = history.pop();
+    directories[id] = directories[id].filter(k => !added.includes(k));
+    redraw('Undid last copy');
+  }
+  function stash(k) {
+    if (!k) return;
+    stack = stack.includes(k) ? stack.filter(id => id !== k) : [...stack,k];
+    redraw();
+  }
+  function setPreview() {
+    const k = current().selected;
+    if (!k) { closePreview(); return; }
+    const position = list(current()).indexOf(k);
+    const count = list(current()).length;
+    dialog.innerHTML = '<div class="preview-head">' +
+      button('close', icon('close'), 'Close preview', 'aria-label="Close preview"') +
+      '<strong>' + files[k][0] + '</strong><span>' + (position + 1) + ' of ' + count + '</span></div>' +
+      '<div class="sample-presentation">' + contents(k) + '</div><div class="preview-nav">' +
+      button('prev', '← Previous', 'Previous file', position ? '' : 'disabled') +
+      button('next', 'Next →', 'Next file', position < count-1 ? '' : 'disabled') + '</div>';
+    dialog.focus({preventScroll:true});
+  }
+  function togglePreview() {
+    if (!dialog.hidden) { closePreview(); return; }
+    if (!current().selected) return;
+    dialog.hidden = false;
+    [...sandbox.children].forEach(node => { if (node !== dialog) node.inert = true; });
+    setPreview();
+  }
+  function closePreview() {
+    dialog.hidden = true;
+    dialog.replaceChildren();
+    [...sandbox.children].forEach(node => { node.inert = false; });
+    focusList();
+  }
+  function reset(focus) {
+    if (!dialog.hidden) closePreview();
+    directories = [['glow','field','bay','route','packing','tide','hidden'], ['edit'], ['edit','print','field'], ['coast']];
+    browser = [makePane(0)];
+    active = 0;
+    showHidden = false;
+    stack = [];
+    history = [];
+    copied = null;
+    hovering = null;
+    dragging = null;
+    redraw('', focus);
+  }
+  function visit(index, id) {
+    active = index;
+    if (id !== current().id) browser[active] = makePane(id);
+    redraw();
+  }
+  sandbox.addEventListener('click', event => {
+    const node = event.target;
+    const pane = node.closest('[data-pane]');
+    if (pane) active = Number(pane.dataset.pane);
+    const file = node.closest('[data-file]');
+    if (file) {
+      // Keep clicks on a row stable while the pane redraws.
+      const wasSelected = current().selected === file.dataset.file;
+      current().selected = file.dataset.file;
+      redraw();
+      if (event.detail === 2 && wasSelected) togglePreview();
+      return;
+    }
+    const b = node.closest('button');
+    if (!b) {
+      if (pane) redraw();
+      return;
+    }
+    switch (b.dataset.do || b.id) {
+      case 'preview': togglePreview(); break;
+      case 'focus': redraw(); break;
+      case 'close': closePreview(); break;
+      case 'prev': move(-1); break;
+      case 'next': move(1); break;
+      case 'split':
+      case 'split-demo': toggleSplit(); break;
+      case 'shelf-demo': stash(current().selected); break;
+      case 'remove': stash(b.dataset.remove); break;
+      case 'place': copy(stack, current()); break;
+      case 'copy': copy([current().selected], browser[1-active]); break;
+      case 'collect': collect(); break;
+      case 'paste': paste(); break;
+      case 'undo': undo(); break;
+      case 'folder': visit(active, Number(b.dataset.folder)); break;
+      case 'hidden': showHidden = !showHidden; redraw(); break;
+      case 'sort': current().ascending = !current().ascending; redraw(); break;
+      case 'clear': filter('', true); break;
+    }
+  });
+  // Keep the text field stable through filters, including IME composition.
+  search.addEventListener('input', () => filter(search.value));
+  $('[data-query]').addEventListener('click', event => {
+    if (!dialog.hidden) closePreview();
+    // The guided example always starts in the folder containing Field notes.
+    if (current().id !== 0) {
+      const trip = browser.findIndex(pane => pane.id === 0);
+      if (trip === -1) browser[active] = makePane(0);
+      else active = trip;
+    }
+    filter(event.currentTarget.dataset.query);
+    search.focus({preventScroll:true});
+    search.select();
+    sandbox.scrollIntoView({block:'nearest'});
+  });
+  $('#restart').addEventListener('click', () => reset(true));
+  panes.addEventListener('focusin', event => {
+    const pane = event.target.closest('[data-pane]');
+    if (pane && event.target.matches('[role=listbox]') && active !== Number(pane.dataset.pane)) {
+      active = Number(pane.dataset.pane);
+      redraw();
+    }
+  });
+  sandbox.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented) return;
+    const key = event.key;
+    const editing = event.target === search;
+    const withCommand = event.metaKey || event.ctrlKey;
+    const inList = event.target.matches('[role=listbox]');
+    const preview = !dialog.hidden;
+    if (preview) {
+      if (key === 'Escape' || key === ' ' && event.target === dialog) closePreview();
+      else if (['ArrowDown', 'ArrowRight'].includes(key)) move(1);
+      else if (['ArrowUp', 'ArrowLeft'].includes(key)) move(-1);
+      else return;
+    } else if (key === 'Escape' && (editing || current().query)) {
+      filter('', true);
+    } else if ((inList || editing) && (key === 'ArrowDown' || key === 'ArrowUp')) {
+      if (editing) focusList();
+      else move(key === 'ArrowDown' ? 1 : -1);
+    } else if (editing && key === 'Enter') {
+      focusList();
+    } else if (withCommand && event.shiftKey && (key === '.' || key === '>')) {
+      showHidden = !showHidden; redraw();
+    } else if (withCommand && key === '\\') {
+      toggleSplit();
+    } else if (inList && (key === ' ' || key === 'Enter')) {
+      togglePreview();
+    } else if (inList && key === 'F5' && browser.length === 2) {
+      if (current().selected) copy([current().selected], browser[1-active]);
+    } else if (inList && withCommand && !event.altKey && !event.shiftKey && key.toLowerCase() === 'c') {
+      collect();
+    } else if (inList && withCommand && !event.altKey && !event.shiftKey && copied && key.toLowerCase() === 'v') {
+      paste();
+    } else if (inList && key === 'Escape' && copied) {
+      copied = null; redraw();
+    } else if (inList && withCommand && key.toLowerCase() === 'z') {
+      undo();
+    } else if (inList && key.length === 1 && !withCommand && !event.altKey) {
+      search.focus({preventScroll:true});
+      filter(current().query + key);
+    } else return;
+    event.preventDefault();
+  });
+  // A drag is valid only if it originated from one of our sample rows. External
+  // files and dataTransfer payloads never enter the model.
+  panes.addEventListener('dragstart', event => {
+    const file = event.target.closest('[data-file]');
+    if (!file) return;
+    dragging = file.dataset.file;
+    event.dataTransfer.effectAllowed = 'copy';
+    event.dataTransfer.setData('text/plain', files[dragging][0]);
+  });
+  function clearHighlight() {
+    if (!hovering) return;
+    hovering.classList.remove('drop-here');
+    hovering = null;
+    info.textContent = previousInfo;
+  }
+  const dropTarget = event => event.target.closest('[data-pane],[data-folder]');
+  sandbox.addEventListener('dragover', event => {
+    event.preventDefault();
+    const target = dropTarget(event);
+    if (!dragging || !target) { clearHighlight(); event.dataTransfer.dropEffect = 'none'; return; }
+    event.dataTransfer.dropEffect = 'copy';
+    if (target === hovering) return;
+    clearHighlight();
+    const id = target.hasAttribute('data-pane') ? browser[Number(target.dataset.pane)].id : Number(target.dataset.folder);
+    hovering = target;
+    hovering.classList.add('drop-here');
+    previousInfo = info.textContent;
+    info.textContent = (directories[id].includes(dragging) ? 'Already in ' : 'Copy to ') + folderNames[id];
+  });
+  sandbox.addEventListener('dragleave', event => {
+    if (!hovering?.contains(event.relatedTarget)) clearHighlight();
+  });
+  sandbox.addEventListener('dragend', () => { dragging = null; clearHighlight(); });
+  sandbox.addEventListener('drop', event => {
+    event.preventDefault();
+    clearHighlight();
+    const target = dropTarget(event);
+    const key = dragging;
+    dragging = null;
+    if (!target || !key) return;
+    const dest = target.hasAttribute('data-pane') ? browser[Number(target.dataset.pane)] :
+      (browser.find(p => p.id === Number(target.dataset.folder)) || makePane(Number(target.dataset.folder)));
+    copy([key], dest);
+  });
+  reset(false);
+})();

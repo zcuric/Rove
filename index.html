@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rove — A fast file manager for Mac</title>
+  <meta name="description" content="Search the folder you’re in, preview with Space, and work in two panes. Try Rove in your browser with sample files, then download the native Mac beta.">
+  <meta name="theme-color" content="#faf9f5">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Rove">
+  <meta property="og:title" content="Find it. Keep your place.">
+  <meta property="og:description" content="A native Mac file manager with fast folder search, split views, a transfer shelf and an integrated terminal. Try it without installing.">
+  <meta property="og:image" content="https://zcuric.github.io/Rove/art/share.jpg">
+  <meta property="og:image:alt" content="Rove, a Mac file manager, against an illustrated sunset on the Adriatic.">
+  <meta property="og:url" content="https://zcuric.github.io/Rove/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://zcuric.github.io/Rove/">
+  <link rel="icon" type="image/png" href="art/rove-128.png">
+  <link rel="apple-touch-icon" href="art/rove-256.png">
+  <link rel="stylesheet" href="font.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="timings.js"></script>
+  <script defer src="site.js"></script>
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <svg class="marks" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M7.5 4v16L20 12z" fill="currentColor" stroke-width="1"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="split" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M12 5v14"/></symbol>
+    <symbol id="shelf" viewBox="0 0 24 24"><path d="M3 13v6h18v-6l-4-8H7l-4 8Zm0 0h5l1 2h6l1-2h5"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12c4-8 16-8 20 0-4 8-16 8-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="restore" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1 5M4 4v7h7"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h8a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1ZM2 9h20"/></symbol>
+  </svg>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top wrap">
+    <a class="brand" rel="home" href="./"><img src="art/rove-128.png" width="44" height="44" alt="">Rove</a>
+    <nav id="nav" aria-label="Main"><a href="#demo">Try Rove</a><a href="#speed">Benchmarks</a><a href="#setup">Setup</a><a href="#faq">FAQ</a></nav>
+    <a class="git" href="https://github.com/zcuric/Rove">GitHub <svg><use href="#arrow"/></svg></a>
+    <button class="nav-toggle" aria-controls="nav" aria-expanded="false">Menu</button>
+  </header>
+  <main id="main">
+    <section class="opening wrap" aria-labelledby="headline">
+      <div class="opening-copy">
+        <h1 class="ts-title" id="headline">Find it.<br>Keep your<br> place.</h1>
+        <p>A file manager for Mac. Search the folder you’re in, preview with Space and go back to the exact file you left.</p>
+        <div class="actions">
+          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+          <a class="film-link" href="#film"><svg><use href="#play"/></svg>Watch the film</a>
+        </div>
+        <p class="compat">0.1.0 beta · macOS 14+ · Apple silicon and Intel<br>Ad hoc signed. <a href="#download-mac">No Apple notarization.</a></p>
+      </div>
+      <div class="showcase">
+        <img class="coast" src="art/vis.jpg" alt="" fetchpriority="high" width="2340" height="900">
+        <a href="#demo" class="window-link" aria-label="Try a browser demo with sample files">
+          <img class="product" src="art/split.png" width="2700" height="1720" alt="Rove’s split view. Twelve photos sit beside a production folder with three images on the transfer shelf." fetchpriority="high">
+        </a>
+        <a class="demo-link" href="#demo">Try it here <span aria-hidden="true">↓</span></a>
+      </div>
+    </section>
+
+    <section id="demo" class="try wrap" aria-labelledby="demo-heading">
+      <div class="section-title">
+        <h2 class="ts-title" id="demo-heading">A folder to play with.</h2>
+        <p>Search for <button type="button" class="inline" data-query="field">field</button>, select the note and preview it. Or split the window and copy a photo into Shortlist.</p>
+      </div>
+      <div class="sandbox" data-sandbox>
+        <div class="demo-head">
+          <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+          <strong id="demo-title"><svg><use href="#folder"/></svg>Trip to Vis</strong>
+          <label class="demo-search"><svg aria-hidden="true"><use href="#search"/></svg>
+            <input id="query" type="search" aria-label="Search the active sample folder" autocomplete="off" spellcheck="false" placeholder="Search Trip to Vis">
+          </label>
+          <div class="demo-tools">
+            <button type="button" id="preview" title="Preview selection (Space)" aria-label="Preview selection"><svg><use href="#eye"/></svg></button>
+            <button type="button" id="split-demo" aria-label="Split into two panes" title="Split into two panes" aria-pressed="false"><svg><use href="#split"/></svg></button>
+            <button type="button" id="shelf-demo" aria-label="Add to shelf" title="Add selection to shelf"><svg><use href="#shelf"/></svg></button>
+          </div>
+        </div>
+        <div class="demo-content">
+          <div class="folders" aria-label="Sample folders" role="group"></div>
+          <div class="demo-panes"></div>
+          <aside class="sample-inspector" aria-label="Preview of the selected sample"></aside>
+        </div>
+        <div class="demo-shelf" hidden></div>
+        <div class="demo-foot"><span id="demo-info" role="status"></span><span id="file-actions"></span></div>
+        <div class="demo-preview" tabindex="-1" role="group" aria-label="File preview" hidden></div>
+      </div>
+      <div class="demo-note"><p><b>Interactive browser demo.</b> Only these sample files change. Your own files stay on your device.</p><button id="restart" class="inline"><svg><use href="#restore"/></svg>Reset demo</button></div>
+      <noscript>Enable JavaScript to try the sample folder or watch the recorded demonstration below.</noscript>
+    </section>
+
+    <section id="film" class="theater" aria-labelledby="film-title">
+      <div class="wrap">
+        <div class="section-title">
+          <h2 class="ts-title" id="film-title">One folder.<br>50,000 files.</h2>
+          <p>What happens between a keypress and a file appearing on your screen? Watch the same folder open in Finder and Rove.</p>
+        </div>
+        <div class="movie">
+          <video id="story" width="1920" height="1080" playsinline controls preload="none" poster="art/film-poster.jpg" aria-label="Rove explainer, 44 seconds">
+             <source src="media/rove.mp4" type="video/mp4">
+             <track label="English" kind="captions" srclang="en" src="media/rove.vtt" default>
+             <a href="media/rove.mp4">Download the explainer</a>
+          </video>
+          <button class="play-film" hidden aria-label="Play film · 0:44 — Rove for Mac"><svg><use href="#play"/></svg><span>Play film · 0:44</span></button>
+        </div>
+        <details class="transcript"><summary>Read the transcript</summary><div id="speech"><p>This folder holds fifty thousand files. We opened it in Finder, then in Rove, a new file manager for the Mac. The big difference came when we opened it again.</p><p>Over twenty repeat opens, Finder took about three hundred milliseconds. Rove took fifteen. Those are the medians on one Mac. Rove can start reading a folder when you select it, and reuse what it already knows.</p><p>Now try a search. Type a few letters. Choose a result, then press Space for a preview. Close it and hit Escape. You’re back on the exact file you left.</p><p>Try Rove with sample files, and decide if it belongs in your Dock.</p></div></details>
+      </div>
+    </section>
+
+    <section id="speed" class="speed wrap" aria-labelledby="speed-title">
+      <div class="section-title">
+        <h2 class="ts-title" id="speed-title">Time it yourself.</h2>
+        <p>Same Mac, same files. We timed real windows from the keystroke to the visible result. Pick a task and compare the measurements.</p>
+      </div>
+      <div class="bench" data-build="30" hidden>
+        <div class="bench-controls">
+          <fieldset id="quantity"><legend>Files in the folder</legend>
+            <button data-val="1000" aria-pressed="false">1,000</button><button data-val="10000" aria-pressed="false">10,000</button><button data-val="50000" aria-pressed="true">50,000</button>
+          </fieldset>
+          <label>What to time<select id="task"><option value="open">Open folder</option><option value="up">Return to parent</option><option value="lookup">Find by filename</option></select></label>
+          <label>Measurement<select id="stat"><option value="median">Median of 20 repeats</option><option value="first">First try</option><option value="p95">95th percentile</option></select></label>
+        </div>
+        <div class="chart-region">
+          <div class="bench-verdict" aria-live="polite"><strong class="ts-title" id="ratio">19.27×</strong><span id="takeaway">as fast as Finder on repeat opens</span></div>
+          <div id="bars"></div>
+          <p id="method"></p>
+        </div>
+      </div>
+      <p class="score" hidden><span id="score"></span> <button type="button" class="inline" id="compare-finder" aria-controls="bars method">See Finder’s best result</button></p>
+      <p class="evidence">Rove build 30 · M3 Pro · 36 GiB · macOS 27.2.1 · Warm disk cache. <span id="evidence-note"></span></p>
+      <div class="evidence-links"><a href="https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-30">All measurements <svg><use href="#arrow"/></svg></a><a href="https://github.com/zcuric/Rove/blob/main/benchmarks/README.md">Run the tests <svg><use href="#arrow"/></svg></a></div>
+    </section>
+
+    <section class="feature wrap" aria-labelledby="views-title">
+      <h2 class="ts-title" id="views-title">More than a list.</h2>
+      <div class="feature-grid">
+        <div class="feature-nav" role="group" aria-label="Explore features">
+          <button data-slide="0" aria-pressed="true">Work in two folders</button>
+          <button data-slide="1" aria-pressed="false">Jump to a filename</button>
+          <button data-slide="2" aria-pressed="false">Read Markdown</button>
+          <button data-slide="3" aria-pressed="false">Keep track of selections</button>
+        </div>
+        <figure>
+          <img id="feature-img" loading="lazy" src="art/split.png" alt="Photos and their destination in two panes" width="2700" height="1720">
+          <figcaption id="feature-description" aria-live="polite">Split right or down. Collect files on the shelf as you browse, then copy them to the destination in one go.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="keyboard" aria-labelledby="key-heading">
+      <div class="wrap">
+        <h2 class="ts-title" id="key-heading">Both hands on the keys.</h2>
+        <div class="keyboard-layout">
+          <div class="keyboard-text">
+            <p>Open the command palette with <kbd>⌘</kbd><kbd>K</kbd> to find actions, tabs, pinned searches and files.</p>
+            <p>Open the built-in terminal right under the list. Run a shell or launch an installed assistant in that folder.</p>
+            <a class="text-link" href="https://github.com/zcuric/Rove#shortcuts">See every shortcut <svg><use href="#arrow"/></svg></a>
+          </div>
+          <dl class="key-table">
+            <div><dt>Quick Open</dt><dd><kbd>⌃</kbd><kbd>P</kbd></dd></div>
+            <div><dt>Preview the selection</dt><dd><kbd>Space</kbd></dd></div>
+            <div><dt>Show hidden files</dt><dd><kbd>⇧</kbd><kbd>⌘</kbd><kbd>.</kbd></dd></div>
+            <div><dt>Split right</dt><dd><kbd>⌘</kbd><kbd>\</kbd></dd></div>
+            <div><dt>Split down</dt><dd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>\</kbd></dd></div>
+            <div><dt>Copy across a split</dt><dd><kbd>F5</kbd></dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup" class="setup wrap" aria-labelledby="setup-title">
+      <div class="welcome-art"><img loading="lazy" src="art/rove-coast.jpg" width="1560" height="600" alt="Rove’s white bird flying over a bay at sunset, its wing folded like a folder"></div>
+      <div class="two-col">
+        <h2 class="ts-title" id="setup-title">At home on<br> your Mac.</h2>
+        <div>
+          <h3>Try it with sample files</h3>
+          <p>Drag Rove to Applications and open it there. On a new profile, opening Rove directly shows the welcome tour. Opening a folder goes straight to your files. You can skip it or replay it from Help → Welcome to Rove.</p>
+          <h3>Keep your shortcuts</h3>
+          <p>Choose the Finder preset for familiar keys. Keep Return for Rename and ⌘↓ for Open, or use Rove’s keys instead.</p>
+          <h3>Choose your default</h3>
+          <p>Go to Rove → Set Up Folder Opening and choose Use Rove. Apps that follow the system’s folder default can open folders here. Restore your previous default in Settings → General before uninstalling.</p>
+          <h3>Put Rove beside Finder</h3>
+          <p>Control-click Rove in the Dock. Choose Options → Keep in Dock, then drag it next to Finder. Use Rove’s Dock menu for your pinned folders. Finder keeps the desktop, its own icon and commands that explicitly ask for Finder.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="faq wrap" aria-labelledby="faq-title">
+      <h2 class="ts-title" id="faq-title">Before you switch.</h2>
+      <div>
+        <details><summary>Can I just try it alongside Finder?</summary><p>Yes. You can run both. Installing Rove leaves your folder default alone. In Finder, select a file and try Finder → Services → Reveal in Rove. macOS controls when new services appear.</p></details>
+        <details><summary>Can I copy files to another tab or an external drive?</summary><p>Yes. Drag files onto the destination tab or a drive in the sidebar. Rove shows the action and path before you let go. To use the keyboard, press ⌘C, switch tabs with Control-Tab and press ⌘V. Rove asks macOS for access when needed.</p></details>
+        <details><summary>What happens to my files?</summary><p>The web demo uses samples in this tab. The Mac app browses real files and uses the system Trash. Search and preview run locally. Commands and AI tools that you choose to run may send data to their own providers.</p></details>
+        <details><summary>What permissions does it need?</summary><p>macOS may request access to a protected folder when you open it. Review these choices in System Settings → Privacy &amp; Security → Files &amp; Folders. The file browser needs neither Accessibility nor Screen Recording.</p></details>
+        <details><summary>Which Macs can run it?</summary><p>The universal build targets macOS 14 and later on Apple silicon and Intel. Liquid Glass requires macOS 26 or later. Classic works throughout the supported range. We tested the Intel executable under Rosetta.</p></details>
+        <details><summary>Why might macOS block the download?</summary><p>This beta is signed locally and has no Apple notarization. Gatekeeper can block it. Read <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> before deciding whether to open it. You can also <a href="https://github.com/zcuric/Rove#build-and-verification">build from source</a>.</p></details>
+        <details><summary>How can I help shape the beta?</summary><p>Try one task you do every day. If something slows you down, <a href="https://github.com/zcuric/Rove/issues/new">open an issue</a> with your build, macOS version and what you expected. Keep private filenames and paths out of reports.</p></details>
+      </div>
+    </section>
+    <section id="download-mac" class="download-area" aria-labelledby="download-title">
+      <img src="art/rove-256.png" loading="lazy" width="116" height="116" alt="">
+      <h2 class="ts-title" id="download-title">Take Rove for a spin.</h2>
+      <p>0.1.0 beta · Build 32 · macOS 14 or later</p>
+      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+      <p class="notice">Ad hoc signed. This beta has no Apple notarization.<br>Gatekeeper may block the download. <a href="https://support.apple.com/en-us/102445">Learn why</a></p>
+      <div class="alt-downloads">
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/Rove-0.1.0-beta-macOS.zip">ZIP</a>
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.32/SHA256SUMS">Checksums</a>
+        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.32">Release notes</a>
+        <a href="https://github.com/zcuric/Rove#install">Install guide</a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" rel="home" href="./"><img src="art/rove-128.png" width="36" height="36" alt="">Rove</a>
+    <nav aria-label="Footer"><a href="https://github.com/zcuric/Rove">Source</a><a href="https://github.com/zcuric/Rove/issues">Feedback</a><a href="https://github.com/zcuric/Rove#credits">Credits</a><a href="#main">Back to top ↑</a></nav>
+  </footer>
+</body>
+</html>

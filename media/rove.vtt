@@ -1,0 +1,56 @@
+WEBVTT
+
+00:00:00.177 --> 00:00:02.775
+This folder holds fifty thousand files.
+
+00:00:02.906 --> 00:00:05.967
+We opened it in Finder, then in Rove,
+
+00:00:06.002 --> 00:00:08.094
+a new file manager for the Mac.
+
+00:00:08.370 --> 00:00:11.032
+The big difference came
+when we opened it again.
+
+00:00:11.209 --> 00:00:13.306
+Over twenty repeat opens,
+
+00:00:13.341 --> 00:00:16.086
+Finder took about three
+hundred milliseconds.
+
+00:00:16.121 --> 00:00:17.645
+Rove took fifteen.
+
+00:00:17.818 --> 00:00:20.368
+Those are the medians on one Mac.
+
+00:00:20.492 --> 00:00:23.683
+Rove can start reading a
+folder when you select it,
+
+00:00:23.811 --> 00:00:26.443
+and reuse what it already knows.
+
+00:00:26.662 --> 00:00:28.278
+Now try a search.
+
+00:00:28.465 --> 00:00:29.850
+Type a few letters.
+
+00:00:30.026 --> 00:00:33.534
+Choose a result, then
+press Space for a preview.
+
+00:00:33.766 --> 00:00:36.142
+Close it and hit Escape.
+
+00:00:36.303 --> 00:00:39.150
+You’re back on the exact file you left.
+
+00:00:39.255 --> 00:00:41.302
+Try Rove with sample files,
+
+00:00:41.337 --> 00:00:43.940
+and decide if it belongs in your Dock.
