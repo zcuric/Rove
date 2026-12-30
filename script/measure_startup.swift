@@ -1,4 +1,4 @@
-// Run from the repository root with swift script/measure_startup.swift [--repeat N] [--reopen N] [app paths...]
+// Run with swift script/measure_startup.swift [--repeat N] [--reopen N] [--tabs N] [--vertical] [app paths...]
 // Measures a new process through a populated, accessible list, including launch
 // and layout. Each copy has a private defaults domain and the same small folder.
 // Reopening is timed separately and must reuse the process. No keystrokes or
@@ -7,6 +7,7 @@ import AppKit
 
 enum Failure: Error {
     case usage, access, invalidBundle, processExited, noPopulatedList, noClose, newProcess, quitTimeout
+    case wrongRows, selectedTabNotVisible
 }
 
 func read(_ node: AXUIElement, _ attribute: String) -> CFTypeRef? {
@@ -53,20 +54,59 @@ func onScreen(_ pid: pid_t) -> Bool {
 func now() -> Double { ProcessInfo.processInfo.systemUptime * 1000 }
 func pause(_ ms: Int) async throws { try await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000) }
 
+// Run after the timed portion. A restored folder can be correct even if the
+// strip has scrolled to the first tab and left its selection offscreen.
+func selectedTabIsVisible(in window: AXUIElement, vertical: Bool) -> Bool {
+    func rect(_ view: AXUIElement) -> CGRect? {
+        var r = CGRect.zero
+        guard let p = read(view, kAXPositionAttribute), let s = read(view, kAXSizeAttribute),
+            CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID(),
+            AXValueGetValue(p as! AXValue, .cgPoint, &r.origin),
+            AXValueGetValue(s as! AXValue, .cgSize, &r.size), !r.isEmpty
+        else { return nil }
+        return r
+    }
+    guard let bounds = rect(window) else { return false }
+    func find(_ view: AXUIElement, depth: Int) -> Bool {
+        guard depth < 22 else { return false }
+        let role = read(view, kAXRoleAttribute) as? String
+        if role == kAXTableRole || role == kAXOutlineRole { return false }
+        if role == kAXButtonRole {
+            guard read(view, kAXSelectedAttribute) as? Bool == true,
+                (read(view, kAXHelpAttribute) as? String)?.hasSuffix("/Sample") == true,
+                let tab = rect(view), bounds.contains(tab)
+            else { return false }
+            return vertical ? tab.minX < bounds.minX + 200 : tab.minY < bounds.minY + 52
+        }
+        return children(view).contains { find($0, depth: depth + 1) }
+    }
+    return find(window, depth: 0)
+}
+
 @MainActor
 final class Sample {
     let bundle: URL
     let fixture: URL
+    let vertical: Bool
+    let tabs: [String]
     let domain = "local.rove.test.launch." + UUID().uuidString
     let fm = FileManager.default
     let files = (1...14).map { String(format: "Sample-%02d.txt", $0) }
     var build = ""
 
-    init(_ source: URL, root: URL) throws {
+    init(_ source: URL, root: URL, count: Int, vertical: Bool) throws {
         let scratch = root.appendingPathComponent(domain)
         bundle = scratch.appendingPathComponent("Rove.app")
         fixture = scratch.appendingPathComponent("Sample")
+        self.vertical = vertical
         try fm.createDirectory(at: fixture, withIntermediateDirectories: true)
+        var saved = [String]()
+        for i in 1..<count {
+            let folder = scratch.appendingPathComponent("Tab-\(i)", isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            saved.append(folder.path)
+        }
+        tabs = saved + [fixture.path]
         for file in files { try Data(file.utf8).write(to: fixture.appendingPathComponent(file)) }
         try fm.copyItem(at: source, to: bundle)
         let plist = bundle.appendingPathComponent("Contents/Info.plist")
@@ -92,10 +132,10 @@ final class Sample {
     func measure(index: Int, sample: Int, reopen: Int) async throws {
         UserDefaults.standard.setPersistentDomain(
             [
-                "tabs": [fixture.path], "startup": "Previous tabs", "browserMode": "list",
+                "tabs": tabs, "tab": tabs.count - 1, "startup": "Previous tabs", "browserMode": "list",
                 "sidebar": true, "inspector": true, "windowStyle": "Liquid Glass", "hidden": false,
                 "rememberRecent": false, "showRecent": false, "bookmarks": Data(), "rememberShelf": false,
-                "verticalTabs": false,
+                "verticalTabs": vertical,
             ], forName: domain)
         UserDefaults.standard.synchronize()
         let process = Process()
@@ -139,6 +179,18 @@ final class Sample {
                         let row = children(table, kAXRowsAttribute).first, names(row).contains(expected[0])
                     {
                         let end = now()
+                        // Keep the original finish line, then reject the
+                        // entire trial if any other row is stale or missing.
+                        let rows = children(table, kAXRowsAttribute)
+                        guard rows.count == expected.count,
+                            zip(rows, expected).allSatisfy({ names($0.0).contains($0.1) })
+                        else { throw Failure.wrongRows }
+                        if tabs.count > 1 {
+                            try await pause(120)
+                            guard selectedTabIsVisible(in: win, vertical: vertical) else {
+                                throw Failure.selectedTabNotVisible
+                            }
+                        }
                         let times = String(format: "%.2f,%.2f", windowTime - begin, end - begin)
                         print("ready,\(index),\(build),\(sample),\(attempt),\(times)")
                         fflush(stdout)
@@ -197,8 +249,12 @@ final class Sample {
         return n
     }
     let trials = try option("--repeat", 5)
-    guard trials > 0 else { throw Failure.usage }
+    let count = try option("--tabs", 1)
+    guard trials > 0, (1...48).contains(count) else { throw Failure.usage }
+    let vertical = args.contains("--vertical")
+    args.removeAll { $0 == "--vertical" }
     let reopen = try option("--reopen", 0)
+    guard !args.contains(where: { $0.hasPrefix("--") }) else { throw Failure.usage }
     if args.isEmpty { args = ["dist/Rove.app"] }
     let fm = FileManager.default
     let root = fm.temporaryDirectory.appendingPathComponent("RoveLaunch-" + UUID().uuidString)
@@ -207,7 +263,9 @@ final class Sample {
     defer {
         for copy in copies { UserDefaults.standard.removePersistentDomain(forName: copy.domain) }
     }
-    for arg in args { copies.append(try Sample(URL(fileURLWithPath: arg), root: root)) }
+    for arg in args {
+        copies.append(try Sample(URL(fileURLWithPath: arg), root: root, count: count, vertical: vertical))
+    }
     print("event,variant,build,trial,reopen,window_ms,file_list_ms")
     for trial in 0..<trials {
         for position in copies.indices {
