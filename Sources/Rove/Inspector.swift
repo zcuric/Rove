@@ -135,7 +135,9 @@ private struct Details: View {
             VStack(spacing: 12) {
                 field("Kind", kind)
                 if folder || entry?.isPackage == true {
-                    FolderSizeField(url: url, directBytes: directBytes, cache: w.sizes)
+                    // The meter and explicit Calculate permission belong to
+                    // this folder, even when both panes display folders.
+                    FolderSizeField(url: url, directBytes: directBytes, cache: w.sizes).id(url)
                 }
                 if let entry, !entry.needsTotal { field("Size", fileSize(entry.size)) }
                 if photo, let entry, let dimensions = Icons.originalSize(entry) {

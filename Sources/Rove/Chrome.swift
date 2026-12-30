@@ -49,30 +49,59 @@ struct TabStrip: View {
             }
     }
 
+    private struct SelectedTab: Equatable {
+        let id: UUID
+        let index: Int
+        let x, width, viewport: CGFloat
+    }
+
+    private func tabChips(normal: CGFloat, wide: CGFloat) -> some View {
+        ForEach(w.tabs) { tab in
+            TabChip(w: w, tab: tab)
+                .frame(width: tab.showsBothFolders ? wide : normal).id(tab.id)
+        }
+    }
+
+    private func layout(_ available: CGFloat, normal: CGFloat, wide: CGFloat) -> (CGFloat, SelectedTab?) {
+        var length: CGFloat = 0
+        var selected: SelectedTab?
+        for (index, tab) in w.tabs.enumerated() {
+            if index != 0 { length += 4 }
+            let width = tab.showsBothFolders ? wide : normal
+            if tab.id == w.currentID {
+                selected = SelectedTab(id: tab.id, index: index, x: length, width: width, viewport: available)
+            }
+            length += width
+        }
+        return (length, selected)
+    }
+
     private var tabs: some View {
         GeometryReader { area in
             let available = max(0, area.size.width - 34)
             let normal = min(available, 168)
             let wide = min(available, 252)
-            let total = w.tabs.reduce(CGFloat.zero) { length, tab in
-                length + (length == 0 ? 0 : 4) + (tab.showsBothFolders ? wide : normal)
-            }
+            let (total, selected) = layout(available, normal: normal, wide: wide)
             HStack(spacing: 4) {
-                ScrollViewReader { reader in
-                    ScrollView(.horizontal) {
-                        GlassGroup {
-                            HStack(spacing: 4) {
-                                ForEach(w.tabs) { tab in
-                                    TabChip(w: w, tab: tab)
-                                        .frame(width: tab.showsBothFolders ? wide : normal).id(tab.id)
-                                }
-                            }.frame(height: 42)
-                        }
+                if total <= available {
+                    GlassGroup {
+                        HStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
+                            .frame(width: total, height: 42)
                     }
-                    .frame(width: min(available, total), height: 42)
-                    .clipped()
-                    .scrollIndicators(.never).onChange(of: w.currentID, initial: true) { _, id in
-                        if let id { reader.scrollTo(id) }
+                } else {
+                    ScrollViewReader { reader in
+                        ScrollView(.horizontal) {
+                            GlassGroup {
+                                LazyHStack(spacing: 4) { tabChips(normal: normal, wide: wide) }
+                                    .frame(height: 42)
+                            }
+                        }
+                        .frame(width: available, height: 42)
+                        .clipped()
+                        .scrollIndicators(.never)
+                        .onChange(of: selected, initial: true) { _, selected in
+                            if let selected { reader.scrollTo(selected.id) }
+                        }
                     }
                 }
                 Tool("plus", "New Tab", detail: "Open a new tab", shortcut: Action.tab.hint, size: 14) {
@@ -494,7 +523,11 @@ struct TabChip: View {
     @Environment(\.roveGlass) private var glass
     @State private var target = false
     @State private var hovered = false
-    private var position: Int { w.tabs.firstIndex { $0 === tab } ?? 0 }
+    private var position: Int? { w.tabs.firstIndex { $0 === tab } }
+    var closeLabel: String {
+        guard let position else { return "Close Tab" }
+        return "Close Tab \(position + 1), \(tab.tabTitle)"
+    }
     var body: some View {
         let active = tab === w.page
         return HStack(spacing: 6) {
@@ -516,9 +549,10 @@ struct TabChip: View {
                 }.padding(.leading, 11).frame(height: 32).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .help(tab.panes.map { $0.root.path }.joined(separator: "\n"))
+                .accessibilityLabel(Text(verbatim: tab.tabTitle))
                 .accessibilityAddTraits(active ? .isSelected : [])
             Tool(
-                "xmark", "Close Tab", detail: "Close this tab", shortcut: active ? Action.close.hint : "", size: 10,
+                "xmark", closeLabel, detail: "Close this tab", shortcut: active ? Action.close.hint : "", size: 10,
                 width: 22
             ) {
                 w.close(tab)
@@ -539,10 +573,8 @@ struct TabChip: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
             }
             .dropDestination(for: DraggedTab.self) { payload, _ in
-                guard let token = payload.first, let source = w.tabs.first(where: { $0.id == token.id })
-                else { return false }
-                w.moveTab(source, to: position)
-                return true
+                guard let token = payload.first else { return false }
+                return w.moveTab(token.id, onto: tab)
             } isTargeted: {
                 target = $0
             }
@@ -552,8 +584,12 @@ struct TabChip: View {
                     Button("Split Right") { w.dockTab(tab.id, on: w.page.id, at: .right) }
                     Button("Split Below") { w.dockTab(tab.id, on: w.page.id, at: .bottom) }
                 }
-                Button("Move Tab Earlier") { w.moveTab(tab, to: position - 1) }.disabled(position == 0)
-                Button("Move Tab Later") { w.moveTab(tab, to: position + 1) }.disabled(position + 1 >= w.tabs.count)
+                Button("Move Tab Earlier") {
+                    if let position { w.moveTab(tab, to: position - 1) }
+                }.disabled(w.tabs.first === tab)
+                Button("Move Tab Later") {
+                    if let position { w.moveTab(tab, to: position + 1) }
+                }.disabled(w.tabs.last === tab)
                 Button(w.label(.verticalTabs)) { w.perform(.verticalTabs) }
                 FolderTransfers(w: w, folder: tab.active.root)
                 Button("Copy Path") { w.copyPaths([tab.active.root]) }

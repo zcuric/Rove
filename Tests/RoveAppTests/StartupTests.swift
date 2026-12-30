@@ -225,6 +225,26 @@ final class StartupTests: XCTestCase {
         XCTAssertEqual(field.currentEditor()?.selectedRange, selection)
     }
 
+    @MainActor func testSearchFieldRemovesRestoredButtonsAndDoesNotSaveQueries() throws {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 215, height: 24)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let search = SearchInput(frame: frame)
+        let cell = try XCTUnwrap(search.cell as? NSSearchFieldCell)
+        cell.resetSearchButtonCell()
+        cell.resetCancelButtonCell()
+        window.contentView?.addSubview(search)
+        XCTAssertTrue(search.window === window)
+        XCTAssertNil(cell.searchButtonCell)
+        XCTAssertNil(cell.cancelButtonCell)
+        XCTAssertTrue(search.sendsSearchStringImmediately)
+        XCTAssertFalse(search.sendsWholeSearchString)
+        XCTAssertNil(search.recentsAutosaveName)
+        XCTAssertEqual(search.maximumRecents, 0)
+    }
+
     @MainActor func testNativeToolbarKeepsSearchAndFrameDuringCustomizationAndPreview() throws {
         _ = NSApplication.shared
         let w = Workspace(root: child)

@@ -10,11 +10,18 @@ struct FolderSizeField: View {
 
     // Whole volumes and home folders can span multiple privacy domains.
     private var broad: Bool { !SizePolicy.automatic(url.path) }
+    // A row may have finished counting before the inspector appears.
+    // Read the shared result immediately while the live meter attaches.
+    private var cached: FolderSize? {
+        guard meter == nil, !broad || requested else { return nil }
+        return cache.totals[url.path]
+    }
+
     var body: some View {
         HStack(spacing: 5) {
             Text("Size").foregroundStyle(Color.muted)
             Spacer(minLength: 0)
-            if let meter, let result = meter.result {
+            if let result = meter?.result ?? cached {
                 if result.skipped > 0 {
                     Image(systemName: "exclamationmark.triangle").font(.caption).foregroundStyle(.secondary)
                 }
@@ -48,6 +55,6 @@ struct FolderSizeField: View {
         .task(id: requested) {
             if !broad || requested { meter = cache.meter(for: url) }
         }
-        .task(id: meter?.version) { await meter?.update() }
+        .task(id: meter?.version) { [meter] in await meter?.update() }
     }
 }

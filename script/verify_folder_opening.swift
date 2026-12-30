@@ -1,5 +1,6 @@
 // Run from the repository root after building. Needs existing Accessibility access.
-// Use --previews to test Space and Markdown. Leave the keyboard and mouse idle during the check.
+// Use --previews for Space and Markdown, --hidden for both split orders, or
+// --reopen for retained windows and folder sizes. Leave keyboard and mouse idle.
 // Launch Services targets a temporary app explicitly. Never set the default handler.
 import AppKit
 import ScreenCaptureKit
@@ -210,12 +211,13 @@ func codesign(_ arguments: [String]) throws {
     try await wait("Preview fixtures") {
         find([kAXStaticTextRole, kAXCellRole], "01 Field notes.md", in: window) != nil
     }
-    for command in [false, true] {
-        let picker = command ? "Command palette" : "Quick Open"
-        let label = "Matching files"
+    for picker in ["Quick Open", "Command palette", "Files only"] {
+        let command = picker != "Quick Open"
+        let files = picker == "Files only"
+        let label = picker == "Command palette" ? "Suggestions" : "Matching files"
         if command {
             try await key(40, .maskCommand)
-            try await key(19, character: "@")
+            if files { try await key(19, character: "@") }
         } else {
             try await key(35, .maskControl)
         }
@@ -226,9 +228,22 @@ func codesign(_ arguments: [String]) throws {
         try await wait(picker + " result and editable Space") {
             guard let list = find([kAXTableRole], label, in: window) else { return false }
             return find([kAXCellRole], "01 Field notes.md", in: list) != nil
-                && find([kAXTextFieldRole], command ? "@field n" : "field n", in: window) != nil
+                && find([kAXTextFieldRole], files ? "@field n" : "field n", in: window) != nil
         }
-        try await key(125)
+        // The ordinary palette can interleave actions with filenames.
+        // Move to the first file by its row index, even if it is already selected.
+        var steps = 1
+        if picker == "Command palette", let list = find([kAXTableRole], label, in: window),
+            let rows = attribute(list, kAXRowsAttribute) as? [AXUIElement],
+            let index = rows.firstIndex(where: { find([kAXCellRole], "01 Field notes.md", in: $0) != nil })
+        {
+            steps = index
+        }
+        if steps == 0 {
+            try await key(126)
+        } else {
+            for _ in 0..<steps { try await key(125) }
+        }
         try await key(49)
         try await wait(picker + " embedded preview") { !reading() && text("quick look") && !text("**quick look**") }
         try await key(49)
@@ -453,6 +468,26 @@ func codesign(_ arguments: [String]) throws {
         }
     }
     print("Verified accessible split sizing and percentage.")
+    func chord(_ code: CGKeyCode, _ keycap: String, _ flags: CGEventFlags = []) async throws {
+        try await key(13, .maskControl)
+        try await key(code, flags, character: keycap)
+    }
+    func topHeight() async throws -> CGFloat {
+        try await Task.sleep(for: .milliseconds(150))
+        let views = try await lists(1)
+        return try frame(views[0]).height
+    }
+    try await chord(24, "+", .maskShift)
+    guard try await topHeight() < height - 5 else { throw CheckError.timeout("grow bottom pane") }
+    try await chord(27, "-")
+    guard abs(try await topHeight() - height) < 3 else { throw CheckError.timeout("shrink bottom pane") }
+    try await chord(40, "k")
+    try await chord(47, ">", .maskShift)
+    guard try await topHeight() > height + 5 else { throw CheckError.timeout("grow top pane") }
+    try await chord(24, "=")
+    guard abs(try await topHeight() - height) < 3 else { throw CheckError.timeout("equalize split") }
+    try await chord(38, "j")
+    print("Verified keyboard sizing of the active bottom and top panes and reset to equal sizes.")
     for pass in 0..<2 {
         if pass == 1 {
             try await key(13, .maskControl)
@@ -468,13 +503,255 @@ func codesign(_ arguments: [String]) throws {
     }
 }
 
+private func fixtureLength(_ name: String) -> Int {
+    if name.hasPrefix("Left") { return 64 * 1024 }
+    if name.hasPrefix("Right") { return 42 }
+    return 1024 * 1024
+}
+private let reopenRows = [
+    ["Left 1.txt", "Left 2.txt", "Left 3.txt"],
+    ["Right 1.txt", "Right 2.txt", "Right 3.txt"],
+    ["01 First.txt", "02 Original.txt", "03 Last.txt"],
+]
+
+@MainActor func prepareReopening(_ folders: [URL], domain: String) throws {
+    for (folder, names) in zip(folders, reopenRows) {
+        for name in names {
+            try Data(repeating: 97, count: fixtureLength(name)).write(
+                to: folder.appendingPathComponent(name), options: .withoutOverwriting)
+        }
+    }
+    func side(_ folder: URL) -> [String: Any] {
+        [
+            "path": folder.path, "grid": false, "mode": "list", "order": "Name", "ascending": true,
+            "columns": ["Name", "Date modified", "Kind", "Size"], "adaptive": false, "iconSize": 96,
+        ]
+    }
+    let layout: [String: Any] = [
+        "left": side(folders[0]), "right": side(folders[1]), "ratio": 0.5, "stacked": true, "activeRight": true,
+    ]
+    UserDefaults.standard.setPersistentDomain(
+        [
+            "layouts": try JSONSerialization.data(withJSONObject: [layout]), "tab": 0,
+            "startup": "Previous tabs", "keepReady": true, "browserMode": "list",
+            "sidebar": false, "inspector": true, "hidden": false, "hideExtensions": false,
+            "rememberFolderViews": false, "rememberRecent": false, "rememberShelf": false,
+        ], forName: domain)
+    UserDefaults.standard.synchronize()
+}
+
+@MainActor func checkReopening(
+    _ app: NSRunningApplication, browser: AXUIElement, bundle: URL, folders: [URL]
+) async throws {
+    let workspace = NSWorkspace.shared
+    func checkProcess(_ handle: NSRunningApplication) throws {
+        guard !app.isTerminated, !handle.isTerminated, handle.processIdentifier == app.processIdentifier,
+            handle.bundleIdentifier == app.bundleIdentifier,
+            handle.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path
+        else { throw CheckError.differentProcess }
+    }
+    func children(_ element: AXUIElement, _ key: String = kAXChildrenAttribute) -> [AXUIElement] {
+        attribute(element, key) as? [AXUIElement] ?? []
+    }
+    func tables(_ element: AXUIElement, depth: Int = 0) -> [AXUIElement] {
+        guard depth < 24 else { return [] }
+        let role = attribute(element, kAXRoleAttribute) as? String
+        if role == kAXTableRole || role == kAXOutlineRole { return [element] }
+        return children(element).flatMap { tables($0, depth: depth + 1) }
+    }
+    func filename(_ element: AXUIElement, depth: Int = 0) -> String? {
+        guard depth < 8 else { return nil }
+        for key in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+            if let text = attribute(element, key) as? String, text.hasSuffix(".txt") { return text }
+        }
+        for child in children(element) {
+            if let name = filename(child, depth: depth + 1) { return name }
+        }
+        return nil
+    }
+    func expect(_ folder: URL, rows expected: [[String]]) async throws -> AXUIElement {
+        let title = folder.lastPathComponent + " — Rove"
+        var observed = "no matching window"
+        var matched = false
+        for _ in 0..<75 {
+            try await Task.sleep(nanoseconds: 80_000_000)
+            guard !app.isTerminated else { throw CheckError.differentProcess }
+            let windows = children(browser, kAXWindowsAttribute)
+            guard windows.count == 1, let window = windows.first,
+                attribute(window, kAXTitleAttribute) as? String == title
+            else {
+                matched = false
+                continue
+            }
+            let actual = tables(window).map { table in
+                children(table, kAXRowsAttribute).map { filename($0) ?? "<missing filename>" }
+            }
+            observed = String(describing: actual)
+            // Compare every row in order. The split's AX traversal order may
+            // vary, but each pane has its own distinct set of names.
+            let correct = actual.count == expected.count && expected.allSatisfy { actual.contains($0) }
+            if correct && matched {
+                print("Verified \(title) with exact AX rows \(observed)")
+                return window
+            }
+            matched = correct
+        }
+        throw CheckError.timeout("Expected \(title) with \(expected), observed \(observed)")
+    }
+    func summary(_ element: AXUIElement, depth: Int = 0) -> [String] {
+        let role = attribute(element, kAXRoleAttribute) as? String
+        guard depth < 25, role != kAXTableRole, role != kAXOutlineRole, role != kAXToolbarRole else { return [] }
+        var labels = [String]()
+        if role == kAXStaticTextRole || role == kAXTextAreaRole || role == kAXTextFieldRole {
+            for key in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+                if let text = attribute(element, key) as? String, !text.isEmpty {
+                    labels.append(text)
+                    break
+                }
+            }
+        }
+        for child in children(element) { labels += summary(child, depth: depth + 1) }
+        return labels
+    }
+    func expectSize(_ index: Int, _ window: AXUIElement, extra: Int = 0) async throws {
+        let bytes = Int64(reopenRows[index].map(fixtureLength).reduce(0, +) + extra)
+        let expected = ByteCountFormatter().string(fromByteCount: bytes)
+        let match = folders[index].lastPathComponent
+        var texts = [String]()
+        var stable = false
+        for _ in 0..<38 {
+            try await Task.sleep(nanoseconds: 80_000_000)
+            texts = summary(window)
+            if let i = texts.firstIndex(of: "Size"), i + 1 < texts.count, texts[i + 1] == expected,
+                texts.contains(match)
+            {
+                if stable {
+                    print("Verified", match, "size", expected)
+                    return
+                }
+                stable = true
+            } else {
+                stable = false
+            }
+        }
+        print("Expected", match, "bytes", bytes, expected, "actual", texts.map { String($0.prefix(42)) }.prefix(26))
+        throw CheckError.timeout("Incorrect inspector size")
+    }
+    func close(_ window: AXUIElement) async throws {
+        guard let button = attribute(window, kAXCloseButtonAttribute),
+            CFGetTypeID(button) == AXUIElementGetTypeID(),
+            AXUIElementPerformAction(button as! AXUIElement, kAXPressAction as CFString) == .success
+        else { throw CheckError.timeout("Could not press the browser's AX close button") }
+        for _ in 0..<75 {
+            try await Task.sleep(nanoseconds: 40_000_000)
+            guard !app.isTerminated else { throw CheckError.differentProcess }
+            // A failed AX read is not proof that the window closed.
+            var value: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(browser, kAXWindowsAttribute as CFString, &value)
+            if status == .noValue || (status == .success && (value as? [AXUIElement])?.isEmpty == true) {
+                return
+            }
+        }
+        throw CheckError.timeout("The browser did not close")
+    }
+
+    try checkProcess(app)
+    let split = try await expect(folders[1], rows: [reopenRows[0], reopenRows[1]])
+    try await expectSize(1, split)
+    try await postKey(to: app, 48)
+    try await expectSize(0, split)
+    try await postKey(to: app, 48)
+    try await expectSize(1, split)
+    // Enter the other table without a click. Its counterpart keeps a
+    // different selection throughout each transfer.
+    func transfer(_ index: Int, code: CGKeyCode, source: Int, before: [[String]]) async throws -> [[String]] {
+        try checkProcess(app)
+        let destination = 1 - source
+        let paths = before[source]
+        guard paths.indices.contains(index), app.isActive, CGPreflightPostEventAccess() else {
+            throw CheckError.badFixture
+        }
+        let name = paths[index]
+        guard !before[destination].contains(name) else { throw CheckError.badFixture }
+        var focused: AXUIElement?
+        let candidates = tables(split)
+        for side in [destination, source] {
+            guard
+                let table = candidates.first(where: { table in
+                    children(table, kAXRowsAttribute).compactMap { filename($0) } == before[side]
+                })
+            else { throw CheckError.timeout("could not identify the transfer table") }
+            let rows = children(table, kAXRowsAttribute)
+            let row = rows[side == source ? index : 0]
+            guard
+                AXUIElementSetAttributeValue(table, kAXSelectedRowsAttribute as CFString, [row] as CFArray) == .success,
+                let chosen = children(table, kAXSelectedRowsAttribute).first, CFEqual(row, chosen)
+            else { throw CheckError.timeout("could not set the fixture selection") }
+            if side == source { focused = table }
+        }
+        guard let focused,
+            AXUIElementSetAttributeValue(focused, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+        else { throw CheckError.timeout("could not focus the transfer table") }
+        try await Task.sleep(nanoseconds: 80_000_000)
+        guard let actualFocus = attribute(browser, kAXFocusedUIElementAttribute), CFEqual(actualFocus, focused),
+            app.isActive
+        else { throw CheckError.interrupted("transfer focus changed") }
+        try await postKey(to: app, code, .maskSecondaryFn)
+        var after = before
+        if code == 97 { after[source].remove(at: index) }
+        after[destination].append(name)
+        after[destination].sort()
+        _ = try await expect(folders[source], rows: after)
+        for (i, names) in after.enumerated() {
+            let entries = try FileManager.default.contentsOfDirectory(atPath: folders[i].path)
+            guard entries.sorted() == names else { throw CheckError.timeout("unexpected contents after the transfer") }
+            for item in names {
+                guard
+                    try Data(contentsOf: folders[i].appendingPathComponent(item))
+                        == Data(repeating: 97, count: fixtureLength(item))
+                else { throw CheckError.badFixture }
+            }
+        }
+        return after
+    }
+    let copied = try await transfer(0, code: 96, source: 0, before: Array(reopenRows.prefix(2)))
+    _ = try await transfer(1, code: 97, source: 1, before: copied)
+    print("Verified F5 and F6 used the focused table and preserved the opposite selection's file.")
+    try await close(split)
+    let target = folders[2]
+    let opened = try await workspace.open([target], withApplicationAt: bundle, configuration: .init())
+    try checkProcess(opened)
+    let single = try await expect(target, rows: [reopenRows[2]])
+    try await expectSize(2, single)
+    try await close(single)
+
+    // The old first name, last name and row count are all still correct.
+    // A check of only the first row would accept a stale retained table.
+    var renamed = reopenRows[2]
+    let original = target.appendingPathComponent(renamed[1])
+    renamed[1] = "02 Renamed.txt"
+    try FileManager.default.moveItem(at: original, to: target.appendingPathComponent(renamed[1]))
+    try await Task.sleep(nanoseconds: 430_000_000)
+    let reopened = try await workspace.openApplication(at: bundle, configuration: .init())
+    try checkProcess(reopened)
+    let restored = try await expect(target, rows: [renamed])
+    try await expectSize(2, restored)
+    let extra = 2 * 1024 * 1024
+    try Data(repeating: 97, count: fixtureLength(renamed[1]) + extra).write(
+        to: target.appendingPathComponent(renamed[1]), options: .atomic)
+    try await expectSize(2, restored, extra: extra)
+    print("Verified inspector sizes while switching panes and after a size-only edit.")
+    print("Verified both reopens in the original process, including the same-count rename.")
+}
+
 @MainActor func verify() async throws {
     let args = CommandLine.arguments.dropFirst()
     let intel = args.contains("--intel")
     let hidden = args.contains("--hidden")
     let previews = args.contains("--previews")
-    guard !(previews && hidden) else { throw CheckError.usage }
-    let paths = args.filter { $0 != "--intel" && $0 != "--hidden" && $0 != "--previews" }
+    let reopen = args.contains("--reopen")
+    guard [previews, hidden, reopen].filter({ $0 }).count <= 1 else { throw CheckError.usage }
+    let paths = args.filter { $0 != "--intel" && $0 != "--hidden" && $0 != "--previews" && $0 != "--reopen" }
     guard paths.count <= 1, paths.first?.hasPrefix("--") != true else { throw CheckError.usage }
     guard AXIsProcessTrusted() else { throw CheckError.accessibilityRequired }
     guard !hidden || CGPreflightScreenCaptureAccess() else { throw CheckError.screenRecordingRequired }
@@ -514,8 +791,10 @@ func codesign(_ arguments: [String]) throws {
     try codesign(["--force", "--sign", "-", "--timestamp=none", bundle.path])
 
     let names =
-        previews
-        ? ["Preview fixtures"] : hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
+        reopen
+        ? ["Left fixture", "Right fixture", "Requested fixture"]
+        : previews
+            ? ["Preview fixtures"] : hidden ? ["Documents", "Desktop"] : ["First folder", "One & Two", "Photos 2026"]
     let destinations = try names.map { name in
         let url = temp.appendingPathComponent(name, isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
@@ -532,7 +811,11 @@ func codesign(_ arguments: [String]) throws {
         config.arguments += ["-AppleLanguages", "(en)"]
     }
     let instance: NSRunningApplication
-    if hidden {
+    if reopen {
+        try prepareReopening(destinations, domain: id)
+        config.arguments = ["-startup", "Previous tabs", "-showStorage", "NO", "-bookmarks", "<>"]
+        instance = try await workspace.openApplication(at: bundle, configuration: config)
+    } else if hidden {
         try prepareSplit(destinations, domain: id)
         config.arguments = [
             "-startup", "Previous tabs", "-appearance", "Dark", "-showStorage", "NO", "-bookmarks", "<>",
@@ -570,7 +853,9 @@ func codesign(_ arguments: [String]) throws {
     }
     var failure: Error?
     do {
-        if previews {
+        if reopen {
+            try await checkReopening(instance, browser: browser, bundle: bundle, folders: destinations)
+        } else if previews {
             try await checkPreviews(instance, browser: browser, in: expect(destinations[0]))
         } else if hidden {
             guard #available(macOS 14, *) else { throw CheckError.usage }

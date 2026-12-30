@@ -47,6 +47,8 @@ enum PaneCommand: String {
     case swap = "x"
     case equalize = "="
     case only = "o"
+    case grow = "+"
+    case shrink = "-"
 
     var edge: PaneEdge? {
         switch self {
@@ -56,6 +58,21 @@ enum PaneCommand: String {
         case .down: .bottom
         default: nil
         }
+    }
+}
+
+extension Page {
+    /// A narrow window may clamp the saved split. Resize from the visible
+    /// position and leave the saved ratio alone when already at a limit.
+    func resizedRatio(growing: Bool) -> CGFloat? {
+        guard right != nil, splitLength > 1 else { return nil }
+        let shown = PaneDivider(length: splitLength, stacked: stacked, ratio: ratio)
+        let splitLimits = shown.range
+        let step: CGFloat = (active === left) == growing ? 0.05 : -0.05
+        let now = min(splitLimits.upperBound, max(splitLimits.lowerBound, ratio))
+        let next = min(splitLimits.upperBound, max(splitLimits.lowerBound, now + step))
+        let proposed = PaneDivider(length: splitLength, stacked: stacked, ratio: next)
+        return proposed.first == shown.first ? nil : next
     }
 }
 
@@ -126,6 +143,8 @@ extension Workspace {
         case .next: perform(.switchPane)
         case .swap: swapPanes()
         case .equalize: tab.ratio = 0.5
+        case .grow, .shrink:
+            if let next = tab.resizedRatio(growing: command == .grow) { tab.ratio = next }
         case .only: if tab.right != nil { split() }
         default: break
         }
@@ -137,6 +156,22 @@ extension Workspace {
         if event.isARepeat { return true }
         paneGuide = false
         if event.keyCode == 53 { return true }
+        // A plus or angle bracket often requires Shift. Match the typed
+        // character on the current keyboard layout.
+        if page.right != nil, flags.subtracting([.shift, .control]).isEmpty {
+            switch event.charactersIgnoringModifiers {
+            case "=":
+                performPaneCommand(.equalize)
+                return true
+            case "+", ">":
+                performPaneCommand(.grow)
+                return true
+            case "-", "<":
+                performPaneCommand(.shrink)
+                return true
+            default: break
+            }
+        }
         guard flags.isEmpty || flags == .control else { return false }
         let command: PaneCommand?
         switch event.keyCode {
@@ -148,6 +183,7 @@ extension Workspace {
         default: command = PaneCommand(rawValue: event.charactersIgnoringModifiers?.lowercased() ?? "")
         }
         guard let command else { return false }
+        if page.right == nil, command == .grow || command == .shrink || command == .equalize { return false }
         performPaneCommand(command)
         return true
     }

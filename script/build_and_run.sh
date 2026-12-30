@@ -57,6 +57,22 @@ if [[ "${ROVE_UNIVERSAL:-0}" == 1 ]]; then
   xcrun lipo "$CONTENTS/MacOS/Rove" -verify_arch x86_64
 fi
 install -m 644 Resources/Info.plist "$CONTENTS/Info.plist"
+# Compile Icon Composer's layered artwork when a suitable Xcode is selected.
+# Command Line Tools alone can still build using the original static icon.
+sdk="$(xcrun --sdk macosx --show-sdk-version)"
+if [[ "${sdk%%.*}" -ge 26 ]] && xcrun --find actool >/dev/null 2>&1; then
+  target="$(plutil -extract LSMinimumSystemVersion raw -o - "$CONTENTS/Info.plist")"
+  xcrun actool Resources/Rove.icon --app-icon Rove --platform macosx \
+    --target-device mac --minimum-deployment-target "$target" \
+    --warnings --notices --output-format human-readable-text \
+    --output-partial-info-plist "$STAGE/Icon.plist" --compile "$CONTENTS/Resources"
+  [[ -s "$CONTENTS/Resources/Assets.car" ]]
+  icon="$(plutil -extract CFBundleIconName raw -o - "$STAGE/Icon.plist")"
+  [[ "$icon" == Rove ]]
+  plutil -insert CFBundleIconName -string "$icon" "$CONTENTS/Info.plist"
+  unlink "$STAGE/Icon.plist"
+fi
+# Keep the hand-rendered ICNS for older macOS releases and the DMG volume.
 install -m 644 Resources/Rove.icns "$CONTENTS/Resources/Rove.icns"
 ditto "$BIN_DIR/GhosttyKit_GhosttyTerminal.bundle" "$CONTENTS/Resources/GhosttyKit_GhosttyTerminal.bundle"
 ditto .build/artifacts/libghostty-spm/libghostty/GhosttyKit.xcframework/macos-arm64_x86_64/Headers/Licenses "$CONTENTS/Resources/Licenses"

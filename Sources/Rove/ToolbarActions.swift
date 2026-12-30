@@ -170,7 +170,9 @@ final class ToolbarActions: NSView, NSDraggingSource, NSMenuDelegate, NSMenuItem
                 || (action == .shelf && types.contains(.fileURL))
         else { return [] }
         wantsLayer = true
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor = NSColor.controlAccentColor.cgColor
+        }
         layer?.cornerRadius = 9
         layer?.borderWidth = 2
         return .copy
@@ -245,8 +247,12 @@ final class ToolbarActions: NSView, NSDraggingSource, NSMenuDelegate, NSMenuItem
             let selected = command?.active == true
             let active = isEnabled && hovering
             contentTintColor = selected ? .accent : .labelColor
-            let shade = NSColor.labelColor.withAlphaComponent(active ? 0.08 : 0)
-            layer?.backgroundColor = (selected ? NSColor.selection : shade).cgColor
+            // CALayer stores a resolved color. AppKit can update the toolbar
+            // outside a drawing pass while the window uses another appearance.
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let shade = NSColor.labelColor.withAlphaComponent(active ? 0.08 : 0)
+                layer?.backgroundColor = (selected ? NSColor.selection : shade).cgColor
+            }
             layer?.cornerRadius = glass ? min(14, bounds.width / 2) : 7
         }
         override func viewDidChangeEffectiveAppearance() {
@@ -394,10 +400,7 @@ extension Workspace {
         case .hidden: pane.hidden
         case .pin: pinned(pinURL)
         case .verticalTabs: verticalTabs
-        case .list: pane.displayMode == .list
-        case .columnsView: pane.displayMode == .columns
-        case .galleryView: pane.displayMode == .gallery
-        case .grid: pane.displayMode == .grid
+        case .list, .columnsView, .galleryView, .grid: pane.displayMode.action == action
         case .flat: pane.flat
         case .compare: page.comparing
         default: false

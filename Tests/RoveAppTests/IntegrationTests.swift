@@ -62,6 +62,33 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(w.tabs.count, 2)
     }
 
+    @MainActor func testReopeningDirectlyStartsOnlyTheRequestedPage() throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        let previous = w.page
+        w.split(nested, stacked: true)
+        let other = root.appendingPathComponent("Another", isDirectory: true)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        w.suspendForReopen()
+        defer { w.suspendForReopen() }
+
+        let first = w.startVisiblePanes(opening: [other])
+        XCTAssertEqual(first.count, 1)
+        XCTAssertTrue(w.pane.displayed)
+        XCTAssertEqual(w.pane.root, other)
+        XCTAssertTrue(previous.panes.allSatisfy { !$0.displayed })
+        let interim = w.pane
+
+        w.suspendForReopen()
+        let next = w.startVisiblePanes(opening: [other, root, nested])
+        XCTAssertEqual(next.count, 2)
+        XCTAssertTrue(w.page === previous)
+        XCTAssertTrue(w.pane === previous.right)
+        XCTAssertTrue(previous.panes.allSatisfy { $0.displayed })
+        XCTAssertFalse(interim.displayed)
+        XCTAssertEqual(w.tabs.count, 2)
+    }
+
     func testChangingBackDoesNotOverwritePreviousHandlerWithRove() {
         let previous = "example.file-browser"
         let rove = "local.rove.desktop"

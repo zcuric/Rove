@@ -5,6 +5,7 @@ struct Place: Identifiable {
     let url: URL
     let name: String
     let symbol: String
+    var detail: String? = nil
 }
 
 let favorites: [Place] = [
@@ -42,12 +43,11 @@ struct Sidebar: View {
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
-                        if favorites.contains(where: { !prefs.hiddenPlaces.contains($0.name) }) {
+                        let visible = favorites.filter { !prefs.hiddenPlaces.contains($0.name) }
+                        if !visible.isEmpty {
                             heading("Favorites")
                             if expanded("Favorites") {
-                                ForEach(favorites.filter { !prefs.hiddenPlaces.contains($0.name) }) { place in
-                                    location(place, favorite: true)
-                                }
+                                places(visible, section: .favorites)
                             }
                         }
                         pinned.padding(.top, 10)
@@ -55,12 +55,7 @@ struct Sidebar: View {
                         heading("Locations").padding(.top, 10)
                         if tabsInLocations { tabs.padding(.leading, 7).padding(.bottom, 3) }
                         if expanded("Locations") {
-                            location(Place(url: rootDisk, name: driveName, symbol: "internaldrive"))
-                            ForEach(volumes) { location($0) }
-                            location(
-                                Place(
-                                    url: home.appendingPathComponent(".Trash", isDirectory: true),
-                                    name: "Trash", symbol: "trash"))
+                            places(locations, section: .locations)
                         }
                         if tabsInLocations { recentSection }
                         if prefs.showTags {
@@ -69,11 +64,9 @@ struct Sidebar: View {
                             }.padding(.top, 10)
                         }
                     }.padding(.horizontal, glass ? 8 : 10).padding(.bottom, 12)
-                }.scrollIndicators(.automatic).task(id: tabsInLocations ? w.currentID : nil) {
-                    if tabsInLocations {
-                        await Task.yield()
-                        if !Task.isCancelled { reader.scrollTo(w.page.id) }
-                    }
+                }.scrollIndicators(.automatic).onChange(of: tabsInLocations ? selectedTab : nil, initial: true) {
+                    _, selection in
+                    if let selection { reader.scrollTo(selection.id) }
                 }
             }
             if prefs.showTabBar && w.verticalTabs && prefs.verticalPosition == .bottom { tabDock }
@@ -182,9 +175,33 @@ struct Sidebar: View {
     }
 
     private var tabsInLocations: Bool { prefs.showTabBar && w.verticalTabs && prefs.verticalPosition == .locations }
+    private var locations: [Place] {
+        let disk = Place(url: rootDisk, name: driveName, symbol: "internaldrive")
+        let trash = Place(url: home.appendingPathComponent(".Trash", isDirectory: true), name: "Trash", symbol: "trash")
+        return [disk] + volumes + [trash]
+    }
+
+    private func places(_ entries: [Place], section: PlaceList.Section) -> some View {
+        PlaceList(workspace: w, places: entries, section: section, active: pane.searching ? nil : pane.root.path)
+            .frame(maxWidth: .infinity)
+            .frame(height: PlaceList.height(entries))
+    }
+
     @ViewBuilder private var recentSection: some View {
         if prefs.rememberRecent && prefs.showRecent && !history.isEmpty { recent.padding(.top, 10) }
     }
+    private struct SelectedTab: Equatable {
+        let id: UUID
+        let index: Int
+    }
+
+    private var selectedTab: SelectedTab? {
+        guard expanded("Tabs"), let id = w.currentID,
+            let index = w.tabs.firstIndex(where: { $0.id == id })
+        else { return nil }
+        return SelectedTab(id: id, index: index)
+    }
+
     private var tabDock: some View {
         VStack(spacing: 0) {
             if prefs.verticalPosition == .bottom { Rule() }
@@ -193,14 +210,16 @@ struct Sidebar: View {
                     tabs.padding(.horizontal, 8)
                 }.scrollIndicators(.automatic)
                     .frame(height: 29 + (expanded("Tabs") ? min(CGFloat(w.tabs.count) * 33, 146) : 0))
-                    .onChange(of: w.currentID, initial: true) { _, id in if let id { reader.scrollTo(id) } }
+                    .onChange(of: selectedTab, initial: true) { _, selection in
+                        if let selection { reader.scrollTo(selection.id) }
+                    }
             }
             if prefs.verticalPosition == .top { Rule().padding(.horizontal, 12).padding(.vertical, 6) }
         }
     }
 
     private var tabs: some View {
-        VStack(spacing: 1) {
+        LazyVStack(spacing: 1) {
             HStack(spacing: 4) {
                 heading("Tabs")
                 Tool("rectangle.topthird.inset.filled", "Use horizontal tabs", size: 12, width: 23) {
@@ -269,49 +288,13 @@ struct Sidebar: View {
         VStack(alignment: .leading, spacing: 1) {
             heading("Recent Folders")
             if expanded("Recent Folders") {
-                let entries = history.map(URL.folder)
-                let groups = Dictionary(grouping: entries, by: { $0.displayName.lowercased() })
-                ForEach(entries, id: \.path) { url in
-                    let ambiguous = (groups[url.displayName.lowercased()]?.count ?? 0) > 1
-                    location(
-                        Place(url: url, name: url.displayName, symbol: "clock"), recent: true,
-                        detail: ambiguous ? url.deletingLastPathComponent().compactPath : nil)
-                }
+                places(PlaceList.recent(history), section: .recent)
             }
         }
     }
-    private func location(_ place: Place, favorite: Bool = false, recent: Bool = false, detail: String? = nil)
-        -> some View
-    {
-        row(
-            place.name, place.symbol, active: pane.root.path == place.url.path && !pane.searching, url: place.url,
-            detail: detail
-        ) {
-            if NSEvent.modifierFlags.contains(.command) {
-                w.newTab(place.url)
-            } else if NSEvent.modifierFlags.contains(.option) {
-                w.split(place.url)
-            } else {
-                pane.go(place.url)
-            }
-        }.contextMenu {
-            Button("Open in New Tab") { w.newTab(place.url) }
-            Button("Open in New Window") { w.newWindow(place.url) }
-            Button("Open in Other Pane") { w.split(place.url) }
-            if place.symbol != "trash" { FolderTransfers(w: w, folder: place.url) }
-            Button("Copy Path") { w.copyPaths([place.url]) }
-            Button(w.pinned(place.url) ? "Unpin Folder" : "Pin Folder") { w.togglePin(place.url) }
-            if place.symbol == "externaldrive" { Button("Eject…") { w.eject(place.url) } }
-            if favorite { Button("Hide in Sidebar") { prefs.hiddenPlaces.insert(place.name) } }
-            if recent {
-                Divider()
-                Button("Remove from Recent Folders") { w.recent.removeAll { $0 == place.url.path } }
-                Button("Clear Recent Folders") { w.recent = [] }
-            }
-        }
-    }
+
     private func row(
-        _ name: String, _ symbol: String, active: Bool, url: URL, detail: String? = nil, action: @escaping () -> Void
+        _ name: String, _ symbol: String, active: Bool, url: URL, action: @escaping () -> Void
     )
         -> some View
     {
@@ -319,16 +302,10 @@ struct Sidebar: View {
             HStack(spacing: 10) {
                 Image(systemName: symbol).font(.system(size: 14, weight: .medium))
                     .foregroundStyle(active ? Color.tint : Color.ink.opacity(0.76)).frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.system(size: 13.5, weight: active ? .semibold : .regular)).lineLimit(1)
-                        .foregroundStyle(active ? Color.tint : Color.ink)
-                    if let detail {
-                        Text(detail).font(.system(size: 11)).lineLimit(1).truncationMode(.head)
-                            .foregroundStyle(Color.muted)
-                    }
-                }
+                Text(name).font(.system(size: 13.5, weight: active ? .semibold : .regular)).lineLimit(1)
+                    .foregroundStyle(active ? Color.tint : Color.ink)
                 Spacer(minLength: 0)
-            }.padding(.horizontal, 10).frame(height: detail == nil ? 31 : 42)
+            }.padding(.horizontal, 10).frame(height: 31)
         }.buttonStyle(Press(active: active, radius: 7)).help(url.compactPath)
     }
 }

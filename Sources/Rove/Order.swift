@@ -91,12 +91,21 @@ enum Order: String, CaseIterable, Codable {
 enum SizePolicy {
     private static let manual: Set<String> = [
         home.path, home.path + "/Library", "/", "/Users", "/Volumes", "/System", "/Library",
-        "/private", "/dev", "/Network", "/cores",
+        "/private", "/dev", "/Network", "/cores", "/System/Volumes",
     ]
     static func automatic(_ path: String) -> Bool {
         if manual.contains(path) { return false }
         if path.hasPrefix("/Volumes/") {
             return path.dropFirst(9).contains("/")
+        }
+        if path.hasPrefix("/System/Volumes/") {
+            // APFS also exposes writable locations through the Data volume.
+            // Apply the same rules there as at their usual paths.
+            let volume = path.dropFirst("/System/Volumes/".count)
+            guard let slash = volume.firstIndex(of: "/") else { return false }
+            if volume[..<slash] == "Data" {
+                return automatic(String(volume[slash...]))
+            }
         }
         return true
     }

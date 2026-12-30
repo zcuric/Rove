@@ -518,6 +518,20 @@ final class BrowserTests: XCTestCase {
         XCTAssertEqual(p.rows.map(\.name), ["Fresh.txt"])
     }
 
+    @MainActor func testVolumeRootsOnlyCountAfterAnExplicitRequest() {
+        for path in [
+            "/", "/System", "/System/Volumes", "/System/Volumes/Data", "/System/Volumes/Preboot",
+            "/System/Volumes/Data/Users", "/System/Volumes/Data" + home.path, "/Volumes", "/Volumes/Backup",
+        ] {
+            XCTAssertFalse(SizePolicy.automatic(path), path)
+        }
+        for path in [
+            "/System/Volumes/Data/Applications", "/Volumes/Backup/Project", home.path + "/Projects",
+        ] {
+            XCTAssertTrue(SizePolicy.automatic(path), path)
+        }
+    }
+
     @MainActor func testMoveAndUndoUpdateSharedSizeSortAndInspector() async throws {
         let large = folders[1]
         let tiny = folders[2]

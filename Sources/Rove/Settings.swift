@@ -446,7 +446,7 @@ private struct ShortcutGuide: View {
             }
             Text(
                 prefs.finderKeys
-                    ? "Return renames files. Use ⌘↓ to open them. ⌘K stays assigned to the command palette."
+                    ? "Return renames while browsing and opens search results. ⌘↓ opens the selection."
                     : "Type in the file list to search. Press Return to open a selection or ⌘K to find any command."
             )
             .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.secondary)
@@ -469,13 +469,15 @@ private struct ShortcutGuide: View {
         var items = Action.allCases.map { ($0.rawValue, $0.hint) }.filter { !$0.1.isEmpty }
         items += [
             ("Open selection", "⌘↓"), ("Rename selection", "F2"), ("Quick Look", "F3"), ("New folder", "F7"),
-            ("Switch panes", "Tab"), ("Move between tabs", "⌃Tab / ⌃⇧Tab"),
+            ("Rename in a single pane", "F5"), ("Switch panes", "Tab"), ("Move between tabs", "⌃Tab / ⌃⇧Tab"),
             ("Expand or collapse a folder in List view", prefs.finderKeys ? "← / →" : "⌥← / ⌥→"),
             ("Copy a dragged item", "⌥ drag"), ("Move within Rove", "⌘ drag"), ("Create a Finder alias", "⌥⌘ drag"),
             ("Search names from the file list", "Type"), ("Clear search or dismiss", "Esc"),
             ("Search files in the palette", "⌘K   @"), ("Show only commands in the palette", "⌘K   >"),
-            ("Quick Open · Preview", "⌃/"), ("Quick Open · Split right or below", "⌃V / ⌃X"),
+            ("Quick Open or ⌘K @ · Preview", "↑ or ↓ then Space, or ⌃/"),
+            ("Quick Open · Split right or below", "⌃V / ⌃X"),
             ("Pane · Split right or below", "⌃W   V / S"), ("Pane · Focus by direction", "⌃W   H J K L"),
+            ("Pane · Grow or shrink", "⌃W   + / −"),
             ("Pane · Swap or equalize", "⌃W   X / ="), ("Pane · Keep only this pane", "⌃W   O"),
             ("Preview · Next or previous file", "J / K"), ("Preview · Find in text", "⌘F"),
             ("Preview · Previous or next PDF page", "← / →"),

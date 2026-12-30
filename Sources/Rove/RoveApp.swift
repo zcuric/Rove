@@ -107,6 +107,11 @@ final class RoveWindow: NSWindow, NSServicesMenuRequestor {
         if let reader = w.reader {
             return reader.key(event, flags: flags, editor: firstResponder as? NSTextView)
         }
+        // The window handles Space and menu shortcuts before keyDown reaches
+        // a file view. Keep them on the same side as the focused table.
+        if !w.paletteVisible, let focus = firstResponder, let other = w.page.other, other.listView === focus {
+            w.activate(other)
+        }
         if w.paneGuide {
             if firstResponder is NSTextView || w.terminalFocused {
                 w.paneGuide = false
@@ -212,13 +217,7 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     }
 
     func showBrowser(_ w: Workspace) {
-        // Start only the visible directories. Never wait here for a slow
-        // volume or a folder permission decision.
-        let listings = w.page.panes.map { pane in
-            let delivery = SearchDelivery()
-            pane.start(delivery: delivery)
-            return delivery
-        }
+        let listings = w.startVisiblePanes()
         let visible = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1360, height: 840)
         let size = NSSize(width: min(1290, visible.width - 65), height: min(820, visible.height - 62))
         let window = RoveWindow(
@@ -313,21 +312,22 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
 
     /// A normal close still ends shell sessions. Keep at most one prepared
     /// browser and its watched rows, never a hidden set of open windows.
-    private func reopenBrowser() {
+    private func reopenBrowser(opening folders: [URL] = []) {
         guard browsers.isEmpty else { return }
         if !w.preferences.keepReady || w.preferences.startup != .restore { discardReadyWindow() }
         guard let window = readyWindow else {
             // Startup policy can change more than once with Settings open.
             // Resolve it now, including a return to Previous Tabs.
-            replaceWorkspace(with: Workspace(sharing: w.library))
+            replaceWorkspace(with: Workspace(sharing: w.library, opening: folders))
             showBrowser(w)
             return
         }
         readyWindow = nil
         browsers[window] = w
         w.window = window
-        for pane in w.page.panes { pane.start() }
+        let listings = w.startVisiblePanes(opening: folders)
         window.browserToolbar?.resume()
+        for listing in listings { listing.deliverIfReady() }
         window.makeKeyAndOrderFront(nil)
         w.pane.focus()
     }
@@ -338,7 +338,11 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
     private func openFolders(_ urls: [URL]) {
         let folders = ServiceRequest.folders(urls)
         guard let first = folders.first else { return }
-        if browsers.isEmpty { reopenBrowser() }
+        if browsers.isEmpty {
+            reopenBrowser(opening: folders)
+            NSApp.activate()
+            return
+        }
         func available(_ browser: Workspace) -> Bool {
             browser.dialog == nil && browser.gallery == nil && browser.reader == nil && browser.assistant == nil
                 && browser.window?.attachedSheet == nil
@@ -595,10 +599,8 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
         if window?.attachedSheet != nil || w.dialog != nil { return false }
         switch action {
         case .compare: item.state = w.page.comparing ? .on : .off
-        case .list: item.state = w.pane.mode == .list ? .on : .off
-        case .columnsView: item.state = w.pane.mode == .columns ? .on : .off
-        case .galleryView: item.state = w.pane.mode == .gallery ? .on : .off
-        case .grid: item.state = w.pane.grid ? .on : .off
+        case .list, .columnsView, .galleryView, .grid:
+            item.state = w.pane.displayMode.action == action ? .on : .off
         case .hidden: item.state = w.pane.hidden ? .on : .off
         case .flat: item.state = w.pane.spot.flat ? .on : .off
         case .trash, .rename, .duplicate, .group, .moveTo, .copyTo:
@@ -610,6 +612,18 @@ final class RoveApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuIt
 }
 
 extension Workspace {
+    /// Resolve incoming folder requests before resuming the last window.
+    /// Only start the panes we intend to display, even when the previous
+    /// tab had a split or was waiting on a disconnected drive.
+    func startVisiblePanes(opening folders: [URL] = []) -> [SearchDelivery] {
+        for folder in folders { showFolder(folder) }
+        return page.panes.map { pane in
+            let delivery = SearchDelivery()
+            pane.start(delivery: delivery)
+            return delivery
+        }
+    }
+
     func newWindow(_ url: URL? = nil) {
         (NSApp.delegate as? RoveApp)?.showBrowser(Workspace(root: url ?? pane.root, sharing: library))
     }

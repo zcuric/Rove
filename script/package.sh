@@ -70,6 +70,11 @@ check_app() {
   [[ "$(plutil -extract CFBundleVersion raw -o - "$1/Contents/Info.plist")" == "$BUILD" ]]
   [[ "$(prerelease "$1")" == "$CHANNEL" ]]
   [[ -f "$1/Contents/Resources/CodeIcons/Icons.plist" ]]
+  [[ -s "$1/Contents/Resources/Rove.icns" ]]
+  if plutil -extract CFBundleIconName raw -o - "$1/Contents/Info.plist" >/dev/null 2>&1; then
+    [[ "$(plutil -extract CFBundleIconName raw -o - "$1/Contents/Info.plist")" == Rove ]]
+    [[ -s "$1/Contents/Resources/Assets.car" ]]
+  fi
   [[ -d "$1/Contents/Resources/GhosttyKit_GhosttyTerminal.bundle" ]]
   if LC_ALL=C grep -aFq -- "$ROOT" "$1/Contents/MacOS/Rove"; then
     echo "The binary contains the checkout path" >&2; exit 1

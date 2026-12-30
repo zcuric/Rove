@@ -5,6 +5,139 @@ import XCTest
 @testable import Rove
 
 extension BrowserTests {
+    func testSplitResizingHonorsBothMinimumsAndGivesEveryPointToAPane() {
+        for stacked in [false, true] {
+            for length in [0.0, 0.5, 1, 200, 290, 291, 292, 474, 475, 476, 521.5, 790, 1_279, 2_340] as [CGFloat] {
+                for ratio in [-0.5, 0.2, 0.25, 0.49, 0.5, 0.69, 0.8, 1.2] as [CGFloat] {
+                    let divider = PaneDivider(length: length, stacked: stacked, ratio: ratio)
+                    XCTAssertEqual(divider.first + divider.second, max(0, length - 1), accuracy: 0.0001)
+                    let minimum = min(stacked ? 145 : 237, divider.span / 2)
+                    XCTAssertGreaterThanOrEqual(min(divider.first, divider.second), minimum)
+                    XCTAssertTrue(divider.range.contains(0.5))
+                    XCTAssertEqual(divider.fraction(at: -99), divider.range.lowerBound)
+                    XCTAssertEqual(divider.fraction(at: length + 99), divider.range.upperBound)
+                    XCTAssertTrue(divider.range.lowerBound >= 0.2)
+                    XCTAssertTrue(divider.range.upperBound <= 0.8)
+                    let opposite = PaneDivider(length: length, stacked: stacked, ratio: 1 - ratio)
+                    XCTAssertEqual(opposite.second, divider.first, accuracy: 1)
+                    if divider.range.lowerBound < 0.5 {
+                        let n = (0.5 - divider.range.lowerBound) / divider.step
+                        XCTAssertEqual(n.rounded(), n, accuracy: 0.0001)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor func testResizeChordTargetsTheVisiblePaneAndReversesFromAClampedEdge() {
+        let w = Workspace(root: root)
+        let tab = w.page
+        w.performPaneCommand(.grow)
+        XCTAssertEqual(tab.ratio, 0.5)
+        for stacked in [false, true] {
+            w.split(folders[0], stacked: stacked)
+            w.activate(tab.left)
+            tab.splitLength = 1 + (stacked ? 145 : 237) / CGFloat(0.39)
+            tab.ratio = 0.2
+            w.performPaneCommand(.grow)
+            XCTAssertEqual(tab.ratio, 0.44, accuracy: 0.0001)
+            w.performPaneCommand(.shrink)
+            XCTAssertEqual(tab.ratio, 0.39, accuracy: 0.0001)
+            w.performPaneCommand(.next)
+            w.performPaneCommand(.grow)
+            XCTAssertEqual(tab.ratio, 0.39, accuracy: 0.0001)
+            w.performPaneCommand(.equalize)
+            w.performPaneCommand(.grow)
+            XCTAssertEqual(tab.ratio, 0.45, accuracy: 0.0001)
+            w.performPaneCommand(.shrink)
+            XCTAssertEqual(tab.ratio, 0.5, accuracy: 0.0001)
+            if !stacked {
+                // Both 70% and the upper bound render at 554 points.
+                tab.splitLength = 792
+                tab.ratio = 0.7
+                XCTAssertNil(tab.resizedRatio(growing: false))
+                XCTAssertNotNil(tab.resizedRatio(growing: true))
+            }
+            tab.ratio = 0.5
+            tab.splitLength = 201
+            w.performPaneCommand(.shrink)
+            XCTAssertEqual(tab.ratio, 0.5)
+            w.activate(tab.left)
+            w.performPaneCommand(.only)
+            XCTAssertNil(tab.right)
+        }
+    }
+
+    @MainActor func testF5NeverChangesToRenameInABusySplit() async throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        let source = w.pane
+        source.start()
+        defer { for pane in w.page.panes { pane.leave() } }
+        try await eventually { !source.loading && source.rows.count == 4 }
+        let name = "Resume.md"
+        source.selection = IndexSet(integer: try XCTUnwrap(source.rows.firstIndex { $0.name == name }))
+        let f5 = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .function, timestamp: 0, windowNumber: 0,
+                context: nil, characters: "\u{f708}", charactersIgnoringModifiers: "\u{f708}", isARepeat: false,
+                keyCode: 96))
+        XCTAssertTrue(fileKey(f5, pane: source))
+        XCTAssertEqual(w.dialog, .rename)
+        w.dialog = nil
+
+        w.split(folders[0], stacked: true)
+        w.activate(source)
+        let copy = folders[0].appendingPathComponent(name)
+        w.activity = "Copying"
+        XCTAssertTrue(fileKey(f5, pane: source))
+        XCTAssertNil(w.dialog)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertEqual(w.activity, "Copying")
+
+        w.activity = nil
+        XCTAssertTrue(fileKey(f5, pane: source))
+        try await eventually { w.activity == nil && FileManager.default.fileExists(atPath: copy.path) }
+        XCTAssertNil(w.dialog)
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name)), try Data(contentsOf: copy))
+    }
+
+    @MainActor func testTransferKeysUseTheReceivingPaneAndIgnoreDetachedTables() async throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        let left = w.pane
+        w.split(folders[0], stacked: true)
+        let right = try XCTUnwrap(w.page.right)
+        for pane in w.page.panes { pane.start() }
+        defer { for pane in w.tabs.flatMap(\.panes) { pane.leave() } }
+        try await eventually { left.rows.count == 4 && right.rows.count == 1 }
+        let selected = try XCTUnwrap(left.rows.firstIndex { $0.name == "Resume.md" })
+        left.selection = [selected]
+        right.selection = [0]
+        func key(_ code: UInt16) throws -> NSEvent {
+            let text = code == 96 ? "\u{f708}" : "\u{f709}"
+            return try XCTUnwrap(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .function, timestamp: 0, windowNumber: 0,
+                    context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+        // Keyboard or accessibility focus can enter a table without a click.
+        w.activate(left)
+        XCTAssertTrue(fileKey(try key(97), pane: right))
+        let moved = root.appendingPathComponent("contents.bin")
+        try await eventually { w.activity == nil }
+        XCTAssertTrue(w.pane === right)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: moved.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Resume.md").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folders[0].appendingPathComponent("Resume.md").path))
+        w.newTab(folders[1])
+        let active = w.pane
+        XCTAssertFalse(fileKey(try key(96), pane: left))
+        XCTAssertFalse(fileKey(try key(97), pane: right))
+        XCTAssertTrue(w.pane === active)
+        XCTAssertNil(w.dialog)
+    }
+
     @MainActor func testPaneGuideRoutesOneKeyAndRespectsEditors() throws {
         _ = NSApplication.shared
         let w = Workspace(root: root)
@@ -23,6 +156,8 @@ extension BrowserTests {
         }
         XCTAssertFalse(try key("v", 9))
         XCTAssertTrue(try key("w", 13, .control))
+        XCTAssertFalse(try key("-", 27))
+        XCTAssertTrue(try key("w", 13, .control))
         XCTAssertTrue(w.paneGuide)
         XCTAssertTrue(try key("v", 9))
         XCTAssertNotNil(w.page.right)
@@ -30,6 +165,20 @@ extension BrowserTests {
         XCTAssertTrue(try key("w", 13, .control))
         XCTAssertTrue(try key("h", 4))
         XCTAssertTrue(w.pane === w.page.left)
+        w.page.splitLength = 1_001
+        XCTAssertTrue(try key("w", 13, .control))
+        XCTAssertTrue(try key("+", 24, .shift))
+        XCTAssertEqual(w.page.ratio, 0.55, accuracy: 0.0001)
+        XCTAssertTrue(try key("w", 13, .control))
+        XCTAssertTrue(try key("<", 43, .shift))
+        XCTAssertEqual(w.page.ratio, 0.5, accuracy: 0.0001)
+        XCTAssertTrue(try key("w", 13, .control))
+        w.page.ratio = 0.6
+        XCTAssertTrue(try key("=", 24, .shift))
+        XCTAssertEqual(w.page.ratio, 0.5)
+        XCTAssertTrue(try key("w", 13, .control))
+        XCTAssertFalse(try key("+", 24, [.command, .shift]))
+        XCTAssertEqual(w.page.ratio, 0.5, accuracy: 0.0001)
         XCTAssertTrue(try key("w", 13, .control))
         XCTAssertTrue(try key("", 53))
         XCTAssertFalse(w.paneGuide)

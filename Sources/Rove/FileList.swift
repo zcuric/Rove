@@ -3,6 +3,12 @@ import SwiftUI
 
 @MainActor func fileKey(_ event: NSEvent, pane: Pane) -> Bool {
     guard let w = pane.owner else { return false }
+    // Accessibility and keyboard focus can enter a table without a click.
+    // Never dispatch a transfer through a different or detached selection.
+    if w.pane !== pane {
+        guard w.page.other === pane else { return false }
+        w.activate(pane)
+    }
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if modifiers == [.option] || (modifiers.isEmpty && w.preferences.finderKeys),
         event.keyCode == 123 || event.keyCode == 124,
@@ -36,7 +42,11 @@ import SwiftUI
                 return false
             }
         case 96:
-            if w.enabled(.copyAcross) { w.perform(.copyAcross) } else if !pane.selection.isEmpty { w.present(.rename) }
+            if w.page.other == nil {
+                if !pane.selection.isEmpty { w.present(.rename) }
+            } else if w.enabled(.copyAcross) {
+                w.perform(.copyAcross)
+            }
         case 97: if w.enabled(.moveAcross) { w.perform(.moveAcross) }
         case 98: w.present(.newFolder)
         case 99: w.quickLook()

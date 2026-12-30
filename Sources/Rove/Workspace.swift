@@ -208,6 +208,7 @@ final class Workspace {
         }
     }
     func switchTab(_ tab: Page) {
+        guard tabs.contains(where: { $0 === tab }) else { return }
         endPaletteForNavigation()
         paneGuide = false
         currentID = tab.id
@@ -224,11 +225,13 @@ final class Workspace {
         switchTab(tab)
     }
     func close(_ tab: Page) {
-        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.id == tab.id }) else {
+        guard tabs.contains(where: { $0 === tab }) else { return }
+        guard tabs.count > 1 else {
             window?.performClose(nil)
             return
         }
-        guard confirmEnd(tab.sessions) else { return }
+        // A terminal confirmation can run a nested event loop.
+        guard confirmEnd(tab.sessions), tabs.count > 1, let i = tabs.firstIndex(where: { $0 === tab }) else { return }
         for session in tab.sessions { session.terminate() }
         let active = tab.id == page.id
         closed.append(TabState(tab))
@@ -237,10 +240,11 @@ final class Workspace {
         if active { switchTab(tabs[min(i, tabs.count - 1)]) }
     }
     func closeOthers(_ tab: Page) {
-        let others = tabs.filter { $0 !== tab }
-        guard !others.isEmpty else { return }
+        guard tabs.count > 1, tabs.contains(where: { $0 === tab }) else { return }
+        let open = tabs
+        let others = open.filter { $0 !== tab }
         let sessions = others.flatMap(\.sessions)
-        guard confirmEnd(sessions) else { return }
+        guard confirmEnd(sessions), tabs.elementsEqual(open, by: { $0 === $1 }) else { return }
         for session in sessions { session.terminate() }
         closed.append(contentsOf: others.map(TabState.init))
         closed = Array(closed.suffix(16))
@@ -248,8 +252,9 @@ final class Workspace {
         switchTab(tab)
     }
     func duplicate(_ tab: Page) {
-        guard let copy = TabState(tab).restore(in: self) else { return }
-        let index = tabs.firstIndex { $0 === tab } ?? (tabs.count - 1)
+        guard let index = tabs.firstIndex(where: { $0 === tab }),
+            let copy = TabState(tab).restore(in: self)
+        else { return }
         tabs.insert(copy, at: index + 1)
         switchTab(copy)
     }
@@ -263,6 +268,15 @@ final class Workspace {
         }
         flash("No closed tabs available")
     }
+    // Both ends of a drag must still belong to this window when the drop arrives.
+    func moveTab(_ sourceID: UUID, onto target: Page) -> Bool {
+        guard let source = tabs.first(where: { $0.id == sourceID }),
+            let index = tabs.firstIndex(where: { $0 === target })
+        else { return false }
+        moveTab(source, to: index)
+        return true
+    }
+
     func moveTab(_ tab: Page, to index: Int) {
         guard let old = tabs.firstIndex(where: { $0 === tab }), index != old else { return }
         tabs.remove(at: old)

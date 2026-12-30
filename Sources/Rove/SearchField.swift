@@ -28,7 +28,33 @@ final class SearchDelivery: Sendable {
 
 /// A non-delayed native field. Hand the original key event to the field editor
 /// so keyboard layouts, composed characters and input methods work normally.
-final class SearchInput: NSTextField {
+final class SearchInput: NSSearchField {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBezeled = false
+        searchMenuTemplate = nil
+        recentsAutosaveName = nil
+        maximumRecents = 0
+        sendsSearchStringImmediately = true
+        sendsWholeSearchString = false
+        removeStandardButtons()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // AppKit can restore both buttons as a field enters an NSToolbar.
+        // The surrounding controls already provide search and clear actions.
+        if window != nil { removeStandardButtons() }
+    }
+
+    private func removeStandardButtons() {
+        guard let cell = cell as? NSSearchFieldCell else { return }
+        cell.searchButtonCell = nil
+        cell.cancelButtonCell = nil
+    }
+
     var onFocus: ((Bool) -> Void)?
     private var lastEdit: ContinuousClock.Instant?
     private(set) var previewAfter: ContinuousClock.Instant?
@@ -167,7 +193,7 @@ struct SearchField: NSViewRepresentable {
         }
     }
 
-    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+    @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
         let w: Workspace
         @Binding var focused: Bool
         init(_ w: Workspace, _ binding: Binding<Bool>) {

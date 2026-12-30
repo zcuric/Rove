@@ -86,7 +86,7 @@ extension Action {
 
 /// Lives above the hosting view. No sheet transition, window creation, application
 /// activation or deferred dispatch between Return and the selected command.
-@MainActor final class CommandPalette: NSView, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+@MainActor final class CommandPalette: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     enum Mode { case command, jump, quickOpen }
     private unowned let w: Workspace
     private let card = PaletteCard()
@@ -120,9 +120,11 @@ extension Action {
     private var fileQuery: QuickOpenQuery?
     private var showingFileResults: Bool { fileQuery != nil }
     private var fileMode: Bool { picker != nil || showingFileResults }
+    private var commandHint = ""
     private var completingDirectory = false
+    private var folderCompletions = false
     private var waitingForReturn = false
-    private var pendingFileMove: Int?
+    private var pendingMove: Int?
     private weak var previousFocus: NSView?
     private var previousRange: NSRange?
     private var priming = false
@@ -226,14 +228,14 @@ extension Action {
         }
         glyph.frame = NSRect(x: 19, y: 20, width: 21, height: 21)
         input.frame = NSRect(
-            x: 51, y: 18, width: max(1, width - (files ? 285 : showingFileResults ? 146 : 113)), height: 26)
+            x: 51, y: 18, width: max(1, width - (files ? 285 : peek.isHidden ? 113 : 146)), height: 26)
         peek.frame = NSRect(x: width - (files ? 224 : 87), y: 17, width: 28, height: 26)
         scope.frame = NSRect(x: width - 189, y: 18, width: 128, height: 24)
         escape.frame = NSRect(x: width - 51, y: 18, width: 35, height: 24)
         let resultsWidth = previewHost == nil ? width : (width * 0.53).rounded()
         scroll.frame = NSRect(x: 5, y: 68, width: resultsWidth - 10, height: height - 113)
         previewHost?.frame = NSRect(x: resultsWidth, y: 65, width: width - resultsWidth, height: height - 106)
-        let hints: CGFloat = files ? min(436, width * 0.69) : showingFileResults ? 246 : 152
+        let hints: CGFloat = files ? min(436, width * 0.69) : peek.isHidden ? 152 : 246
         status.frame = NSRect(x: 17, y: height - 26, width: max(1, width - hints - 43), height: 17)
         enter.frame = NSRect(x: width - hints - 18, y: height - 26, width: hints, height: 17)
         empty.frame = NSRect(x: 12, y: height / 2, width: resultsWidth - 24, height: 25)
@@ -396,7 +398,7 @@ extension Action {
         picker = nil
         removePreview()
         waitingForReturn = false
-        pendingFileMove = nil
+        pendingMove = nil
         lastParent = nil
         pathIndex.invalidate()
         window?.makeFirstResponder(nil)
@@ -499,13 +501,13 @@ extension Action {
     func resumeEditing() {
         // Focus changes and clicks must cancel the entire buffered command.
         // Keeping Return after dropping Down would open the first file.
-        pendingFileMove = nil
+        pendingMove = nil
         waitingForReturn = false
         picker?.pendingMove = 0
         picker?.pendingAction = nil
         guard input.navigatingResults else { return }
         input.resumeEditing()
-        if fileMode { updateFileHints() }
+        if !peek.isHidden { updateFileHints() }
     }
 
     private func updatePeekHelp() {
@@ -530,6 +532,7 @@ extension Action {
         lookup?.cancel()
         lookup = nil
         completingDirectory = false
+        folderCompletions = false
         generation &+= 1
         if let picker {
             searchFiles(picker, text)
@@ -543,6 +546,8 @@ extension Action {
             && (text.hasPrefix("/") || text.hasPrefix("~") || text.hasPrefix("./")
                 || text.hasPrefix("../") || text == "." || text == "..")
         let term = String(text.dropFirst(command || files ? 1 : 0)).trimmingCharacters(in: .whitespaces)
+        let folderOnly = jump || path
+        folderCompletions = folderOnly
         if files != showingFileResults {
             peek.isHidden = !files
             list.setAccessibilityLabel(files ? "Matching files" : "Suggestions")
@@ -563,11 +568,10 @@ extension Action {
         } else {
             status.stringValue =
                 jump || path ? "Tab completes a path" : "@ files in " + w.pane.root.displayName + "    ·    > commands"
-            enter.stringValue = jump || path ? "↩  Open folder" : "↑↓  Navigate    ↩  Run"
+            commandHint = jump || path ? "↩  Open folder" : "↑↓  Navigate    ↩  Run"
         }
         update(local)
         guard !command, path || files || !term.isEmpty else { return }
-        let folderOnly = jump || path
         var root = w.pane.root
         var engine = w.pane.index
         var needle = term
@@ -622,8 +626,8 @@ extension Action {
                 let anchor = max(self.list.selectedRow + 1, 4)
                 combined.insert(contentsOf: more, at: min(combined.count, anchor))
                 self.update(combined, keep: true)
-                if files, let move = self.pendingFileMove {
-                    self.pendingFileMove = nil
+                if let move = self.pendingMove {
+                    self.pendingMove = nil
                     if !combined.isEmpty {
                         self.select(min(combined.count - 1, move))
                     } else {
@@ -726,12 +730,12 @@ extension Action {
             return false
         }
         if event.isPreviewSpace, input.canPreview(in: window?.firstResponder), picker?.ready != false,
-            fileMode, selectedFile != nil
+            selectedFile != nil
         {
             if !event.isARepeat { togglePreview() }
             return true
         }
-        if fileMode, flags == .control, event.charactersIgnoringModifiers == "/" {
+        if flags == .control, event.charactersIgnoringModifiers == "/", fileMode || selectedFile != nil {
             if !event.isARepeat { togglePreview() }
             return true
         }
@@ -754,14 +758,15 @@ extension Action {
     }
 
     private var selectedFile: Entry? {
-        guard results.indices.contains(list.selectedRow), case .file(let hit) = results[list.selectedRow].target
+        guard !folderCompletions, results.indices.contains(list.selectedRow),
+            case .file(let hit) = results[list.selectedRow].target
         else { return nil }
         return hit
     }
 
     @objc private func togglePreview() {
         if previewHost == nil {
-            guard fileMode else { return }
+            guard fileMode || selectedFile != nil else { return }
             let host = NSHostingView(rootView: PickerPreview(pane: picker?.pane ?? w.pane, entry: nil))
             host.sizingOptions = []
             previewHost = host
@@ -786,7 +791,7 @@ extension Action {
         self.previewHost = nil
         peek.contentTintColor = .muted
         updatePeekHelp()
-        if fileMode { updateFileHints() }
+        if !peek.isHidden { updateFileHints() }
         needsLayout = true
     }
 
@@ -799,27 +804,29 @@ extension Action {
     }
 
     private func moveSelection(_ delta: Int) {
-        // An @ lookup is asynchronous. Apply arrows to its first batch
+        // A mixed query can have no matching commands. Apply arrows to its first batch
         // before any Return received in the same keyboard burst.
-        if showingFileResults, lookup != nil, results.isEmpty {
+        if lookup != nil, results.isEmpty {
             // Only the keystroke may change editing state. A late batch
             // must never collapse a subsequent selection in the field.
-            if let editor = input.currentEditor(), editor.selectedRange.length == 0 {
+            if !folderCompletions, let editor = input.currentEditor(), editor.selectedRange.length == 0 {
                 input.navigateResults()
-                updateFileHints()
+                if !peek.isHidden { updateFileHints() }
             }
-            pendingFileMove = max(0, (pendingFileMove ?? 0) + delta)
+            pendingMove = max(0, (pendingMove ?? 0) + delta)
             return
         }
         guard !results.isEmpty || picker?.ready == false else {
             resumeEditing()
             return
         }
-        if fileMode {
+        applyMove(delta)
+        if fileMode || selectedFile != nil {
             input.navigateResults()
             updateFileHints()
+        } else {
+            input.resumeEditing()
         }
-        applyMove(delta)
     }
 
     private func applyMove(_ delta: Int) {
@@ -881,6 +888,26 @@ extension Action {
             if list.selectedRow != next { select(next) }
         }
         if !keep && scroll.contentView.bounds.origin != .zero { list.scroll(.zero) }
+        selectionChanged()
+    }
+
+    // A command search can interleave files with tools and actions.
+    // Preview only real file rows. A command never inherits a file’s Space
+    // shortcut or leaves the previous file visible alongside it.
+    private func selectionChanged() {
+        if !fileMode {
+            let file = selectedFile != nil
+            if peek.isHidden == file {
+                peek.isHidden = !file
+                needsLayout = true
+            }
+            if !file {
+                removePreview()
+                if enter.stringValue != commandHint { enter.stringValue = commandHint }
+                return
+            }
+            updateFileHints()
+        }
         if previewHost != nil { updatePreview() }
     }
 
@@ -888,7 +915,7 @@ extension Action {
         guard results.indices.contains(row) else { return }
         list.selectRowIndexes([row], byExtendingSelection: false)
         list.scrollRowToVisible(row)
-        if previewHost != nil { updatePreview() }
+        selectionChanged()
     }
 
     @objc private func clicked() {

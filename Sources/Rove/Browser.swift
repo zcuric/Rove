@@ -1085,6 +1085,7 @@ final class Page: Identifiable {
     var right: Pane?
     var active: Pane
     var ratio: CGFloat = 0.5
+    var splitLength: CGFloat = 0
     var stacked = false
     var comparing = false
     var sessions = [TerminalSession]()

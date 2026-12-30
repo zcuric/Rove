@@ -364,6 +364,142 @@ final class InteractionTests: XCTestCase {
         }
     }
 
+    @MainActor func testSpaceFollowsFileRowsInMixedCommandsAndStopsAtACommand() async throws {
+        let w = try await start()
+        let rect = NSRect(x: -6000, y: -6000, width: 900, height: 580)
+        let window = RoveWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.workspace = w
+        w.paletteHost = try XCTUnwrap(window.contentView)
+        window.orderBack(nil)
+        let palette = w.palette
+        defer {
+            palette.dismiss()
+            window.close()
+            w.pane.leave()
+        }
+        let space = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        palette.show(.command, query: "Fi")
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        func isFile(_ option: PaletteOption) -> Bool {
+            if case .file = option.target { return true }
+            return false
+        }
+        try await eventually { palette.results.filter { isFile($0) }.count >= 2 }
+        let first = try XCTUnwrap(palette.results.firstIndex { isFile($0) })
+        XCTAssertGreaterThan(first, 0)
+        XCTAssertFalse(window.handlePaletteKey(space))
+        for _ in 0..<first { editor.doCommand(by: #selector(NSResponder.moveDown(_:))) }
+        XCTAssertEqual(palette.selectedRow, first)
+        XCTAssertTrue(window.handlePaletteKey(space))
+        XCTAssertEqual(palette.previewEntry?.name, palette.results[first].title)
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        XCTAssertEqual(palette.previewEntry?.name, palette.results[first + 1].title)
+        editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        editor.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        XCTAssertNil(palette.previewEntry)
+        XCTAssertFalse(window.handlePaletteKey(space))
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        XCTAssertTrue(window.handlePaletteKey(space))
+        editor.selectAll(nil)
+        XCTAssertFalse(window.handlePaletteKey(space))
+        editor.insertText(">New Folder", replacementRange: editor.selectedRange())
+        XCTAssertNil(palette.previewEntry)
+        XCTAssertFalse(window.handlePaletteKey(space))
+        XCTAssertEqual(editor.string, ">New Folder")
+    }
+
+    @MainActor func testPathCompletionsLeaveSpaceInTheTextEditor() async throws {
+        let w = try await start()
+        let rect = NSRect(x: -6000, y: -6000, width: 900, height: 580)
+        let window = RoveWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.workspace = w
+        w.paletteHost = try XCTUnwrap(window.contentView)
+        window.orderBack(nil)
+        let palette = w.palette
+        defer {
+            palette.dismiss()
+            window.close()
+            w.pane.leave()
+        }
+        let space = try XCTUnwrap(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        for mode in [CommandPalette.Mode.jump, .command] {
+            palette.show(mode, query: "./")
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            try await eventually { palette.results.count >= 2 }
+            editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+            guard case .file(let hit) = palette.results[palette.selectedRow].target else {
+                return XCTFail("Expected a folder completion")
+            }
+            XCTAssertTrue(hit.isDirectory)
+            XCTAssertFalse(window.handlePaletteKey(space))
+            XCTAssertNil(palette.previewEntry)
+            editor.insertText(" ", replacementRange: editor.selectedRange())
+            XCTAssertEqual(editor.string, "./ ")
+            palette.dismiss()
+        }
+    }
+
+    @MainActor func testPendingMixedArrowsPrecedeReturnAndCancelWithEditing() async throws {
+        _ = NSApplication.shared
+        let term = "tailwind665199"
+        for name in [term + "1", term + "2"] {
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        let w = Workspace(root: root)
+        w.pane.start()
+        try await eventually { !w.pane.loading && w.pane.rows.count == 6 }
+        let rect = NSRect(x: -6000, y: -6000, width: 900, height: 580)
+        let window = RoveWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.workspace = w
+        w.paletteHost = try XCTUnwrap(window.contentView)
+        window.orderBack(nil)
+        let palette = w.palette
+        defer {
+            palette.dismiss()
+            window.close()
+            w.pane.leave()
+        }
+        palette.show(.command, query: term)
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        try await eventually { palette.results.count == 2 }
+        guard case .file(let expected) = palette.results[1].target, expected.isDirectory else {
+            return XCTFail("Expected two folder matches")
+        }
+        // Keep the main actor until all three keys have been handled.
+        func typeBurst() {
+            palette.filter(term)
+            XCTAssertTrue(palette.results.isEmpty)
+            editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+            editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        }
+        typeBurst()
+        palette.resumeEditing()
+        try await eventually { palette.results.count == 2 }
+        XCTAssertEqual(palette.selectedRow, 0)
+        XCTAssertTrue(palette.visible)
+        typeBurst()
+        palette.filter(term + "1")
+        try await eventually { palette.results.count == 1 }
+        XCTAssertTrue(palette.visible)
+        XCTAssertEqual(w.pane.root, root)
+
+        typeBurst()
+        try await eventually { w.pane.root.path == expected.url.path }
+        XCTAssertFalse(palette.visible)
+    }
+
     @MainActor func testFolderSearchLeavesCompositionAndEmptyResultsToTheEditor() async throws {
         let w = try await start()
         let window = RoveWindow(

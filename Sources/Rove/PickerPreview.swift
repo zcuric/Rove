@@ -1,7 +1,7 @@
 import RoveCore
 import SwiftUI
 
-/// Created only when the Quick Open preview button is enabled.
+/// Created on demand for a file in Quick Open or the command palette.
 struct PickerPreview: View {
     let pane: Pane
     let entry: Entry?

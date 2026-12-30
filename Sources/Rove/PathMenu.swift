@@ -23,13 +23,17 @@ struct PathMenu: NSViewRepresentable {
     final class Button: NSButton {
         private weak var pane: Pane?
         private var kind: Kind?
+        private var hovered = false
 
         override init(frame: NSRect) {
             super.init(frame: frame)
             isBordered = false
             imagePosition = .imageOnly
             title = ""
-            contentTintColor = .accent
+            contentTintColor = .ink.withAlphaComponent(0.88)
+            addTrackingArea(
+                NSTrackingArea(
+                    rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited], owner: self))
             setAccessibilityRole(.menuButton)
             target = self
             action = #selector(show)
@@ -50,7 +54,26 @@ struct PathMenu: NSViewRepresentable {
                 }
             setAccessibilityLabel(name)
             image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)?
-                .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
+                .withSymbolConfiguration(.init(pointSize: size, weight: .medium))
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            hovered = true
+            needsDisplay = true
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            hovered = false
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let pressed = cell?.isHighlighted == true
+            if isEnabled && (pressed || hovered) {
+                NSColor.labelColor.withAlphaComponent(pressed ? 0.13 : 0.068).setFill()
+                NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+            }
+            super.draw(dirtyRect)
         }
 
         override var mouseDownCanMoveWindow: Bool { false }
@@ -58,7 +81,19 @@ struct PathMenu: NSViewRepresentable {
             if isEnabled { show() }
         }
 
-        override func accessibilityPerformPress() -> Bool { isEnabled && sendAction(action, to: self) }
+        override func accessibilityPerformPress() -> Bool {
+            guard isEnabled, let pane, kind != nil, window != nil else { return false }
+            // Let the accessibility request return before AppKit begins
+            // tracking the menu. A tab switch may have replaced this control.
+            DispatchQueue.main.async { [weak self, weak pane] in
+                guard let self, let pane, self.pane === pane, self.window?.isKeyWindow == true, self.isEnabled,
+                    !self.isHiddenOrHasHiddenAncestor
+                else { return }
+                self.show()
+            }
+            return true
+        }
+
         override func accessibilityPerformShowMenu() -> Bool { accessibilityPerformPress() }
 
         @objc private func show() {

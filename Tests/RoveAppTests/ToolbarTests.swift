@@ -15,6 +15,28 @@ final class ToolbarTests: XCTestCase {
         try FileManager.default.removeItem(at: root)
     }
 
+    @MainActor func testSelectedToolbarButtonResolvesItsOwnAppearance() throws {
+        _ = NSApplication.shared
+        let w = Workspace(root: root)
+        let saved = w.inspector
+        defer { w.inspector = saved }
+        w.inspector = true
+        let group = ToolbarActions(w, .inspector, placement: .init())
+        let button = try XCTUnwrap(group.subviews.first as? NSButton)
+        let light = try XCTUnwrap(NSAppearance(named: .aqua))
+        let dark = try XCTUnwrap(NSAppearance(named: .darkAqua))
+        for (requested, outside) in [(light, dark), (dark, light), (light, dark)] {
+            outside.performAsCurrentDrawingAppearance {
+                button.appearance = requested
+                button.viewDidChangeEffectiveAppearance()
+            }
+            let actual = try XCTUnwrap(button.layer?.backgroundColor)
+            requested.performAsCurrentDrawingAppearance {
+                XCTAssertEqual(actual, NSColor.selection.cgColor)
+            }
+        }
+    }
+
     @MainActor func testSingleButtonHasLiveVoiceOverLabelAndSystemFallback() async throws {
         _ = NSApplication.shared
         let w = Workspace(root: root)

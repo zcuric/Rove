@@ -1,6 +1,38 @@
 import RoveCore
 import SwiftUI
 
+/// Keep dragging, keyboard resizing and VoiceOver within the same limits.
+/// Shares exclude the one-point separator. In a very narrow area, the two
+/// panes divide the available space equally.
+struct PaneDivider {
+    let span: CGFloat
+    let range: ClosedRange<CGFloat>
+    let first: CGFloat
+    let second: CGFloat
+
+    init(length: CGFloat, stacked: Bool, ratio: CGFloat) {
+        span = max(0, length - 1)
+        let minimum = min(span / 2, stacked ? 145 : 237)
+        let lower = span == 0 ? 0.5 : max(0.2, minimum / span)
+        range = lower...(1 - lower)
+        let target = min(range.upperBound, max(lower, ratio))
+        first = min(span - minimum, max(minimum, (span * target).rounded()))
+        second = span - first
+    }
+
+    var share: CGFloat { span > 0 ? first / span : 0.5 }
+    var step: CGFloat {
+        // Keep 50% and both ends reachable when the minimum clamps the span.
+        let half = 0.5 - range.lowerBound
+        return half / max(1, (half / 0.05).rounded())
+    }
+
+    func fraction(at offset: CGFloat) -> CGFloat {
+        guard span > 0 else { return 0.5 }
+        return max(range.lowerBound, min(range.upperBound, offset / span))
+    }
+}
+
 struct Shell: View {
     @Bindable var w: Workspace
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -104,10 +136,9 @@ struct Shell: View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 1))
         return GeometryReader { geo in
             let length = stacked ? geo.size.height : geo.size.width
-            let minimum = min(length / 2, stacked ? 145 : 237)
-            let first =
-                tab.right == nil ? length : max(minimum, min(length - minimum - 1, (length * tab.ratio).rounded()))
-            let second = max(1, length - first - 1)
+            let divider = PaneDivider(length: length, stacked: stacked, ratio: tab.ratio)
+            let first = tab.right == nil ? length : divider.first
+            let second = divider.second
             layout {
                 // A swap moves the same two live browsers. Separate view
                 // slots can deliver leave() after the new slot's start().
@@ -122,10 +153,12 @@ struct Shell: View {
                 Color.clear.frame(width: stacked ? nil : 7, height: stacked ? 7 : nil)
                     .overlay { Rule(vertical: !stacked) }
                     .contentShape(Rectangle()).offset(x: stacked ? 0 : first - 3, y: stacked ? first - 3 : 0)
+                    .id(tab.id)
+                    .onChange(of: length, initial: true) { _, size in tab.splitLength = size }
                     .gesture(
                         DragGesture(minimumDistance: 1, coordinateSpace: .named("panes")).onChanged { value in
                             let at = stacked ? value.location.y : value.location.x
-                            tab.ratio = min(0.8, max(0.2, at / max(1, length)))
+                            tab.ratio = divider.fraction(at: at)
                         }
                     ).onTapGesture(count: 2) { tab.ratio = 0.5 }
                     .onHover {
@@ -140,8 +173,8 @@ struct Shell: View {
                         // which may be clamped in a narrow window.
                         ResizeSlider(
                             label: "Resize split",
-                            detail: splitDescription(first, length: length, stacked: stacked),
-                            position: first / max(1, length), range: 0.2...0.8, step: 0.05
+                            detail: splitDescription(first, length: divider.span, stacked: stacked),
+                            position: divider.share, range: divider.range, step: divider.step
                         ) { tab.ratio = $0 }
                         .accessibilityAction(named: "Make panes equal") { tab.ratio = 0.5 }
                     }
