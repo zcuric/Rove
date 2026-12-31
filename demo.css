@@ -304,6 +304,33 @@
 }
 #tab-menu button { display:block; width:100%; min-height:35px; text-align:left; padding-inline:11px; font-size:.875rem; white-space:normal; overflow-wrap:anywhere }
 #tab-menu button:is(:hover,:focus-visible) { background:var(--select); color:white; outline:none }
+/* Dragging a tab previews the split over the list without replacing its rows. */
+.dragging-tab .sample-tab > * { pointer-events:none }
+.sample-tab[draggable=true] { user-select:none; -webkit-user-select:none }
+.sample-tab[data-drop] { outline:2px solid var(--accent); outline-offset:-2px; position:relative }
+.sample-tab[data-drop]::after {
+  content:""; position:absolute; inset:0; border-radius:inherit; background:var(--accent); opacity:.19; pointer-events:none;
+}
+.sample-tab[data-drop=left]::after { right:50% }
+.sample-tab[data-drop=right]::after { left:50% }
+.sample-tab[data-drop=top]::after { bottom:50% }
+.sample-tab[data-drop=bottom]::after { top:50% }
+.demo-panes { position:relative }
+.tab-guide {
+  position:absolute; z-index:2; inset:0; display:flex; gap:5px; padding:6px; pointer-events:none;
+  background:color-mix(in srgb,var(--window) 72%,transparent); font-size:.92rem; font-weight:645; text-align:center;
+}
+.tab-guide:is([data-side=top],[data-side=bottom]) { flex-direction:column }
+.tab-guide > div { flex:1; min-width:0; border-radius:12px; box-shadow:inset 0 0 0 1px var(--edge); display:grid; place-items:center }
+.tab-guide .incoming { box-shadow:inset 0 0 0 2px var(--accent); background:color-mix(in srgb,var(--accent) 12%,transparent) }
+.tab-guide span,.tab-guide small,.tab-guide[data-side=reorder] {
+  background:var(--window); border-radius:10px; padding:9px 13px; box-shadow:0 1px 5px #12284419,0 0 0 1px var(--edge);
+}
+.tab-guide b { display:block; font-size:.8rem; color:var(--accent); margin-bottom:3px }
+.tab-guide small,.tab-guide[data-side=reorder] {
+  position:absolute; inset:auto auto 15px 50%; transform:translateX(-50%); white-space:pre;
+  border-radius:24px; font-size:.8rem; font-weight:560; padding-block:6px;
+}
 .sandbox.stacked .demo-panes { flex-direction:column }
 .stacked .sample-pane { min-height:0 }
 .stacked .sample-pane + .sample-pane { border-left:0; border-top:2px solid var(--edge) }
