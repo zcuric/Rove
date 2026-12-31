@@ -121,4 +121,4 @@ The film uses generated names and separate window recordings. The chart uses the
 
 ## Distribution
 
-The public beta is ad hoc signed. Gatekeeper can block it on another Mac. Publish checksums, let people try the browser demo first and provide a tagged source build. Developer ID signing, notarization, a fresh download on a separate Mac, and testing on physical Intel hardware are still useful release checks. Avoid recommending changes to system security settings.
+The first public betas used ad hoc signatures, which Gatekeeper can block. Build 42 uses a Developer ID signature and a stapled Apple notarization ticket. Check the [ZIP and extracted app](DISTRIBUTION.md) before publishing. A download on a separate Mac and a test on physical Intel hardware remain useful. Keep system security settings intact.

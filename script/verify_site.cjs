@@ -17,8 +17,8 @@ const version = readme.match(/^git clone --branch v([0-9]+\.[0-9]+\.[0-9]+-beta)
 assert(build && version, 'Missing public beta build or source tag');
 const tag = 'v' + version + '.' + build;
 const download = release + 'download/' + tag + '/';
-const dmg = download + 'Rove-' + version + '-macOS.dmg';
-const downloads = [dmg, dmg.replace(/\.dmg$/, '.zip'), download + 'SHA256SUMS', release + 'tag/' + tag];
+const zip = download + 'Rove-' + version + '-macOS.zip';
+const downloads = [zip, download + 'SHA256SUMS', release + 'tag/' + tag];
 assert(readme.includes('git clone --branch ' + tag + ' '));
 const header = readme.split('\n## Install')[0];
 const linked = Array.from(header.matchAll(/\]\((https:\/\/github\.com\/zcuric\/Rove\/releases\/[^)]+)\)/g), m => m[1]);
@@ -63,7 +63,11 @@ async function pageTests(page) {
     await page.evaluate(async () => {await document.fonts.ready; await Promise.all([...document.images].map(x=>{x.loading='eager';return x.decode()}))});
     const releaseLinks = await page.$$eval('a[href]', (anchors, base) =>
       anchors.map(a => a.href).filter(href => href.startsWith(base)), release);
-    assert.deepEqual(releaseLinks.sort(), [...downloads, dmg].sort(), 'Release links differ from README');
+    const ctas = await page.$$eval('a[download]', anchors => anchors.map(a => a.href));
+    assert.deepEqual(ctas, [zip, zip], 'Both download buttons should open the release ZIP');
+    assert((await page.$eval('.compat', el => el.innerText)).includes('Notarized by Apple'));
+    assert((await page.$eval('#download-mac .notice', el => el.innerText)).includes('Castel Code d.o.o.'));
+    assert.deepEqual(releaseLinks.sort(), [...downloads, zip].sort(), 'Release links differ from README');
     assert((await page.$eval('body', body => body.innerText)).includes(version.replace('-', ' ') + ' · Build ' + build + ' ·'));
     const dim = await page.evaluate(()=>{
       const body=document.body, w=innerWidth;

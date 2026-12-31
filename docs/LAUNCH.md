@@ -47,18 +47,18 @@ Attach [the silent walkthrough](../site/media/tab-split.mp4). It uses the actual
 
 ## First week
 
-1. **Before publishing**, test a fresh browser session, play the captioned movie, check the DMG checksum and read the Gatekeeper notice. Keep the release marked as a prerelease. Record the current download counts against the tag.
-2. **Day one**, use the sample-folder link in the launch post. Pin a short reply explaining that Finder can stay the default, that the beta is ad hoc signed, and that setup is reversible. Do not ask people to weaken system protections.
+1. **Before publishing**, test a fresh browser session, play the captioned movie, verify the ZIP checksum and run the distribution checks on the extracted app. Keep the release marked as a prerelease. Record the current download counts against the tag.
+2. **Day one**, use the sample-folder link in the launch post. Pin a short reply explaining that Finder can stay the default, that Apple notarized build 42 and that setup is reversible. Do not ask people to weaken system protections.
 3. **Day two**, share the measurement clip and method. Invite independent runs on other Macs. For a useful report, ask for the macOS version, chip, drive type, folder size, build and whether the inspector was enabled.
 4. **Day four**, share the short workflow clip and invite one concrete example of a failed task. For file-transfer reports, ask whether the source and destination were on the same volume. Ask for generated filenames and reproducible steps. Keep paths and personal screenshots out of public issues.
 5. **Day seven**, group reports by task. Prioritize data loss, failed copies, inaccessible controls and startup problems. Publish one short before-and-after clip when a reported issue is fixed. Keep requests for customizations separate from regressions.
 
 ## What to count
 
-Use GitHub's aggregate release asset counts and the repository's traffic summary. Compare a 24-hour snapshot with day seven, separately for DMG and ZIP. A download can be a retry or a verification request. It does not establish an install or active user. The demo has no analytics beacon.
+Use GitHub's aggregate release asset counts and the repository's traffic summary. Compare a 24-hour snapshot with day seven, for the release ZIP. A download can be a retry or a verification request. It does not establish an install or active user. The demo has no analytics beacon.
 
 ```sh
-gh api repos/zcuric/Rove/releases/tags/v0.1.0-beta.41 \
+gh api repos/zcuric/Rove/releases/tags/v0.1.0-beta.42 \
   --jq '.assets[] | [.name, .download_count] | @tsv'
 gh api repos/zcuric/Rove/traffic/views --jq '[.count, .uniques] | @tsv'
 ```

@@ -2,6 +2,8 @@
 
 These tests use real application windows on a single Mac. They time the actions that matter when moving through a folder tree. Internal search, sort, thumbnail and size timings are [reported separately](../README.md#performance).
 
+**[Build 41 filename lookup](archive/build-41)** · [Paired timings for 50,000 files](archive/build-41/selection.csv)
+
 **[Build 39 vs Finder](archive/build-39)** · [Open and return](archive/build-39/navigation.csv) · [Filename lookup](archive/build-39/selection.csv) · [Extra sessions](archive/build-39/recheck.csv) · [Typing in the search field](TYPING.md)
 
 **[Build 38 vs Finder](archive/build-38)** · [Open and return](archive/build-38/navigation.csv) · [Filename lookup](archive/build-38/selection.csv) · [Extra sessions](archive/build-38/recheck.csv)

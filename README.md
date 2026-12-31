@@ -2,9 +2,9 @@
 
 A native macOS file manager for people who work from the keyboard. Type to search the current folder, compare directories side by side, collect files on a shelf, or open a terminal right under the list.
 
-**[Download Rove 0.1.0 beta for Mac](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/Rove-0.1.0-beta-macOS.dmg)** · [ZIP](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/Rove-0.1.0-beta-macOS.zip) · [Checksums](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
+**[Download Rove 0.1.0 beta for Mac (ZIP)](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.42/Rove-0.1.0-beta-macOS.zip)** · [Checksum](https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.42/SHA256SUMS) · [Setup](#finder-integration) · [Benchmarks](#performance) · [Shortcuts](#shortcuts)
 
-**Build 41** · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.41)
+**Build 42** · Notarized by Apple · macOS 14 or later · Apple silicon and Intel · [Release notes](https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.42)
 
 ![Rove showing photo thumbnails, a second pane with folder sizes and three images on the shelf](docs/images/split.png)
 
@@ -14,32 +14,30 @@ A native macOS file manager for people who work from the keyboard. Type to searc
 
 The universal app targets Apple silicon and Intel Macs running macOS 14 or later. Classic works throughout that range. Liquid Glass requires macOS 26 or later. The full suite ran on Apple silicon. The Intel executable also passed live checks under Rosetta for opening folders, showing hidden files in splits and previewing files. Physical Intel hardware was untested.
 
-1. Open the DMG and drag **Rove** to **Applications**. If updating, finish active transfers and terminal sessions, quit Rove and replace your existing copy in the same Applications folder. Your tabs and settings stay in place.
+1. Open the ZIP and drag **Rove** to **Applications**. If updating, finish active transfers and terminal sessions, quit Rove and replace the old copy in the same Applications folder. This preserves your tabs and settings.
 2. Launch Rove from Applications. It can remember tabs and split layouts. Shell processes, temporary searches, file selections and Undo history end with the session.
 3. For Finder shortcuts or default folder handling, choose **Rove → Set Up Folder Opening…**. [How to switch back](#finder-integration).
 
 **Folder access.** macOS may ask about Desktop, Documents or Downloads when you first open a folder or after an update. Other panes can keep loading. To review a decision, see [Apple’s Files & Folders guide](https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac). Rove keeps disconnected folders in their tabs so you can reconnect and choose **Try Again**.
 
-**Signing.** This release is ad hoc signed and has no Apple notarization. Gatekeeper may block the downloaded copy. See [Apple’s guidance for opening downloaded apps](https://support.apple.com/en-us/102445). You can also build from source with Xcode and install in your own Applications folder.
+**Signing.** Castel Code d.o.o. signed build 42 with Developer ID. Apple notarized the app and the ZIP includes its ticket. If you saw “Rove Not Opened” with an older beta, use the ZIP above and check that you’re opening the new copy. If macOS still blocks it, [review Apple’s guidance](https://support.apple.com/en-us/102445). You can also build from source with Xcode.
 
 ```sh
-git clone --branch v0.1.0-beta.41 https://github.com/zcuric/Rove.git
+git clone --branch v0.1.0-beta.42 https://github.com/zcuric/Rove.git
 cd Rove
 ./script/install.sh
 ```
 
 <details>
-<summary>Installer and integrity check</summary>
+<summary>Verify the download</summary>
 
-![Rove disk image with drag-to-Applications instructions](docs/images/install.png)
-
-Download the two archives and SHA256SUMS into one folder, then run `shasum -a 256 -c SHA256SUMS` there. For a single archive, run `shasum -a 256 Rove-0.1.0-beta-macOS.dmg` and compare it with its line in SHA256SUMS. A checksum verifies the bytes against the release manifest. Apple’s Developer ID and notarization checks are separate.
+Download the ZIP and SHA256SUMS to the same folder and run `shasum -a 256 -c SHA256SUMS` there. The build 42 ZIP has SHA-256 `4ca620f9fae4baabab639914aed4e8f899af67032ece57b0aeecdae9296a945e`. After extracting it on macOS, run `spctl --assess --type execute --verbose=4 Rove.app` to check Gatekeeper’s verdict. The release app should report `Notarized Developer ID`.
 
 </details>
 
 ## Get started
 
-**New in build 41** · Drag a tab onto another tab. Move toward the left, right, top or bottom of the destination tab to preview the layout. Release to join them. Choose **Separate Tabs** to put both folders back. [Group tabs by project](#tab-groups), pin the ones you use every day or move a tab to another Rove window.
+**Split tabs** · Drag a tab onto another tab. Move toward the left, right, top or bottom of the destination tab to preview the layout. Release to join them. Choose **Separate Tabs** to put both folders back. [Group tabs by project](#tab-groups), pin the ones you use every day or move a tab to another Rove window.
 
 **Copy between tabs** · Copy music or any other files by dragging them straight onto another tab or a drive in the sidebar. Check the highlighted destination and the path at the bottom of the window before releasing. If the tab has a split, it uses the pane that was active last.
 
@@ -419,7 +417,7 @@ open dist/Rove.app
 
 **Measure startup.** Run `swift script/measure_startup.swift --repeat 6 dist/Rove.app` for fresh processes. Add `--tabs 48` to restore 47 other folders with the final tab selected. Use `--vertical` for sidebar tabs. Add `--reopen 4` to also close and reopen the same process, alternating an unchanged folder with a new file. The CSV separates time to the first on-screen window from time to a verified file count and filename through Accessibility. A new process can still benefit from the operating system’s file cache.
 
-**Build a release.** Run `./script/package.sh` to build a universal app, verify both slices, create a DMG and a ZIP, reopen both, check their contents and produce `dist/SHA256SUMS`. Eject any Rove disk image first. The installer layout uses Python 3, pip and two hash-pinned release-only libraries. Set `ROVE_PLAIN_DMG=1` to omit the custom layout and Python dependencies. See [distribution and signing](docs/DISTRIBUTION.md) for a Developer ID build.
+**Package a release.** Run `./script/package.sh --notarized-zip /path/to/Rove.app` on an Apple-notarized Xcode export. The packager verifies the app and the copy extracted from the ZIP. [Distribution and signing](docs/DISTRIBUTION.md) covers cloud signing and local DMG builds.
 
 To run the optional window, image, terminal and performance checks, generate an isolated fixture in a new directory. Its 12 synthetic JPEGs require no access to your photos. Reuse the same fixture on later runs by skipping the first three commands.
 
@@ -440,6 +438,10 @@ Window tests write only their own window renders to **.build/RoveUI/Screens**. T
 **Check the search index.** Run `ROVE_BENCHMARK=1 ./script/swift_macos.sh test -c release --filter RefinementTests` to compare 15,300 edits with full scans of 4,096 generated filenames. The [test](Tests/RoveCoreTests/RefinementTests.swift) checks match counts and the order of every result as you type, backspace, change filters and vary the result limit. It needs no screen access or existing files.
 
 ## Performance
+
+### Filename lookup in build 41
+
+In one open folder of **50,000 generated files**, Rove’s filter took **24.9 ms** from the last keystroke to a stable, selected row. Finder’s type-to-select took **742.7 ms**. These are medians across the same 20 filename prefixes on an M3 Pro with a warm cache. [See the paired results and timing method](benchmarks/archive/build-41/).
 
 ### Typing in the current folder in build 39
 

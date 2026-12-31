@@ -62,10 +62,10 @@
         <h1 class="ts-title" id="headline">Find it.<br>Keep your<br> place.</h1>
         <p>A file manager for Mac. Search the folder you’re in, preview with Space and go back to the exact file you left.</p>
         <div class="actions">
-          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
+          <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.42/Rove-0.1.0-beta-macOS.zip" download><svg><use href="#download"/></svg>Download for Mac</a>
           <a class="film-link" href="#film"><svg><use href="#play"/></svg>Watch the film</a>
         </div>
-        <p class="compat">0.1.0 beta · macOS 14+ · Apple silicon and Intel<br>Ad hoc signed. <a href="#download-mac">No Apple notarization.</a></p>
+        <p class="compat">0.1.0 beta · macOS 14+ · Apple silicon and Intel<br>Notarized by Apple. <a href="#download-mac">Install from the ZIP</a>.</p>
       </div>
       <div class="showcase">
         <img class="coast" src="art/vis.jpg" alt="" fetchpriority="high" width="2340" height="900">
@@ -235,7 +235,7 @@
       </div>
       <p class="score" hidden><span id="score"></span> <button type="button" class="inline" id="compare-finder" aria-controls="bars method">See Finder’s best result</button></p>
       <p class="evidence"><span id="bench-build"></span>M3 Pro · 36 GiB · macOS 27.2.1 · Warm disk cache. <span id="evidence-note"></span></p>
-      <div class="evidence-links"><a id="raw-run" href="https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-39">All measurements <svg><use href="#arrow"/></svg></a><a href="https://github.com/zcuric/Rove/blob/main/benchmarks/README.md">Run the tests <svg><use href="#arrow"/></svg></a></div>
+      <div class="evidence-links"><a href="https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-41">Build 41 search test <svg><use href="#arrow"/></svg></a><a id="raw-run" href="https://github.com/zcuric/Rove/tree/main/benchmarks/archive/build-39">All measurements <svg><use href="#arrow"/></svg></a><a href="https://github.com/zcuric/Rove/blob/main/benchmarks/README.md">Run the tests <svg><use href="#arrow"/></svg></a></div>
     </section>
 
     <section class="feature wrap" aria-labelledby="views-title">
@@ -284,7 +284,7 @@
         <h2 class="ts-title" id="setup-title">At home on<br> your Mac.</h2>
         <div>
           <h3>Try it with sample files</h3>
-          <p>Drag Rove to Applications and open it there. On a new profile, opening Rove directly shows the welcome tour. Opening a folder goes straight to your files. You can skip it or replay it from Help → Welcome to Rove.</p>
+          <p>Open the ZIP, drag Rove to Applications and open it there. On a new profile, opening Rove directly shows the welcome tour. Opening a folder goes straight to your files. You can skip it or replay it from Help → Welcome to Rove.</p>
           <h3>Keep your shortcuts</h3>
           <p>Choose the Finder preset for familiar keys. Keep Return for Rename and ⌘↓ for Open, or use Rove’s keys instead.</p>
           <h3>Choose your default</h3>
@@ -305,20 +305,19 @@
         <details><summary>What happens to my files?</summary><p>The web demo uses samples in this tab. The Mac app browses real files and uses the system Trash. Search and preview run locally. Commands and AI tools that you choose to run may send data to their own providers.</p></details>
         <details><summary>What permissions does it need?</summary><p>macOS may request access to a protected folder when you open it. Review these choices in System Settings → Privacy &amp; Security → Files &amp; Folders. The file browser needs neither Accessibility nor Screen Recording.</p></details>
         <details><summary>Which Macs can run it?</summary><p>The universal build targets macOS 14 and later on Apple silicon and Intel. Liquid Glass requires macOS 26 or later. Classic works throughout the supported range. We tested the Intel executable under Rosetta.</p></details>
-        <details><summary>Why might macOS block the download?</summary><p>This beta is signed locally and has no Apple notarization. Gatekeeper can block it. Read <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> before deciding whether to open it. You can also <a href="https://github.com/zcuric/Rove#build-and-verification">build from source</a>.</p></details>
+        <details><summary>What if my Mac says “Rove Not Opened”?</summary><p>Older betas used a local signature. Castel Code d.o.o. signed build 42 with Developer ID, and Apple notarized the app. Download the <a href="#download-mac">current ZIP</a>, quit Rove and replace the older app. If macOS still blocks the new copy, see <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a>.</p></details>
         <details><summary>How can I help shape the beta?</summary><p>Try one task you do every day. If something slows you down, <a href="https://github.com/zcuric/Rove/issues/new">open an issue</a> with your build, macOS version and what you expected. Keep private filenames and paths out of reports.</p></details>
       </div>
     </section>
     <section id="download-mac" class="download-area" aria-labelledby="download-title">
       <img src="art/rove-256.png?v=33" loading="lazy" width="116" height="116" alt="">
       <h2 class="ts-title" id="download-title">Take Rove for a spin.</h2>
-      <p>0.1.0 beta · Build 41 · macOS 14 or later</p>
-      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/Rove-0.1.0-beta-macOS.dmg" download><svg><use href="#download"/></svg>Download for Mac</a>
-      <p class="notice">Ad hoc signed. This beta has no Apple notarization.<br>Gatekeeper may block the download. <a href="https://support.apple.com/en-us/102445">Learn why</a></p>
+      <p>0.1.0 beta · Build 42 · macOS 14 or later</p>
+      <a class="button ts-button primary" href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.42/Rove-0.1.0-beta-macOS.zip" download><svg><use href="#download"/></svg>Download for Mac</a>
+      <p class="notice">Signed by Castel Code d.o.o. and notarized by Apple.<br>Open the ZIP and drag Rove to Applications.</p>
       <div class="alt-downloads">
-        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/Rove-0.1.0-beta-macOS.zip">ZIP</a>
-        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.41/SHA256SUMS">Checksums</a>
-        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.41">Release notes</a>
+        <a href="https://github.com/zcuric/Rove/releases/download/v0.1.0-beta.42/SHA256SUMS">Checksum</a>
+        <a href="https://github.com/zcuric/Rove/releases/tag/v0.1.0-beta.42">Release notes</a>
         <a href="https://github.com/zcuric/Rove#install">Install guide</a>
       </div>
     </section>
