@@ -89,7 +89,7 @@ extension NSView {
 /// a drop to a different directory.
 struct FileDropDestination: Equatable {
     let folder: URL
-    private let tabID: UUID?
+    fileprivate let tabID: UUID?
     private let paneID: UUID?
 
     init(folder: URL) {
@@ -120,8 +120,8 @@ struct FileDropDestination: Equatable {
     }
 }
 
-/// An AppKit destination for real file URLs only. Tab drags still go to
-/// SwiftUI's own-process reorder target. Clicks and scrolling pass through.
+/// The tab button has one AppKit destination. File URLs and Rove's
+/// private tab type are disjoint. Clicks and scrolling pass through.
 struct FolderDropTarget: NSViewRepresentable {
     let w: Workspace
     let destination: FileDropDestination
@@ -139,12 +139,16 @@ struct FolderDropTarget: NSViewRepresentable {
     private var sequence: Int?
     private var count = 0
     private var current: NSDragOperation = []
+    private var tabDrag: TabDropSession?
+    private static let files: [NSPasteboard.PasteboardType] = [.fileURL, .init("NSFilenamesPboardType")]
+
+    override var isFlipped: Bool { true }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         // On newer macOS, visibleRect can extend to the entire unclipped hosting view.
         clipsToBounds = true
-        registerForDraggedTypes([.fileURL, .init("NSFilenamesPboardType")])
+        registerForDraggedTypes(Self.files)
         setAccessibilityElement(false)
     }
 
@@ -153,6 +157,10 @@ struct FolderDropTarget: NSViewRepresentable {
     func configure(_ w: Workspace, _ next: FileDropDestination) {
         if destination != next || workspace !== w {
             clear()
+            if (destination?.tabID != nil) != (next.tabID != nil) {
+                unregisterDraggedTypes()
+                registerForDraggedTypes(next.tabID == nil ? Self.files : Self.files + [DraggedTab.pasteboardType])
+            }
             workspace = w
             destination = next
         }
@@ -166,6 +174,7 @@ struct FolderDropTarget: NSViewRepresentable {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if let tabDrag { return tabDrag.draw(in: bounds) }
         guard !current.isEmpty else { return }
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 8, yRadius: 8)
         NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
@@ -177,7 +186,15 @@ struct FolderDropTarget: NSViewRepresentable {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         clear()
-        guard let workspace, let destination, destination.accepts(in: workspace) else { return [] }
+        guard let workspace, let destination else { return [] }
+        if sender.draggingPasteboard.availableType(from: [DraggedTab.pasteboardType]) != nil {
+            guard let id = destination.tabID,
+                let drag = TabDropSession(sender, in: workspace, owner: self, targetID: id)
+            else { return [] }
+            tabDrag = drag
+            return draggingUpdated(sender)
+        }
+        guard destination.accepts(in: workspace) else { return [] }
         entered = destination
         sequence = sender.draggingSequenceNumber
         count = max(1, sender.draggingPasteboard.pasteboardItems?.count ?? 1)
@@ -196,6 +213,9 @@ struct FolderDropTarget: NSViewRepresentable {
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if let tabDrag, let workspace {
+            return tabDrag.update(sender, in: workspace, view: self, reorder: NSEvent.modifierFlags.contains(.shift))
+        }
         let next = operation(sender)
         if current != next, let workspace, let entered {
             current = next
@@ -210,11 +230,17 @@ struct FolderDropTarget: NSViewRepresentable {
     override func draggingEnded(_ sender: NSDraggingInfo) { clear() }
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        !current.isEmpty && operation(sender) == current
+        if let tabDrag, let workspace {
+            return tabDrag.prepared(sender, in: workspace, view: self, reorder: NSEvent.modifierFlags.contains(.shift))
+        }
+        return !current.isEmpty && operation(sender) == current
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { clear() }
+        if let tabDrag, let workspace {
+            return tabDrag.perform(sender, in: workspace, view: self, reorder: NSEvent.modifierFlags.contains(.shift))
+        }
         guard let workspace, let entered, prepareForDragOperation(sender) else { return false }
         guard let urls = fileURLs(sender.draggingPasteboard), !urls.isEmpty else {
             workspace.flash("The drag didn’t contain readable files", icon: "exclamationmark.triangle")
@@ -224,6 +250,8 @@ struct FolderDropTarget: NSViewRepresentable {
     }
 
     private func clear() {
+        tabDrag?.clear(in: workspace, view: self)
+        tabDrag = nil
         entered = nil
         sequence = nil
         if !current.isEmpty {

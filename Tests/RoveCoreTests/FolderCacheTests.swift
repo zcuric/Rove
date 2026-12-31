@@ -241,6 +241,9 @@ final class FolderCacheTests: XCTestCase {
             try fm.createDirectory(at: url, withIntermediateDirectories: true)
             try Data(count: i + 2).write(to: url.appendingPathComponent("data"))
         }
+        // Once the middle folder scrolls offscreen, a late creation event
+        // would invalidate it too. Drain fixture writes before the two edits.
+        try await finishSetup(in: root, name: ".ready", bytes: 0)
         let cache = FolderSizeCache(parallelism: 1)
         let client = UUID()
         defer { cache.untrack(client) }

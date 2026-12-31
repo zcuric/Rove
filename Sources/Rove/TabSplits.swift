@@ -7,9 +7,15 @@ extension Workspace {
         switchTab(tab)
     }
 
-    /// Keep the live browsers, including selections and in-flight searches.
     @discardableResult
     func joinTabs(_ first: Page, _ second: Page, stacked: Bool = false) -> Bool {
+        joinTabs(first, second, at: stacked ? .bottom : .right)
+    }
+
+    /// The second tab is the incoming one. Its pane stays focused regardless
+    /// of the chosen edge or which tab keeps the pin or group in the strip.
+    @discardableResult
+    func joinTabs(_ first: Page, _ second: Page, at edge: PaneEdge) -> Bool {
         guard first !== second, first.right == nil, second.right == nil, allowsTabChanges,
             let a = tabs.firstIndex(where: { $0 === first }),
             let b = tabs.firstIndex(where: { $0 === second })
@@ -20,9 +26,10 @@ extension Workspace {
         let host = keepSecond ? second : first
         let guest = keepSecond ? first : second
         let guestIndex = keepSecond ? a : b
-        let left = first.left
-        let right = second.left
-        host.splitOrigin = SplitOrigin(index: guestIndex, placement: guest.placement, onLeft: keepSecond)
+        let original = first.left
+        let incoming = second.left
+        let leading = edge.leading ? incoming : original
+        host.splitOrigin = SplitOrigin(index: guestIndex, placement: guest.placement, onLeft: guest.left === leading)
         for tab in [first, second] {
             if tab.consoleVisible, let session = tab.session {
                 host.splitConsoles[tab.left.id] = session.id
@@ -34,11 +41,11 @@ extension Workspace {
         guest.sessions.removeAll()
         host.consoleVisible = visible != nil
         host.consoleID = visible?.id ?? host.consoleID
-        host.left = left
-        host.right = right
-        host.active = right
+        host.left = leading
+        host.right = edge.leading ? original : incoming
+        host.active = incoming
         host.zoomed = false
-        host.stacked = stacked
+        host.stacked = edge.stacked
         host.ratio = 0.5
         var order = tabs
         order.remove(at: guestIndex)

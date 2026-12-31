@@ -119,6 +119,72 @@ async function pageTests(page) {
       await click('#tab-menu button:nth-child('+(row+1)+')');
     };
     const countPanes = () => page.$$eval('.sample-pane',rows=>rows.length);
+    // Exercise Chrome's native drag handling on the tab labels themselves.
+    // While hovering, both the selected row and the list node must survive.
+    if(width === 1440 || width === 393) {
+      await page.$eval('.sandbox', n=>n.scrollIntoView({block:'center',behavior:'instant'}));
+      const dragBetweenTabs = async (side, cancel=false, from=1) => {
+        const row = await page.$(active);
+        const boxes = await page.$$eval('.sample-tab', tabs=>tabs.map(n=>{
+          const {x,y,width,height}=n.getBoundingClientRect();
+          return {x,y,width,height};
+        }));
+        const source = boxes[from], target = boxes[1-from];
+        const move = (r,x,y,steps=1)=>page.mouse.move(r.x+x*r.width,r.y+y*r.height,{steps});
+        const point = {top:[.50,.16],bottom:[.50,.82],left:[.18,.5],right:[.83,.5],reorder:[.5,.5]};
+        await move(source,.36,.48);
+        await page.mouse.down();
+        await move(source,from ? .20 : .60,.48,3);
+        if(side==='reorder') await page.keyboard.down('Shift');
+        await move(target,...point[side],12);
+        await page.waitForSelector('.sample-tab[data-drop="'+side+'"]',{timeout:2400});
+        assert.equal(await countPanes(),1);
+        assert.equal(await page.$eval('.tab-guide',e=>e.dataset.side),side);
+        assert.equal(await row.evaluate(n=>n.isConnected && n.getAttribute('aria-selected')==='true'),true);
+        await row.dispose();
+        if(side==='right' || side==='bottom') await snap('drop-'+side);
+        if(cancel) {
+          await move(source,.40,.48,4);
+          await page.waitForSelector('.tab-guide',{hidden:true,timeout:1400});
+        }
+        await page.mouse.up();
+        if(side==='reorder') await page.keyboard.up('Shift');
+        await page.waitForSelector('.tab-guide',{hidden:true,timeout:1400});
+        if(cancel || side==='reorder') {
+          assert.equal(await countPanes(),1);
+          return;
+        }
+        await page.waitForSelector('.is-split',{timeout:1600});
+        assert.equal(await countPanes(),2);
+        const first = side==='left'||side==='top';
+        const stacked = side==='top'||side==='bottom';
+        assert.equal(await page.$eval('.demo-panes',e=>getComputedStyle(e).flexDirection),stacked?'column':'row');
+        assert.equal(await page.$eval('.sample-pane.active',n=>n.dataset.pane),first?'0':'1');
+        assert.match(await sel('.sample-pane.active .sample-path'),from ? /Shortlist/ : /Trip to Vis/);
+        await click('#split-demo');
+        assert.equal(await countPanes(),1);
+        assert.equal(await page.$eval(tab(from),n=>n.classList.contains('current')),true);
+        await click(tab(0)+' button[aria-pressed]');
+      };
+      await dragBetweenTabs('top',true);
+      for(const side of width>680?['right','left','top','bottom']:['top','bottom']) await dragBetweenTabs(side);
+      await dragBetweenTabs('top',false,0);
+      await dragBetweenTabs('reorder');
+      assert.match(await sel(tab(0)),/Shortlist/);
+      await click('#restart');
+      const clip = await page.$eval('.demo-note a[href$="tab-split.mp4"]', async link => {
+        const video = document.createElement('video');
+        video.preload='metadata';
+        video.muted=true;
+        const loaded = new Promise((ok,fail)=>{
+          video.onloadedmetadata=()=>ok([video.duration,video.videoWidth,video.videoHeight]);
+          video.onerror=()=>fail(new Error('Tab walkthrough failed to load'));
+        });
+        video.src=link.href;
+        return loaded;
+      });
+      assert.ok(clip[0]>8 && clip[0]<10 && clip[1]>clip[2]);
+    }
     await page.type('#query','field');
     await page.click(tab(1)+' button[aria-pressed]',{button:'right'});
     assert.equal(await sel('#tab-menu button'),'New Split View with Current Tab');
@@ -416,7 +482,7 @@ async function pageTests(page) {
          e.naturalWidth===Number(e.getAttribute('width')) && e.naturalHeight===Number(e.getAttribute('height'))),true);
        if(i===1)assert.match(await sel('#feature-description'),/⌘P to search this Mac/);
        if(i===5) {
-         assert.match(await sel('#feature-description'),/New Split View with Current Tab/);
+         assert.match(await sel('#feature-description'),/Drag one tab onto another.*New Split View with Current Tab/);
          assert.equal(await page.$eval('#feature-img',e=>e.alt.includes('Studio tab group')),true);
        }
        if(i===4) {

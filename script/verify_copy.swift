@@ -1,6 +1,8 @@
 // swift script/verify_copy.swift [--stage preview|clipboard|split|tab]
 //   [--native-drag] [--vertical | --stacked] [--volume /Volumes/NAME]
-//   [--screenshots NEW_DIRECTORY] [dist/Rove.app]
+//   [--join left|right|top|bottom] [--screenshots NEW_DIRECTORY] [dist/Rove.app]
+// --join with --native-drag --stage tab drags the tab instead of the selected file.
+// It verifies both pane positions, the selection and the original file contents.
 // Leave the Mac idle. Requires existing Accessibility and event access.
 // By default, only keyboard stages run and events are directed to the test process.
 // Use --native-drag --stage tab OR --native-drag --stage split for a session-level
@@ -33,11 +35,34 @@ let aac = "02 Promenade.m4a"
 let anchor = "03 Tide.wav"
 let sourceNames = [wave, aac]
 
+enum JoinSide: String {
+    case left, right, top, bottom
+
+    func point(in button: CGRect) -> CGPoint {
+        switch self {
+        case .left: CGPoint(x: button.minX + button.width * 0.20, y: button.midY)
+        case .right: CGPoint(x: button.maxX - button.width * 0.10, y: button.midY)
+        case .top: CGPoint(x: button.midX, y: button.minY + 4)
+        case .bottom: CGPoint(x: button.midX, y: button.maxY - 4)
+        }
+    }
+
+    func matches(_ a: CGRect, _ b: CGRect) -> Bool {
+        switch self {
+        case .left: a.maxX <= b.minX
+        case .right: a.minX >= b.maxX
+        case .top: a.maxY <= b.minY
+        case .bottom: a.minY >= b.maxY
+        }
+    }
+}
+
 struct Options {
     var nativeDrag = false
     var vertical = false
     var stacked = false
     var stage: Stage?
+    var join: JoinSide?
     var volume: URL?
     var output: URL?
     let source: URL
@@ -52,6 +77,11 @@ struct Options {
             case "--native-drag":
                 guard !nativeDrag else { throw Failure.usage }
                 nativeDrag = true
+            case "--join":
+                guard join == nil, let value = args.next(), let side = JoinSide(rawValue: value) else {
+                    throw Failure.usage
+                }
+                join = side
             case "--stage":
                 guard stage == nil, let value = args.next(), let selected = Stage(rawValue: value) else {
                     throw Failure.usage
@@ -164,7 +194,7 @@ struct Fixture {
         let encoded = "<" + data.map { String(format: "%02x", $0) }.joined() + ">"
         return [
             "-layouts", encoded, "-startup", "Previous tabs", "-tab", "0", "-bookmarks", "<>",
-            "-AppleLanguages", "(en)", "-sidebar", "NO", "-inspector", "NO", "-hidden", "NO",
+            "-AppleLanguages", "(en)", "-sidebar", vertical ? "YES" : "NO", "-inspector", "NO", "-hidden", "NO",
             "-finderKeys", "NO", "-verticalTabs", vertical ? "YES" : "NO", "-showTabBar", "YES", "-showStorage", "NO",
             "-iconPreviews", "NO", "-rememberRecent", "NO", "-rememberShelf", "NO",
             "-rememberFolderViews", "NO", "-hideExtensions", "NO", "-autoSize", "NO",
@@ -280,6 +310,7 @@ func inputCounts() -> [UInt32] {
 }
 @MainActor struct Driver {
     let gesture = Gesture()
+    let join: JoinSide?
     let app: NSRunningApplication
     let ax: AXUIElement
     let fixture: Fixture
@@ -484,11 +515,14 @@ func inputCounts() -> [UInt32] {
         print("Space opened and closed the test app's Quick Look panel.")
     }
 
-    func tab(_ window: AXUIElement) throws -> AXUIElement {
+    func tab(_ window: AXUIElement, source: Bool = false) throws -> AXUIElement {
+        let name = (source ? fixture.left : fixture.right).lastPathComponent
+        let box = try bounds(window)
         let found = find(window, includingToolbar: true) {
-            role($0) == kAXButtonRole && matches($0, fixture.right.lastPathComponent)
+            guard role($0) == kAXButtonRole, matches($0, name), let frame = try? bounds($0) else { return false }
+            return frame.midY < box.minY + 55 || frame.midX < box.minX + 200
         }
-        guard let tab = found.first else { throw Failure.timeout("Destination tab") }
+        guard let tab = found.first else { throw Failure.timeout("Folder tab") }
         return tab
     }
 
@@ -518,12 +552,12 @@ func inputCounts() -> [UInt32] {
                 front[kCGWindowNumber as String] as? CGWindowID == number
             else { throw Failure.wrongWindow(#line) }
         }
-        let line = try bounds(row)
+        let line = try bounds(join == nil ? row : tab(window, source: true))
         let start = CGPoint(x: line.minX + min(75, line.width / 2), y: line.midY)
         func target() throws -> CGPoint {
             if fixture.stage == .tab {
                 let box = try bounds(tab(window))
-                return CGPoint(x: box.midX, y: box.midY)
+                return join?.point(in: box) ?? CGPoint(x: box.midX, y: box.midY)
             }
             guard let destination = tables(window).first(where: { rows($0) == [anchor] }),
                 let marker = children(destination, kAXRowsAttribute).first
@@ -595,7 +629,7 @@ func inputCounts() -> [UInt32] {
         try await Task.sleep(for: .milliseconds(360))
         try check(window)
         try await capture(window, "02-drop")
-        if fixture.stage == .tab && title(window) == leftTitle {
+        if fixture.stage == .tab && join == nil && title(window) == leftTitle {
             let button = try tab(window)
             try check(window)
             guard AXUIElementPerformAction(button, kAXPressAction as CFString) == .success else {
@@ -631,7 +665,18 @@ func inputCounts() -> [UInt32] {
         case .clipboard: try await clipboard(window)
         case .split, .tab: try await drag(source, in: window)
         }
-        if fixture.stage != .preview {
+        if let join {
+            try await wait("Joined both original tabs at \(join.rawValue)") {
+                let views = tables(window)
+                guard views.count == 2, let from = views.first(where: { rows($0) == sourceNames }),
+                    let to = views.first(where: { rows($0) == [anchor] }),
+                    let a = try? bounds(from), let b = try? bounds(to)
+                else { return false }
+                return join.matches(a, b) && rows(from, kAXSelectedRowsAttribute) == [aac] && title(window) == leftTitle
+            }
+            try await capture(window, "03-result")
+            print("Verified tab split at \(join.rawValue) and retained active selection.")
+        } else if fixture.stage != .preview {
             try await wait("Destination table contains \(fixture.expected)") {
                 tables(window).contains { rows($0) == fixture.expected }
             }
@@ -639,7 +684,7 @@ func inputCounts() -> [UInt32] {
         }
         try check(window)
         try fixture.verify(fixture.left, names: sourceNames)
-        try fixture.verify(fixture.right, names: fixture.stage == .preview ? [anchor] : fixture.expected)
+        try fixture.verify(fixture.right, names: fixture.stage == .preview || join != nil ? [anchor] : fixture.expected)
         print("Verified \(fixture.stage.rawValue), including exact source and destination bytes.")
     }
 }
@@ -708,7 +753,8 @@ func inputCounts() -> [UInt32] {
     else { throw Failure.badBundle }
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(ax, 0.6)
-    let driver = Driver(app: app, ax: ax, fixture: fixture, inputs: inputs, output: options.output, board: board)
+    let driver = Driver(
+        join: options.join, app: app, ax: ax, fixture: fixture, inputs: inputs, output: options.output, board: board)
     var failure: Error?
     do {
         try await driver.exercise()
@@ -726,7 +772,7 @@ func inputCounts() -> [UInt32] {
     try sign(["--verify", "--deep", "--strict", "--all-architectures", options.source.path])
     let pointer = options.stage == .split || options.stage == .tab
     guard pointer == options.nativeDrag, !options.vertical || options.stage == .tab,
-        !options.stacked || options.stage == .split
+        !options.stacked || options.stage == .split, options.join == nil || options.stage == .tab
     else { throw Failure.usage }
     if pointer {
         print("Native drag requested. Leave the Mac idle for five seconds to start.")

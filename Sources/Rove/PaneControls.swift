@@ -5,9 +5,21 @@ import UniformTypeIdentifiers
 /// file URLs keeps ordinary file drops and spring-loaded folders independent.
 struct DraggedTab: Transferable, Codable {
     static let type = UTType(exportedAs: "local.rove.tab")
+    static let pasteboardType = NSPasteboard.PasteboardType(type.identifier)
     let id: UUID
     static var transferRepresentation: some TransferRepresentation {
         CodableRepresentation(contentType: type).visibility(.ownProcess)
+    }
+
+    /// The window can also receive real files. A tab is always a single
+    /// small, in-process token and is never a file operation.
+    @MainActor static func read(from sender: NSDraggingInfo) -> Self? {
+        let board = sender.draggingPasteboard
+        guard sender.draggingSource != nil,
+            board.availableType(from: [.fileURL, .init("NSFilenamesPboardType")]) == nil,
+            let data = board.data(forType: pasteboardType), data.count <= 256
+        else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
     }
 }
 
@@ -23,7 +35,7 @@ private struct TabDropTarget: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Surface {
         let surface = Surface()
-        surface.registerForDraggedTypes([Surface.type])
+        surface.registerForDraggedTypes([DraggedTab.pasteboardType])
         surface.setAccessibilityElement(false)
         return surface
     }
@@ -36,7 +48,6 @@ private struct TabDropTarget: NSViewRepresentable {
     }
 
     final class Surface: NSView {
-        static let type = NSPasteboard.PasteboardType(DraggedTab.type.identifier)
         weak var w: Workspace?
         var highlight: ((TabHover?) -> Void)?
         private var target: UUID?
@@ -74,9 +85,7 @@ private struct TabDropTarget: NSViewRepresentable {
 
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
             defer { clear() }
-            guard let w, let target, let edge = edge(sender), sender.draggingSource != nil,
-                let data = sender.draggingPasteboard.data(forType: Self.type),
-                let tab = try? JSONDecoder().decode(DraggedTab.self, from: data)
+            guard let w, let target, let edge = edge(sender), let tab = DraggedTab.read(from: sender)
             else { return false }
             return w.dockTab(tab.id, on: target, at: edge)
         }
@@ -92,6 +101,9 @@ struct TabDropSurface: ViewModifier {
         content
             .overlay { if w.page.right == nil { TabDropTarget(w: w, hover: $hover) } }
             .onChange(of: w.currentID) { hover = nil }
+            .overlay {
+                TabDropPreview(w: w).allowsHitTesting(false).accessibilityHidden(true)
+            }
             .overlay {
                 if let hover, w.page.right == nil {
                     indicator(hover.edge)

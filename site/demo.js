@@ -170,6 +170,7 @@
     // Typing and selection changes leave the tab controls in place.
     const signature = JSON.stringify([lead,active,joined(),stacked,tabPane(0).id,tabPane(1).id,group]);
     if (signature === tabSignature) return;
+    endTabDrag();
     tabSignature = signature;
     closeMenu();
     strip.replaceChildren();
@@ -200,6 +201,7 @@
       const tab = document.createElement('div');
       tab.className = 'sample-tab' + (i === lead ? ' current' : '') + (member ? ' grouped' : '');
       tab.dataset.tab = i;
+      tab.draggable = !joined();
       const views = joined() ? browser : [tabPane(i)];
       const name = views.map(p=>folderNames[p.id]).join(' and ');
       tab.innerHTML = icon(joined() ? 'split' : 'folder');
@@ -238,6 +240,105 @@
       strip.append(tab);
     }
   }
+
+  // Only a tab created in this demo can join its neighbor. Keep the two
+  // pane objects untouched (including their search and selection) until drop.
+  let tabSource, tabTarget, tabSide;
+  const guide = document.createElement('div');
+  guide.className = 'tab-guide';
+  guide.setAttribute('aria-hidden','true');
+  const sides = {left:'Split Left', right:'Split Right', top:'Split Above', bottom:'Split Below'};
+  function clearTabGuide() {
+    if (tabTarget) delete tabTarget.dataset.drop;
+    tabTarget = tabSide = null;
+    guide.remove();
+  }
+  function endTabDrag() {
+    clearTabGuide();
+    strip.classList.remove('dragging-tab');
+    tabSource = null;
+  }
+  function sideAt(event, tab) {
+    if (!tab || tab === tabSource || !tabSource?.isConnected || joined()) return null;
+    const rect = tab.getBoundingClientRect();
+    const x = (event.clientX - rect.left) / rect.width - 0.5;
+    const y = (event.clientY - rect.top) / rect.height - 0.5;
+    if (Math.abs(x)>0.5 || Math.abs(y)>0.5) return null;
+    if (event.shiftKey) return 'reorder';
+    if (matchMedia('(max-width:680px)').matches || Math.abs(y)>Math.max(.16,Math.abs(x))) {
+      return y < 0 ? 'top' : 'bottom';
+    }
+    return x < 0 ? 'left' : 'right';
+  }
+  const firstSide = side => side === 'top' || side === 'left';
+  function previewTab(event) {
+    const target = event.target.closest('.sample-tab');
+    const side = sideAt(event,target);
+    event.dataTransfer.dropEffect = side ? 'move' : 'none';
+    if (tabSide === side && tabTarget === target) return;
+    clearTabGuide();
+    if (!side) return;
+    tabTarget = target;
+    tabSide = target.dataset.drop = side;
+    guide.dataset.side = side;
+    guide.replaceChildren();
+    if (side === 'reorder') {
+      guide.textContent = 'Reorder Tabs';
+    } else {
+      const tabs = firstSide(side) ? [tabSource,target] : [target,tabSource];
+      for (const tab of tabs) {
+        const half = document.createElement('div');
+        const badge = document.createElement('span');
+        if (tab === tabSource) {
+          half.className = 'incoming';
+          const label = document.createElement('b');
+          label.textContent = sides[side];
+          badge.append(label);
+        }
+        badge.append(folderNames[tabPane(Number(tab.dataset.tab)).id]);
+        half.append(badge);
+        guide.append(half);
+      }
+      const help = document.createElement('small');
+      help.textContent = 'Choose a side   ·   ⇧ Reorder';
+      guide.append(help);
+    }
+    panes.append(guide);
+  }
+  function dropTab(event) {
+    const target = event.target.closest('.sample-tab');
+    const side = sideAt(event,target);
+    if (!side || side !== tabSide || target !== tabTarget) return endTabDrag();
+    const from = Number(tabSource.dataset.tab);
+    endTabDrag();
+    if (side === 'reorder') {
+      lead = 1-lead;
+      if (group) group.members = group.members.map(i=>1-i);
+    } else {
+      const byTab = [tabPane(0),tabPane(1)];
+      lead = firstSide(side) ? from : 1-from;
+      browser = [byTab[lead],byTab[1-lead]];
+      parked = null;
+      active = firstSide(side) ? 0 : 1;
+      stacked = side === 'top' || side === 'bottom';
+    }
+    redraw();
+  }
+  strip.addEventListener('dragstart', event => {
+    const tab = event.target.closest('.sample-tab');
+    if (!tab || joined() || dragging) { event.preventDefault(); return; }
+    closeMenu();
+    tabSource = tab;
+    strip.classList.add('dragging-tab');
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-rove-demo-tab',tab.dataset.tab);
+  });
+  strip.addEventListener('dragenter', event => {
+    if (!tabSource) return;
+    event.preventDefault();
+    previewTab(event);
+  });
+  strip.addEventListener('dragend', endTabDrag);
 
   function toggleSplit(second = false, stackViews = false) {
     if (joined()) {
@@ -748,6 +849,7 @@
   const dropTarget = event => event.target.closest('[data-pane],[data-folder]');
   sandbox.addEventListener('dragover', event => {
     event.preventDefault();
+    if (tabSource) return previewTab(event);
     const target = dropTarget(event);
     if (!dragging || !target) { clearHighlight(); event.dataTransfer.dropEffect = 'none'; return; }
     event.dataTransfer.dropEffect = 'copy';
@@ -760,11 +862,13 @@
     info.textContent = (directories[id].includes(dragging) ? 'Already in ' : 'Copy to ') + folderNames[id];
   });
   sandbox.addEventListener('dragleave', event => {
+    if (tabTarget && !tabTarget.contains(event.relatedTarget)) clearTabGuide();
     if (!hovering?.contains(event.relatedTarget)) clearHighlight();
   });
   sandbox.addEventListener('dragend', () => { dragging = null; clearHighlight(); });
   sandbox.addEventListener('drop', event => {
     event.preventDefault();
+    if (tabSource) return dropTab(event);
     clearHighlight();
     const target = dropTarget(event);
     const key = dragging;

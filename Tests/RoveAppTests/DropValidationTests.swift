@@ -4,14 +4,14 @@ import XCTest
 
 @testable import Rove
 
-@MainActor private final class ProposedDrop: NSObject, NSDraggingInfo {
+@MainActor final class ProposedDrop: NSObject, NSDraggingInfo {
     let draggingDestinationWindow: NSWindow? = nil
-    let draggingSourceOperationMask: NSDragOperation = .copy
+    var draggingSourceOperationMask: NSDragOperation = .copy
     var draggingLocation = NSPoint(x: 55, y: 25)
     var draggedImageLocation: NSPoint { draggingLocation }
     nonisolated var draggedImage: NSImage? { nil }
     let draggingPasteboard = NSPasteboard.withUniqueName()
-    let draggingSource: Any? = nil
+    var draggingSource: Any?
     var draggingSequenceNumber = 1
     var draggingFormation: NSDraggingFormation = .default
     var animatesToDestination = false

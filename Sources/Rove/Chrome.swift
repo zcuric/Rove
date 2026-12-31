@@ -615,7 +615,6 @@ struct TabChip: View {
     let w: Workspace
     let tab: Page
     @Environment(\.roveGlass) private var glass
-    @State private var target = false
     @State private var hovered = false
     var index: Int? = nil
     var scrolling = false
@@ -698,7 +697,12 @@ struct TabChip: View {
                         Spacer(minLength: 0)
                     }.padding(.leading, tab.isPinned ? 8 : 11).frame(height: 32).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .help(tab.panes.map { $0.root.path }.joined(separator: "\n"))
+                    .help(
+                        tab.panes.map { $0.root.path }.joined(separator: "\n")
+                            + (tab.right == nil
+                                ? "\nDrag onto another tab to split. Shift-drag to reorder."
+                                : "\nShift-drag to reorder.")
+                    )
                     .accessibilityLabel(Text(verbatim: tab.tabTitle))
                     .accessibilityValue(Text(verbatim: tab.group?.name ?? (tab.isPinned ? "Pinned" : "")))
                     .accessibilityAddTraits(active ? .isSelected : [])
@@ -723,9 +727,7 @@ struct TabChip: View {
             .modifier(TabSurface(selected: active, inSidebar: w.verticalTabs && w.sidebar))
             .overlay(
                 RoundedRectangle(cornerRadius: 9)
-                    .strokeBorder(
-                        target ? Color.tint : .primary.opacity(active && !glass ? 0.065 : 0), lineWidth: target ? 2 : 1
-                    )
+                    .strokeBorder(.primary.opacity(active && !glass ? 0.065 : 0), lineWidth: 1)
                     .allowsHitTesting(false)
             )
             .overlay {
@@ -741,12 +743,6 @@ struct TabChip: View {
             .draggable(DraggedTab(id: tab.id)) {
                 Label(tab.tabTitle, systemImage: "folder").padding(8)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .dropDestination(for: DraggedTab.self) { payload, _ in
-                guard let token = payload.first else { return false }
-                return w.moveTab(token.id, onto: tab)
-            } isTargeted: {
-                target = $0
             }
             .overlay { FolderDropTarget(w: w, destination: FileDropDestination(tab: tab)) }
             .contextMenu { TabMenu(w: w, tab: tab) }

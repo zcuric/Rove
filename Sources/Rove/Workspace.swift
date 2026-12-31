@@ -93,6 +93,7 @@ final class Workspace {
     var noticeIcon = "checkmark.circle"
     var noticeOffersUndo = false
     var fileDropHint: FileDropHint?
+    var tabDropHint: TabDropHint?
     var undoTitle: String?
     var redoTitle: String?
     @ObservationIgnored weak var searchField: SearchInput?

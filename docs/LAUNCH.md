@@ -37,6 +37,14 @@ Keep the link to the raw data. The inspector can read ahead before the keypress.
 
 Attach the workflow clip. The visual description is “Rove filters a folder of sample files on Vis, shows a rendered Markdown note, returns to Chart of Vis, then opens a second pane and a photo.”
 
+### Tab split
+
+> Drag a tab onto another in Rove. Move left, right, up or down to see where the folder will open. Let go to put them together. Separate Tabs brings both back.
+>
+> Try it with sample folders at https://zcuric.github.io/Rove/#demo
+
+Attach [the silent walkthrough](../site/media/tab-split.mp4). It uses the actual preview states from build 41’s test window with generated photos and an illustrated pointer. The timing is illustrative. Visual description — A pointer drags Photos onto Shortlist in Rove. The preview moves right, above, left and below. The two folders open side by side.
+
 ## First week
 
 1. **Before publishing**, test a fresh browser session, play the captioned movie, check the DMG checksum and read the Gatekeeper notice. Keep the release marked as a prerelease. Record the current download counts against the tag.
@@ -50,7 +58,7 @@ Attach the workflow clip. The visual description is “Rove filters a folder of 
 Use GitHub's aggregate release asset counts and the repository's traffic summary. Compare a 24-hour snapshot with day seven, separately for DMG and ZIP. A download can be a retry or a verification request. It does not establish an install or active user. The demo has no analytics beacon.
 
 ```sh
-gh api repos/zcuric/Rove/releases/tags/v0.1.0-beta.40 \
+gh api repos/zcuric/Rove/releases/tags/v0.1.0-beta.41 \
   --jq '.assets[] | [.name, .download_count] | @tsv'
 gh api repos/zcuric/Rove/traffic/views --jq '[.count, .uniques] | @tsv'
 ```
